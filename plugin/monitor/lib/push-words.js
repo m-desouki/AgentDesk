@@ -24,13 +24,17 @@
 // object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», «لقطة»,
 // «الريبو», github, the remote, a snapshot, the repo, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
 // agents" are not, and «للمراجعة» never. A merge word likewise needs no object, one singular pronoun alone («ادمجه», "merge it") or a git object (a
-// pull request, #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم», "merge the two files",
+// pull request, «طلب الدمج» or «طلب 20», #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم», "merge the two files",
 // "merge them", and two pronouns ("merge this into that", "merge it with that") are no git merge, and neither are two names joined by «و», «مع», and, into, with («ادمج 270 و 271», "merge
 // TASK-1 into TASK-2"). A pull request («طلب الدمج», PR, «بي ار») is asked for only after
 // «افتح», «اعمل», «ابعت», open, create, make, raise.
 //
 // What each word approves: «انشر», «ارفع», publish, push, upload, ship: a push and a pull request; beside a version (1.8.0, v1.9.0),
 // «نسخة» or release a release too; beside npm an npm publish too. «ادمج», merge: a merge. «اصدر», «ريليز», release: a release.
+// «أطلق», «إطلاق»: a release, only beside a version («أطلق v1.8.1»; «أطلق النار» none); «أطلق» at the start of its clause or after «و», «ثم»,
+// «إطلاق» at the start of the message, after «اعمل», in a polite clause or after a clause that asked for something. Two actions joined by
+// «و», «ثم», and, then or a comma each count; the words after the later action word are its objects, checked by it, not by the merge
+// («ادمج طلب 20 وأطلق v1.8.1»), where the merge names its own object or that action passed its check («ادمج وارفع الملفين» merges nothing).
 
 // One form for Arabic letters: no marks or tatweel, one alef, ى as ي, ة as ه; lower case.
 const normalized = (text) => String(text || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase();
@@ -43,6 +47,9 @@ const VERBS = [
   { stem: 'نشر', kinds: PUSH, needsObject: true },
   { stem: 'رفع', kinds: PUSH, needsObject: true },
   { stem: 'دمج', kinds: ['merge'] },
+  // «أطلق v1.8.1», «وأطلق», «تطلق»: a release, only with a version in its clause («أطلق النار», «أطلق سراحه» are none)
+  // «أطلق» is also the past and «I release»: as an order only at the start of its clause or after a filler, «و» or «ثم» («جيتهاب أطلق v1.8.1» none)
+  { stem: 'طلق', kinds: ['release'], needsVersion: true, atStart: true },
 ];
 const ENDINGS = '(ه|ها|هم|هوم|وا|ي|يه|يها|لي|هالي|هولي|ولي|هلي|هملي|لنا|هالنا|هملنا)?';
 // The endings that are "it" (one pronoun) and "them" (a plural one): «ادمجه» a merge, «ادمجهم» none.
@@ -53,6 +60,9 @@ const verbOf = (word) => {
     const match = new RegExp(`^([ات])${verb.stem}${ENDINGS}$`).exec(word);
     if (match) return { ...verb, request: match[1] === 'ت', ending: match[2] || '' };
   }
+  // «إطلاق v1.8.1»: the noun, as an order only at the start of the message, after «اعمل», in a polite clause or in a clause after one that
+  // already asked for something («ادمج 20، إطلاق v1.8.1»), and with a version; never a line of a plan («فاضل حاجه واحده، إطلاق v1.8.1»)
+  if (/^(?:ال)?اطلاق$/.test(word)) return { stem: 'اطلاق', kinds: ['release'], needsVersion: true, noun: true, ending: '' };
   return /^اصدر(?:ه|ها)?$/.test(word) ? { stem: 'اصدر', kinds: ['release'] } : null;
 };
 // Nouns that are an action only after «اعمل» («اعمل ريليز 1.9.0», «اعمل push», «اعمل بوش»).
@@ -98,7 +108,7 @@ const POLITE = new Set(['ممكن', 'سمحت', 'فضلك', 'ياريت', 'عا�
 // The objects «انشر» and «ارفع» may have: what git has, all of the work, a version, a place on the remote.
 const OBJECTS = new Set(['لقطه', 'اللقطه', 'snapshot', 'ريبو', 'الريبو', 'repo', 'فرع', 'الفرع', 'الفروع', 'برانش', 'البرانش', 'الكود', 'التغييرات', 'التعديلات', 'المسوده', 'مسوده', 'الريموت', 'جيت', 'جيتهاب',
   'github', 'git', 'origin', 'remote', 'branch', 'commits', 'الكوميتات', 'npm', 'main', 'الشغل', 'شغلي', 'كله', 'كلها', 'الكل', 'كل', 'اللي', 'عملته',
-  'عملتها', 'تاني', 'كمان', 'نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag', 'جديده', 'الجديده', 'جديد', 'الجديد',
+  'عملتها', 'تاني', 'كمان', 'work', 'نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag', 'جديده', 'الجديده', 'جديد', 'الجديد',
   'علي', 'في', 'ل', 'الي', 'to', 'it', 'them', 'this', 'that', 'the', 'changes', 'code', 'commit', 'everything', 'all', 'again', 'tags', 'my', 'your', 'our']);
 const RELEASE_WORDS = new Set(['نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag']);
 // Words around an order that are not its object: «تمام ارفع», «ايوه ارفع دلوقتي», «ادمج و ارفع».
@@ -145,7 +155,7 @@ const voidOf = (words, plain, asks) => {
   if (plain.some((word) => ARABIC_QUESTIONS.has(word)) || ENGLISH_QUESTIONS.has(plain[lead]) || asksLeave || (asks && !polite)) return 'void';
   if (words.some((word, at) => VOIDING.has(word) || VOIDING.has(plain[at]) || REPORTS.has(word) || ENGLISH_PAST.test(word))) return 'void';
   // the past of an Arabic verb: «نشرت», «رفعته», «اتدمجت», «اترفعت», «انشرت», «تم الدمج»
-  if (plain.some((word) => (/^ا?ت(?:نشر|رفع|دمج)/.test(word) && !verbOf(word)) || /^ا?(?:نشر|رفع|دمج)ت/.test(word) || word === 'تم')) return 'void';
+  if (plain.some((word) => (/^ا?ت(?:نشر|رفع|دمج|طلق)/.test(word) && !verbOf(word)) || /^ا?(?:نشر|رفع|دمج|طلق)ت/.test(word) || word === 'تم')) return 'void';
   return '';
 };
 
@@ -158,7 +168,7 @@ const isThen = (words, plain, at) => (plain[at] === 'then' || plain[at] === 'ث�
   && isActionWord(plain[at + 1]) && plain.slice(0, at).some(isMergeWord);
 
 // The kinds one clause asks for (a Set), 'retract', 'void', or null.
-const clauseKinds = (clause) => {
+const clauseKinds = (clause, { opening = true } = {}) => {
   const written = clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean);
   const writtenWords = written.map(normalized);
   const writtenPlain = writtenWords.map((word) => word.replace(CONJUNCTION, ''));
@@ -172,6 +182,10 @@ const clauseKinds = (clause) => {
   const kinds = new Set();
   const used = new Set(); // the words that are actions or forms of address, not objects
   let needsObject = null; // «انشر», «ارفع»: decided once their objects are known
+  let needsObjectAt = -1;
+  let needsVersion = null; // «أطلق», «إطلاق»: decided once their objects are known, and only with a version
+  let needsVersionAt = -1;
+  const passed = new Set(); // the action words that passed their own object check
   const english = []; // [at, kinds] of English action words: decided once the words after them are known
   const actions = []; // where each action word stands, to tell which words belong to which
   const merges = []; // [at, pronouns, plural] of each merge word: its verb ending counts as a pronoun
@@ -182,10 +196,14 @@ const clauseKinds = (clause) => {
     const verb = verbOf(word);
     if (verb) {
       used.add(at);
-      if (verb.request && !polite && at !== firstWord && !FILLER.has(before)) return; // «انت تنشر كتير»
+      if (verb.noun && MAKE.has(before)) used.add(at - 1); // «اعمل إطلاق v1.8.1»
+      else if (verb.noun && !polite && !(opening && at === firstWord)) return; // «ملاحظات إطلاق», «موضوع تاني. إطلاق v1.8.1»
+      else if (verb.request && !polite && at !== firstWord && !FILLER.has(before)) return; // «انت تنشر كتير»
+      else if (verb.atStart && !verb.request && at !== firstWord && !FILLER.has(before) && before !== 'ثم' && words[at] === word) return; // «اللي أطلق»
       actions.push(at);
       if (verb.kinds.includes('merge')) merges.push([at, SINGULAR_ENDING.test(verb.ending) ? 1 : 0, PLURAL_ENDING.test(verb.ending)]);
-      if (verb.needsObject) needsObject = verb;
+      if (verb.needsObject) { needsObject = verb; needsObjectAt = at; }
+      else if (verb.needsVersion) { needsVersion = verb; needsVersionAt = at; }
       else verb.kinds.forEach((kind) => kinds.add(kind));
       return;
     }
@@ -195,6 +213,9 @@ const clauseKinds = (clause) => {
       NOUNS.get(word).forEach((kind) => kinds.add(kind));
       return;
     }
+    // «ادمج طلب 20», «ادمج الطلب #20»: a pull request by its number, the object of a merge (a pull request is opened only below)
+    // not «وطلب 21»: a second request joined on is two names, which the merge check below must see
+    if (/^(?:ال)?طلب$/.test(word) && words[at] === word && /^#?\d+$/.test(raw[at + 1] || '')) { used.add(at); return; }
     // a pull request, after «افتح», «اعمل», «ابعت», open … (an article between): «افتح طلب الدمج», «افتح بي ار», "open a PR"
     const pair = (word === 'طلب' && /^(?:ال)?دمج$/.test(plain[at + 1] || '')) || (['pull', 'merge'].includes(word) && plain[at + 1] === 'request')
       || (word === 'بي' && plain[at + 1] === 'ار');
@@ -216,21 +237,39 @@ const clauseKinds = (clause) => {
   // the action word a word belongs to: the last one before it
   const actionBefore = (at) => actions.filter((from) => from < at).pop();
   const afterMerge = (at) => merges.some(([from]) => from === actionBefore(at));
-  // «ادمج 18 وارفع 1.8.0»: the merge's number is no object of the «ارفع» (only where a release is named)
+  // «ادمج 18 وارفع 1.8.0», «ادمج طلب 20 وارفع الشغل»: the merge's number is no object of the «ارفع» (only where a release is named or
+  // the «ارفع» has an object of its own: «ادمج 18 وارفع» stays a merge alone)
+  const pushHasObject = needsObjectAt >= 0 && plain.some((word, at) => at > needsObjectAt && !used.has(at) && !FILLER.has(word) && !POLITE.has(word));
   const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word)
-    || (releasing && /^\d+$/.test(word) && afterMerge(at));
-  if (needsObject && plain.every(fits) && !plain.some(isForReview)) needsObject.kinds.forEach((kind) => kinds.add(kind));
+    || ((releasing || pushHasObject) && /^#?\d+$/.test(word) && afterMerge(at));
+  if (needsObject && plain.every(fits) && !plain.some(isForReview)) { needsObject.kinds.forEach((kind) => kinds.add(kind)); passed.add(needsObjectAt); }
+  if (needsVersion && raw.some(isVersion) && plain.every(fits)) { needsVersion.kinds.forEach((kind) => kinds.add(kind)); passed.add(needsVersionAt); }
   for (const [from, found] of english) {
     // a merge has its own check below; the others: the words after them must be what git has ("push it", "publish to npm", "release 1.9.0")
-    if (found.includes('merge') || plain.every((word, at) => at <= from || fits(word, at))) found.forEach((kind) => kinds.add(kind));
+    if (found.includes('merge') || plain.every((word, at) => at <= from || fits(word, at))) { found.forEach((kind) => kinds.add(kind)); passed.add(from); }
   }
   if (kinds.has('merge')) {
     const isName = (at) => isGitName(raw[at]) || /^#?\d+$/.test(raw[at]);
     // a version after another action word is what that one releases or pushes, not a second name to merge
     const names = plain.filter((word, at) => isName(at) && !(isVersion(word) && actionBefore(at) !== undefined && !afterMerge(at))).length;
-    // «ادمج 18 وارفع النسخة»: the release word is the object of the later action, not of the merge
+    // whether a merge word names its own object before the next action word: a name or number, one pronoun, «ادمجه»
+    const ownObject = ([from, pronouns]) => {
+      const next = actions.find((at) => at > from) ?? plain.length;
+      return pronouns > 0 || plain.slice(from + 1, next).some((word, i) => isName(from + 1 + i) || PRONOUNS.has(word));
+    };
+    const mergeBefore = (at) => merges.filter(([from]) => from < at).pop();
+    // «ادمج 18 وارفع النسخة», "merge PR 20 and push the work", «ادمج وارفع الشغل»: the words after a later action word are its objects,
+    // judged by its own check above, not the merge's; but only where the merge named its own object or that action passed its check:
+    // «ادمج وارفع الملفين», "merge and push the two files" stay no merge, and a plural pronoun anywhere ("merge and push them", «ادمجه وارفع دول»)
+    // is cards made one, as before
+    const ownedByLater = (at) => {
+      const action = actionBefore(at);
+      if (action === undefined || afterMerge(at)) return false;
+      const merge = mergeBefore(action);
+      return passed.has(action) || (merge !== undefined && ownObject(merge));
+    };
     const gitObject = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || MERGE_OBJECTS.has(word) || isName(at)
-      || (RELEASE_WORDS.has(word) && actionBefore(at) !== undefined && !afterMerge(at));
+      || (RELEASE_WORDS.has(word) && actionBefore(at) !== undefined && !afterMerge(at)) || (ownedByLater(at) && !PLURAL_PRONOUNS.has(word));
     // the pronouns after each merge word, up to the next action word: «ادمجه وارفعه», "merge it and push it" have one each
     const manyPronouns = merges.some(([from, pronouns, plural]) => {
       const next = actions.find((at) => at > from) ?? plain.length;
@@ -251,8 +290,9 @@ const clauseKinds = (clause) => {
 // { kinds } a text approves, sorted. A clause that takes back voids the whole message.
 const approvalIn = (text) => {
   const kinds = new Set();
-  for (const clause of clausesOf(text)) {
-    const found = clauseKinds(clause);
+  for (const [index, clause] of clausesOf(text).entries()) {
+    // the noun «إطلاق» opens an order only in the first clause or after a clause that asked for something
+    const found = clauseKinds(clause, { opening: index === 0 || kinds.size > 0 });
     if (found === 'retract') return { kinds: [] };
     if (found instanceof Set) found.forEach((kind) => kinds.add(kind));
   }

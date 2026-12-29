@@ -3,10 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const path = require('path');
 const zlib = require('zlib');
-const { makeProject, startScript, waitFor, tmpDir } = require('./helpers');
+const { makeProject, startScript, waitFor, tmpDir, freshPort } = require('./helpers');
 const { wireState, acceptsGzip, createGzipCache } = require('../plugin/monitor/lib/state-wire');
 const { pruneDetails, finishedCards, openCards, restoreDetails } = require('../plugin/monitor/lib/retention');
 
@@ -72,11 +71,10 @@ test('a card reopened after its details were pruned gets them back from the arch
   assert.equal(now['TASK-5'].summary, 'pruned');
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const get = (url, headers) => new Promise((resolve, reject) => http.get(url, { headers }, (res) => { const chunks = []; res.on('data', (c) => chunks.push(c)); res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) })); }).on('error', reject));
 
 test('/api/state: gzip for a client that accepts it, the same JSON as without', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const tasks = {};
   for (let i = 1; i <= 12; i++) tasks[`backlog/tasks/task-${i} - T.md`] = `---\nid: TASK-${i}\ntitle: ${'Task '.repeat(8)}${i}\nstatus: Done\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\n---\n`;
   const project = makeProject({ withGit: true, config: { port }, files: tasks });

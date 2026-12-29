@@ -10,6 +10,7 @@
 //   With janitor.enabled false in monitor.json, --apply and --watch say so and close nothing; the dry run and the claims still work.
 //   Worktrees (worktrees/TASK-n): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced);
 //   unmerged or dirty and idle 24h -> one ASK line and one feed line; missing directories are pruned. Not run with --kinds.
+//   A gate killed outright (lib/dead-gates.js): its test processes are closed and the run is recorded as interrupted; looked at every 30 s.
 //   --kinds=a,b  limit --apply to these kinds (used by verify.js before a gate: next-dev,fixture,chrome)
 //   node monitor/janitor.js --claim <pid|simulator udid> [--note "who"]   record that THIS project started it
 //   node monitor/janitor.js --unclaim <pid|udid>
@@ -25,6 +26,7 @@ const { refusalFromWorktree } = require('./lib/from-worktree');
 const rules = require('./lib/janitor-rules');
 const { safeArgs } = require('./lib/credit-folder');
 const claimsRegistry = require('./lib/janitor-claims');
+const deadGates = require('./lib/dead-gates');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
 const { toolProblem, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
@@ -250,7 +252,7 @@ const printWorktreeTable = ({ items, danglingLinks }) => {
 const askReason = (w) => [w.unmergedCount > 0 && text('unmerged', { n: w.unmergedCount }), w.changedCount > 0 && text('changed', { n: w.changedCount })].filter(Boolean).join(text('and')) || text('needsReview');
 
 const postFeed = (line, kind = 'info') => {
-  try { execFileSync(nodeBinary(), [path.join(__dirname, 'feed.js'), line, '--kind', kind], { stdio: 'inherit' }); } catch { /* feed is best effort */ }
+  try { execFileSync(nodeBinary(), [path.join(__dirname, 'feed.js'), line, '--kind', kind, '--auto'], { stdio: 'inherit' }); } catch { /* feed is best effort */ }
 };
 
 // Returns { how, tip }: tip is the commit the branch pointed at, logged so a removed branch can always be recreated.
@@ -382,12 +384,22 @@ const apply = async (items, kinds = null, options = undefined) => {
   if (!closed.length) return closed;
   const cpu = closed.reduce((sum, s) => sum + s.cpu, 0);
   const line = feedLine(closed, cpu);
-  try { execFileSync(nodeBinary(), [path.join(__dirname, 'feed.js'), line], { stdio: 'inherit' }); } catch { /* feed is best effort */ }
+  try { execFileSync(nodeBinary(), [path.join(__dirname, 'feed.js'), line, '--auto'], { stdio: 'inherit' }); } catch { /* feed is best effort */ }
   appendLine(LOG, { at: new Date().toISOString(), closed: closed.map(({ kind, pid, udid, task, cpu: c, etimeSec, why, how, command }) => ({ kind, pid, udid, task, cpu: c, ageSec: etimeSec, why, how, command: redact(command).slice(0, 200) })), cpuFreed: Number(cpu.toFixed(1)), line });
   return closed;
 };
 
 const DEVICE_KINDS = ['sim', 'emulator'];
+
+// Gates killed outright (lib/dead-gates.js): their test processes are closed and the run is recorded as interrupted.
+const reapDeadGates = async (doApply) => {
+  const found = await deadGates.reap({ stateDir: STATE, protectedPorts: rules.PROTECTED_PORTS, apply: doApply, feedText: (gate) => text('deadGate', { id: gate.task, n: gate.closed }) });
+  for (const gate of found) {
+    if (doApply && !gate.closed && !gate.marked) continue;
+    const what = doApply ? `closed ${gate.closed} test processes${gate.marked ? ', recorded as interrupted' : ''}` : `would close ${gate.closing.map((p) => p.pid).join(', ') || 'nothing'}`;
+    console.log(`dead gate ${named(gate.task)} (pid ${gate.owner} is gone): ${what}${gate.left ? `; ${gate.left} processes of its group are not provably its own and are left alone` : ''}`);
+  }
+};
 
 // What a round found, without the parts that change every time (age, CPU): --watch prints the tables only when this changes,
 // so janitor-watch.log does not grow by a full table every 5 minutes.
@@ -400,6 +412,8 @@ const signatureOf = (inv, items, worktreePlan) => JSON.stringify([
 ]);
 
 const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) => {
+  // first, so the rules below see the machine without the dead gate's processes; also in a gate's pre-flight (--kinds)
+  try { await reapDeadGates(doApply); } catch (e) { problem(`dead gates skipped: ${whyOf(e)}`); }
   // the dry run never writes: only --apply records what it saw into the claims registry
   const options = { withDevices: !kinds || kinds.some((k) => DEVICE_KINDS.includes(k)), record: doApply };
   const { inv, items } = makePlan(options);
@@ -481,6 +495,8 @@ const main = async () => {
     // between cleaning rounds: only note which browsers/emulators the project is running, so their origin stays provable
     for (let waited = OBSERVE_MS; waited < WATCH_MS; waited += OBSERVE_MS) {
       await sleep(OBSERVE_MS);
+      // also between the rounds: the next gate waits only 120 s for a dead gate's tests before it starts beside them
+      try { await inTurn(0, () => reapDeadGates(true)); } catch (e) { failed(whyOf(e)); }
       try { observe(); } catch (e) { failed(whyOf(e)); }
     }
     await sleep(OBSERVE_MS);

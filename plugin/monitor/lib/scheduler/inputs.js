@@ -116,6 +116,8 @@ const buildSnapshot = (state, extra = {}) => {
   const saidByTask = new Map([...runsOf].map(([id, runs]) => [id, saidWaitOf(runs)]));
   const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled && !card.withCoordinator });
 
+  const onOwner = new Set(Object.entries(state.taskWaits || {}).filter(([, wait]) => wait.on === 'owner').map(([id]) => id.toUpperCase()));
+
   const items = [];
   const mainCovers = [];
   const deployCovers = [];
@@ -158,7 +160,8 @@ const buildSnapshot = (state, extra = {}) => {
     const hold = startHold(task, holds);
     const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
     // a result from the credit of a labelled task is not for review yet: it gets the holds of any other task
-    if (isCreditResult && !hasLabel(task, LABEL.needsDecision)) item.blocked = { code: 'credit' };
+    if (onOwner.has(id) && !merged) item.blocked = { code: 'owner' }; // recorded with monitor_task_wait (TASK-633)
+    else if (isCreditResult && !hasLabel(task, LABEL.needsDecision)) item.blocked = { code: 'credit' };
     else if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
     else if (waitsOn) item.blocked = { code: 'deps', on: [waitsOn] };
     // the label holds until it is taken off; the owner's start click frees only the build it asked about

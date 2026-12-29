@@ -10,7 +10,7 @@
 //        Refused when the owner rejected a card about the same task (lib/rejected-card.js); "ownerAsked": "<the owner's words>" when
 //        they asked for it again
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
-//        "pictures": ["backlog/docs/…/x.png"] the card gets a button per file that copies the command that opens it (lib/card-pictures.js)
+//        "pictures": ["backlog/docs/…/x.png"] the card shows them as thumbnails that open large (lib/card-pictures.js)
 //        An option may carry "kind": "yes", "no" or "later" (put off: no rejection); without it the label's words are read
 //        "idea": "DRAFT-3" when the card was made from an idea the owner sent to the decisions list (suggestion_to_decision): the idea
 //        is off the suggestions list while the card is open (lib/idea-decision.js). Refused for a draft that is gone, or that another

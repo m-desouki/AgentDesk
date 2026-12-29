@@ -4,12 +4,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
+const { makeProject, startScript, waitFor, freshPort } = require('./helpers');
+const { fileOf } = require('../plugin/monitor/lib/agent-beat');
 
 const MIN = 60 * 1000;
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const agentRow = (id, task, quietMin, extra = {}) => {
   const at = new Date(Date.now() - quietMin * MIN).toISOString();
@@ -17,7 +16,7 @@ const agentRow = (id, task, quietMin, extra = {}) => {
 };
 
 const stateWith = async (agents, t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-7 - Work-7.md': taskFile(7) } });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(agents.map((a) => [a.id, a]))));
@@ -76,7 +75,7 @@ test('the reported progress and step reach the task row, the side-work row and t
 
 // The time the machine slept is not silence, and a start of the server is no sleep: it was silent before it, and is told at once.
 test('a server started again tells at once of an agent that has been quiet past the limit', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, language: 'en' } });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ 'by-hand': agentRow('by-hand', '', 45) }));
@@ -84,4 +83,22 @@ test('a server started again tells at once of an agent that has been quiet past 
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const feed = () => { try { return fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'); } catch { return ''; } };
   await waitFor(() => /by-hand/.test(feed()), { what: 'the notice at the first sweep', timeoutMs: 20000 });
+});
+
+test('no silence notice for an agent that handed its report back and only waits on its background command', async (t) => {
+  const port = freshPort();
+  const project = makeProject({ withGit: true, config: { port, language: 'en' } });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const trail = fileOf(project.stateDir, 'agent-back01');
+  fs.mkdirSync(path.dirname(trail), { recursive: true });
+  fs.writeFileSync(trail, 'j bjob1\n+ SubagentHandback m\n- SubagentHandback m\n=\n');
+  const quietSince = (Date.now() - 45 * MIN) / 1000;
+  fs.utimesSync(trail, quietSince, quietSince);
+  const back = agentRow('handed-back', '', 45, { agentId: 'agent-back01', waitingBackground: 1, recordedBy: 'hook' });
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ 'handed-back': back, 'by-hand': agentRow('by-hand', '', 45) }));
+  const server = startScript(project, 'server.js', []);
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const feed = () => { try { return fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'); } catch { return ''; } };
+  await waitFor(() => /by-hand/.test(feed()), { what: 'the sweep that tells of the other one', timeoutMs: 20000 });
+  assert.doesNotMatch(feed(), /handed-back/);
 });

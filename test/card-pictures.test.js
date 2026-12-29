@@ -1,13 +1,14 @@
-// A card's "pictures": image files under backlog/docs, checked by card.js, served with their absolute paths, and drawn by the page
-// as one row each with a button that copies the command that opens it. No picture is shown.
+// A card's "pictures": image files under backlog/docs, checked by card.js, handed out by /api/picture and by nothing else, and
+// drawn by the page as thumbnails that open in a viewer.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
+const http = require('http');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, tmpDir } = require('./helpers');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, tmpDir, freshPort } = require('./helpers');
+const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 
 const { checkPictures, shownPictures } = require('../plugin/monitor/lib/card-pictures');
 
@@ -66,71 +67,136 @@ test('both explanation tools take pictures', () => {
   assert.match(refused.content[0].text, /"pictures"/);
 });
 
-test('the state gives each card its pictures with absolute paths, and leaves out a stored path outside backlog/docs', async (t) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
-  const project = projectOf({ port });
+// A server over a project whose details.json is `details`, and one request to it as the raw path given (no normalizing).
+const serve = async (t, project, details) => {
   const step = { id: 'see', title: 'See', status: 'open', createdAt: new Date().toISOString() };
   fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify({ see: step, bare: { ...step, id: 'bare' } }));
-  fs.writeFileSync(path.join(project.stateDir, 'details.json'), JSON.stringify({ see: { pictures: [shot('a.png'), 'outside.png', '../x.png', 3] } }));
+  fs.writeFileSync(path.join(project.stateDir, 'details.json'), JSON.stringify(details));
   const server = startScript(project, 'server.js');
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
-  const base = `http://127.0.0.1:${port}`;
-  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
-  const { userActions } = await (await fetch(`${base}/api/state`)).json();
+  const port = project.port;
+  const get = (url, { cookie, method = 'GET', host } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: url, method, headers: { ...(cookie ? { cookie } : {}), ...(host ? { host } : {}) } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  await waitFor(async () => { try { return (await get('/api/state')).status === 200; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
+  const cookie = (await get('/')).headers['set-cookie'].map((c) => c.split(';')[0]).join('; ');
+  return { get, cookie };
+};
+const servedProject = async () => { const port = freshPort(); return Object.assign(projectOf({ port }), { port }); };
+
+test('the state gives each card its pictures with an address and no file path, and leaves out a stored path outside backlog/docs', async (t) => {
+  const project = await servedProject();
+  const { get } = await serve(t, project, { see: { pictures: [shot('a.png'), 'outside.png', '../x.png', 3] } });
+  const { userActions } = JSON.parse((await get('/api/state')).body);
   const byId = Object.fromEntries(userActions.map((a) => [a.id, a]));
-  assert.deepEqual(byId.see.pictures.map((p) => p.name), ['a.png']);
-  assert.equal(fs.realpathSync(byId.see.pictures[0].path), fs.realpathSync(path.join(project.root, shot('a.png'))));
+  assert.deepEqual(byId.see.pictures.map((p) => Object.keys(p).sort()), [['name', 'src']]);
+  assert.equal(byId.see.pictures[0].name, 'a.png');
+  assert.ok(byId.see.pictures[0].src.startsWith(`/api/picture?p=${encodeURIComponent(shot('a.png'))}&v=`), byId.see.pictures[0].src);
   assert.equal(byId.bare.pictures, undefined);
 });
 
-// How PowerShell reads a single-quoted string that is the whole of `text`: any of ' \u2018 \u2019 \u201a \u201b opens and closes
-// it, and two of them in a row inside it are one. Anything left after the closing quote would be more PowerShell: null then.
-const PS_SINGLE = /['\u2018\u2019\u201a\u201b]/;
-const readPowershellLiteral = (text) => {
-  if (!PS_SINGLE.test(text[0])) return null;
-  let out = '';
-  for (let i = 1; i < text.length; i += 1) {
-    if (!PS_SINGLE.test(text[i])) { out += text[i]; continue; }
-    if (i + 1 < text.length && PS_SINGLE.test(text[i + 1])) { out += text[i]; i += 1; continue; }
-    return i === text.length - 1 ? out : null;
+test('the server hands out a listed picture with its type, to the page only', async (t) => {
+  const project = await servedProject();
+  fs.writeFileSync(path.join(project.root, shot('v.svg')), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  const { get, cookie } = await serve(t, project, { see: { pictures: [shot('a.png'), shot('b.JPG')] }, 'decision-1': { pictures: [shot('v.svg'), shot('n1.webp')] } });
+  const address = (name) => `/api/picture?p=${encodeURIComponent(shot(name))}&v=1`;
+  for (const [name, type] of [['a.png', 'image/png'], ['b.JPG', 'image/jpeg'], ['v.svg', 'image/svg+xml'], ['n1.webp', 'image/webp']]) {
+    const res = await get(address(name), { cookie });
+    assert.equal(res.status, 200, name);
+    assert.equal(res.headers['content-type'], type);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.equal(res.headers['cross-origin-resource-policy'], 'same-origin');
+    assert.match(res.headers['content-security-policy'], /default-src 'none';.*sandbox$/);
+    assert.deepEqual(res.body, fs.readFileSync(path.join(project.root, shot(name))));
   }
-  return null;
-};
+  assert.equal((await get(address('a.png'))).status, 403, 'no cookie');
+  assert.equal((await get(address('a.png'), { cookie: `agentdesk_token_${project.port}=${'0'.repeat(32)}` })).status, 403, 'another token');
+  assert.equal((await get(address('a.png'), { cookie, host: 'evil.example' })).status, 403, 'another host');
+  assert.equal((await get(address('a.png'), { cookie, method: 'POST' })).status, 405);
+});
 
-test('the page draws one row per picture: the file name and a button that copies the open command (macOS) or the path', () => {
+test('the server hands out nothing else: unlisted files, other spellings, traversal, links out, folders, huge files', async (t) => {
+  const project = await servedProject();
+  const at = (name) => path.join(project.root, shot(name));
+  fs.writeFileSync(at('run.command'), 'x');
+  fs.symlinkSync(path.join(project.root, 'outside.png'), at('out.png'));
+  fs.symlinkSync(at('run.command'), at('inner.png'));
+  fs.mkdirSync(at('dir.png'));
+  fs.writeFileSync(at('huge.png'), '');
+  fs.truncateSync(at('huge.png'), 20 * 1024 * 1024 + 1);
+  // details.json is a file anyone can edit: what it lists is checked again at every request
+  const listed = [shot('out.png'), shot('inner.png'), shot('dir.png'), shot('gone.png'), shot('huge.png'), `${docs}/note.md`];
+  const { get, cookie } = await serve(t, project, { see: { pictures: [shot('a.png')] }, x: { pictures: listed }, y: { pictures: ['outside.png', `${docs}/../../outside.png`, at('b.JPG')] }, z: null });
+  const asked = [...listed, 'outside.png', `${docs}/../../outside.png`, at('a.png'), at('b.JPG'), shot('b.JPG'), `./${shot('a.png')}`, `${docs}/shots/../shots/a.png`, shot('A.PNG'), `${shot('a.png')}\0`, `${docs}/shots`, `${docs}/shots/`, ''];
+  const urls = [...asked.map((p) => `/api/picture?p=${encodeURIComponent(p)}`), '/api/picture', `/api/picture?p=${shot('a.png')}%00`, `/api/picture?p=..%2F..%2Fetc%2Fpasswd`,
+    `/api/picture/${shot('a.png')}`, '/api/picture/', `/${shot('a.png')}`, `/api/picture/../../${shot('a.png')}`];
+  for (const url of urls) {
+    const res = await get(url, { cookie });
+    assert.equal(res.status, 404, url);
+    assert.match(res.headers['content-type'], /^application\/json/, url);
+  }
+});
+
+test('the page draws one thumbnail button per picture, with its name and address', () => {
   const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
   const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('/* pictures:end */'));
-  const { openCommand, pictureRows } = vm.runInNewContext(`${code}; ({ openCommand, pictureRows })`, { esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key });
-  assert.equal(openCommand('/p/my docs/a.png', 'darwin'), 'open "/p/my docs/a.png"');
-  assert.equal(openCommand('/p/my docs/a.png', 'linux'), "'/p/my docs/a.png'");
-  assert.equal(openCommand('C:\\p\\my docs&\\a.png', 'win32'), '"C:\\p\\my docs&\\a.png"');
-  // Windows: what double quotes hold in both cmd and PowerShell stays a quoted path, as before
-  for (const root of ['C:\\My (work)', 'C:\\a & b ^c', "C:\\it's", 'C:\\it\u2019s \u2018x\u2019']) assert.equal(openCommand(`${root}\\a.png`, 'win32'), `"${root}\\a.png"`);
-  // a path with what cmd or PowerShell still reads inside them is copied as an encoded command: letters, digits, + / = only
-  const btoa = (text) => Buffer.from(text, 'latin1').toString('base64');
-  const encoded = vm.runInNewContext(`${code}; openCommand`, { btoa, esc: (s) => s, tx: (key) => key });
-  for (const root of ['C:\\100% $(x) `y` !z! ^w & (v)', "C:\\$it's \u2018a\u2019 \u201ab\u201b", 'C:\\\u201cq\u201d \u201eq %PATH%', 'C:\\$env:USERPROFILE\\x\'; calc; \'']) {
-    const picture = `${root}\\shot.png`;
-    const command = encoded(picture, 'win32');
-    const [, base64] = command.match(/^powershell -NoProfile -EncodedCommand ([A-Za-z0-9+/=]+)$/) || [];
-    assert.ok(base64, command);
-    const script = Buffer.from(base64, 'base64').toString('utf16le');
-    const [, literal] = script.match(/^Invoke-Item -LiteralPath (.*)$/s) || [];
-    assert.equal(readPowershellLiteral(literal), picture, script);
+  const pictureThumbs = vm.runInNewContext(`${code}; pictureThumbs`, { esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key });
+  const html = pictureThumbs('see', [{ name: 'a.png', src: '/api/picture?p=a&v=1' }, { name: 'b.png', src: '/api/picture?p=b&v=1' }]);
+  assert.equal(html.match(/<button type="button" class="thumb" data-view-pictures="see"/g).length, 2);
+  assert.match(html, /data-n="1" data-key="picture:see:1" title="b\.png" aria-label="pic\.open"><img data-picture src="\/api\/picture\?p=b&amp;v=1"/);
+  assert.equal(pictureThumbs('see', undefined), '');
+  assert.ok(!/copy/.test(html), 'no copy button');
+});
+
+test('in a real browser only the drawn picture takes a click: beside it the viewer closes', { skip: !CHROME && 'no Chrome here', timeout: 60000 }, async (t) => {
+  const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+  const style = page.slice(page.indexOf('<style>'), page.indexOf('</style>') + '</style>'.length);
+  const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('// Each press restarts its own hold'));
+  const src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="red"/></svg>')}`;
+  const dir = tmpDir('agentdesk-chrome-');
+  const file = path.join(dir, 'page.html');
+  fs.writeFileSync(file, `<!doctype html><meta charset="utf-8">${style}<body><script>
+    const esc = (s) => String(s), tx = (key) => key, ico = () => '', RTL = true;
+    const lastState = { decisions: [{ id: 'd', pictures: [{ name: 'a.svg', src: ${JSON.stringify(src).replace(/</g, '\\u003c')} }] }] };
+    ${code}
+    window.open607 = () => openViewer('d', 0);
+  </script>`);
+  const profile = path.join(dir, 'profile');
+  const chrome = startChrome(profile);
+  t.after(async () => { await closeChrome(chrome, dir); });
+  const portFile = path.join(profile, 'DevToolsActivePort');
+  const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
+  const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const waiting = new Map();
+  let next = 0;
+  ws.onmessage = (event) => { const message = JSON.parse(event.data); waiting.get(message.id)?.(message); };
+  const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: `file://${file}` });
+  await waitFor(async () => (await evaluate('typeof window.open607')) === 'function', { what: 'the test page' });
+  await evaluate('open607()');
+  await waitFor(async () => (await evaluate('document.querySelector(".vpic").naturalWidth')) === 640, { what: 'the picture' });
+  const box = await evaluate('(() => { const r = document.querySelector(".vpic").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()');
+  assert.deepEqual([box.w, box.h], [640, 360], 'the box of the picture is what is drawn');
+  const click = async (x, y) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
+  const isOpen = () => evaluate('!!document.querySelector(".viewer")');
+  await click(box.x + box.w / 2, box.y + box.h / 2);
+  assert.equal(await isOpen(), true, 'a click on the picture');
+  for (const [x, y] of [[box.x - 20, box.y + box.h / 2], [box.x + box.w + 20, box.y + box.h / 2], [box.x + box.w / 2, box.y - 20], [box.x + box.w / 2, box.y + box.h + 20]]) {
+    await evaluate('open607()');
+    await click(x, y);
+    assert.equal(await isOpen(), false, `a click beside the picture at ${x},${y}`);
   }
-  // what a shell would still read inside double quotes comes back as the one word it is
-  const hostile = `/p/$(id) \`x\` "y" it's !\\a.png`;
-  const echoed = spawnSync('sh', ['-c', `printf %s ${openCommand(hostile, 'darwin').slice('open '.length)}`], { encoding: 'utf8', cwd: tmpDir() });
-  const pasted = spawnSync('sh', ['-c', `printf %s ${openCommand(hostile, 'linux')}`], { encoding: 'utf8', cwd: tmpDir() });
-  if (!echoed.error) assert.deepEqual([echoed.stdout, pasted.stdout], [hostile, hostile]);
-  const rows = pictureRows([{ name: 'a.png', path: '/p/a.png' }, { name: 'b.png', path: '/p/b.png' }], 'darwin');
-  assert.equal(rows.match(/<div class="cmd">/g).length, 2);
-  assert.match(rows, /<code title="open &quot;\/p\/a\.png&quot;">a\.png<\/code><button type="button" class="act copy" data-cmd="open &quot;\/p\/a\.png&quot;">btn\.copyOpen<\/button>/);
-  assert.match(pictureRows([{ name: 'a.png', path: '/p/a.png' }], 'win32'), /data-cmd="&quot;\/p\/a\.png&quot;">btn\.copyPath</);
-  const windowsRow = vm.runInNewContext(`${code}; pictureRows`, { btoa, esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key })([{ name: 'a.png', path: 'C:\\100%\\a.png' }], 'win32');
-  assert.match(windowsRow, /<code title="Invoke-Item -LiteralPath 'C:\\100%\\a\.png'">a\.png<\/code><button type="button" class="act copy" data-cmd="powershell -NoProfile -EncodedCommand [A-Za-z0-9+\/=]+">btn\.copyOpen</);
-  assert.equal(pictureRows(undefined, 'darwin'), '');
-  assert.ok(!/<img|src=/.test(rows), 'no picture is loaded');
 });
 
 test('a link counts as what it points to: a picture name on a script is refused at create and never shown', () => {
@@ -144,7 +210,7 @@ test('a link counts as what it points to: a picture name on a script is refused 
   assert.equal(save(project, { pictures: [shot('alias.png')] }).status, 0);
   const config = { root: project.root, backlogDir: path.join(project.root, 'backlog') };
   const shown = shownPictures(config, [shot('inner.png'), shot('alias.png')]);
-  assert.deepEqual(shown, [{ name: 'alias.png', path: fs.realpathSync(at('a.png')) }]);
+  assert.deepEqual(shown, [{ name: 'alias.png', said: shot('alias.png'), path: fs.realpathSync(at('a.png')) }]);
   fs.rmSync(at('alias.png'));
   fs.symlinkSync(at('run.command'), at('alias.png')); // pointed elsewhere after the card was written
   assert.deepEqual(shownPictures(config, [shot('alias.png')]), []);

@@ -37,6 +37,19 @@ test('Deploys: "Nothing deployed yet today" only when nothing was, and never in 
   assert.match(say(1, ['TASK-9']), /TASK-9/);
 });
 
+test('Deploys: no panel without a deploy on record, and the header cell then shows the latest release and its day', () => {
+  const has = (state) => vm.runInNewContext(`${between('const noDeployText = ', 'const DEPLOY_STATUS')}; hasDeploy(s)`, { s: state });
+  assert.equal(has({ deploy: {}, today: { deploys: 0 }, workers: [{ name: 'exec-task-1-a' }] }), false);
+  for (const state of [{ deploy: { commit: 'abc1234' } }, { deploy: { release: 'v1' } }, { deploy: {}, workers: [{ name: 'deploy-abc1234', status: 'working' }] }, { today: { deploys: 1 } }]) assert.equal(has(state), true);
+  assert.match(html, /\$\('shipped-sec'\)\.hidden = !hasDeploy\(s\);/);
+  const code = `${between('const latest = hasDeploy(s)', 'const relTip = ')}; [latest && latest.name, latestDay]`;
+  const day = (releases, deployed = false) => Array.from(vm.runInNewContext(code, { s: { releases }, hasDeploy: () => deployed, now: Date.parse('2026-12-29T10:00:00Z'), ...words('en') }));
+  assert.deepEqual(day([{ name: 'v1.8.0', time: '2026-12-28T12:00:00Z' }, { name: 'v1.7.0', time: '2026-12-01T12:00:00Z' }]), ['v1.8.0', '28 December']);
+  assert.deepEqual(day([{ name: 'v1.0.0', time: '2025-12-28T12:00:00Z' }]), ['v1.0.0', '28 December 2025']);
+  assert.deepEqual(day([{ name: 'v1.8.0', time: '2026-12-28T12:00:00Z' }], true), [null, ''], 'a deploy on record: the cell is about the deploy');
+  assert.deepEqual(day([]), [undefined, '']);
+});
+
 test('a task that is not started has one name on the whole page', () => {
   for (const language of i18n.languages) assert.equal(i18n.translate(language, 'tstatus')['To Do'], i18n.translate(language, 'remaining.status')['To Do'], language);
 });

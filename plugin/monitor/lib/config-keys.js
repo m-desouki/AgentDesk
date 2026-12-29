@@ -17,6 +17,7 @@ const KNOWN = {
   ownerSteps: { enabled: 1, verbs: 1, skipVerbs: 1 },
   closingCheck: { enabled: 1, verbs: 1, skipVerbs: 1 },
   dispatchReminder: SWITCH, coordinatorReminders: SWITCH, editGuard: SWITCH, resultGuard: SWITCH, readyReminder: SWITCH, replyLanguage: SWITCH, roleLine: SWITCH, autoGate: SWITCH, net: SWITCH,
+  workWake: { enabled: 1, wakeOnStart: 1, maxPerHour: 1 },
   usage: { enabled: 1, pricesFile: 1 },
   scheduler: { mode: 1, maxHeavy: 1, loadStart: 1 },
   taskCap: { open: 1, running: 1 },

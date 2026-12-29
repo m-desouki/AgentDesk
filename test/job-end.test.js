@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { MONITOR_DIR, makeProject, startScript, tmpDir, waitFor } = require('./helpers');
+const { MONITOR_DIR, makeProject, startScript, tmpDir, waitFor, freshPort } = require('./helpers');
 const { session, shellTask, resultPrompt, agentsOf, rowOf } = require('./support/hook-events');
 const { sweepJobs, settleJobs, STALE_JOB_MS } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
 const { shellIn, lookAtShells, elapsedMs } = require(path.join(MONITOR_DIR, 'lib', 'job-process'));
@@ -208,9 +207,8 @@ test('JE11: a short command is not taken for an older child of Claude Code, nor 
   assert.equal(find('sleep 4 # a\nb\u00e9 \u0627npm\tx', shell('sleep 4 # a\\012bM-CM-) M-XM-\'npm\\011x')), 300);
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('JE10: the server closes the job that ended, keeps the one that runs, and posts no silence notice for either', NEEDS_PS, async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { ...GATE, port, language: 'en' } });
   const s = session(project, AS_CLAUDE);
   const [ended, quiet] = [await startJob('bended'), await startJob('bquiet')];

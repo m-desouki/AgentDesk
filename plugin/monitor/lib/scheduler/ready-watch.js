@@ -6,10 +6,10 @@
 // now (a place, a load not in danger, no pause, the plan's limit not reached); places: how many could.
 //   { on: [ids], waited?, waitOn? }        it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
 //                                          but held: the line comes when the hold ends
-//   { from, since?, freeSince?, mark?, rank?, line?, due?, clock?, quiet? }
+//   { from, since?, freeSince?, rank?, line?, due?, clock?, quiet? }
 //                                          ready since `from`; since: left out while something holds it for a while, so `from` stays the
 //                                          one readiness and nothing is said twice; line: it became ready by the end of a wait;
-//                                          freeSince: untouched beside a free agent place since then (mark: the task's updated_date);
+//                                          freeSince: ready beside a free agent place since then;
 //                                          quiet: never told (what was ready at the first pass); due: its feed line waits for `free`;
 //                                          rank: its place in «Ready now»; clock: `from` moved on by the time the work was paused
 // Nothing is announced that was not seen waiting, so a first start, or a restart, says nothing about what was ready before.
@@ -111,9 +111,8 @@ const passOf = (before, { state, list, now, hasPlace, places, paused, monitorSta
     // how long it has been left alone beside a free place; a task whose last run failed or was stopped is not asked for again
     const isListed = entry.line ? startable.has(id) : ready.has(id) && !hasFailed(id);
     if (entry.from && !entry.quiet && isFree && isListed && hasPlace) {
-      const mark = String(task.updated_date || '');
-      const isUntouched = !isStale && was.freeSince && was.mark === mark;
-      Object.assign(entry, { freeSince: isUntouched ? was.freeSince : at, mark, rank: order.indexOf(id) });
+      // an edit of the task's file does not start the time over: only starting it, holding it or a full house does
+      Object.assign(entry, { freeSince: !isStale && was.freeSince ? was.freeSince : at, rank: order.indexOf(id) });
     }
     record.tasks[id] = entry;
   }

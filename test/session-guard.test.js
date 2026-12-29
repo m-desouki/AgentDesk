@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs, quietPort } = require('./helpers');
 const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
@@ -270,7 +270,6 @@ test('the watcher warning: none for 2 minutes after a normal --once exit, then o
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', session_id: 's2' }).output), /NOT running/, 'per session');
 });
 
-const freePort = () => new Promise((resolve) => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
 
 test('/agentdesk:status and /agentdesk:stop are not held for a watcher; the next turn, and every other command, is', async () => {
   const server = net.createServer((socket) => socket.destroy());
@@ -308,13 +307,13 @@ test('Stop asks to re-arm a dead watcher only while the server runs, at most onc
     assert.match(first.reason, /Re-arm it now/);
     assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null);
   } finally { await new Promise((resolve) => server.close(resolve)); }
-  const noServer = makeProject({ config: { port: await freePort() } });
+  const noServer = makeProject({ config: { port: await quietPort() } });
   assert.equal(fire(noServer, { hook_event_name: 'Stop' }).output, null, 'no server: nothing to watch');
 });
 
 test('a stopped monitor asks for no watcher; a crashed one and a running one do, unless a watcher runs', async () => {
   const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'hello' };
-  const stopped = makeProject({ config: { port: await freePort() } });
+  const stopped = makeProject({ config: { port: await quietPort() } });
   assert.equal(fire(stopped, prompt).output, null, 'stopped: no prompt asks');
   assert.equal(fire(stopped, { hook_event_name: 'Stop' }).output, null, 'stopped: the end of a turn does not either');
   serverRecord(stopped);
@@ -459,9 +458,10 @@ test('the background command of hooks.json, run by a shell, records the job; an 
 test('every command in the hook files names its file under the plugin root and has no other shell in it', () => {
   const hooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
   for (const { command } of hooks.flat().flatMap((entry) => entry.hooks)) {
-    const m = /^exec (?:node|sh -c '\[ ! -r "\$0" \] \|\| \. "\$0"') "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?; exit 0$/.exec(command);
+    const m = /^(?:exec node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?; exit 0$/.exec(command);
     assert.ok(m, command);
     assert.equal(command.startsWith('exec node '), m[1].endsWith('.js'), command);
+    assert.deepEqual(command.match(/\$\{?\w*\}?/g), ['${CLAUDE_PLUGIN_ROOT}'], 'the only variable is the plugin\'s folder');
     assert.ok(fs.existsSync(path.join(PLUGIN_DIR, m[1])), m[1]);
   }
 });

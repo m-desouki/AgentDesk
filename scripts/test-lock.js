@@ -87,7 +87,7 @@ const takeTestLocks = ({ worktree, say = console.log, env = process.env, sayEver
     // until the tests start, counted from taking the lock: the wait for the old lock may come first
     info: { project: path.basename(worktree), task: 'npm test', worktree, maxSeconds: oldLockS + runCapSeconds(limitSeconds) },
     env,
-    onWait: (view) => { told = true; lastSaid = Date.now(); say(`test lock: waiting for another heavy test run on this computer: ${whoHolds(view)}`); },
+    onWait: (view, { next }) => { told = true; lastSaid = Date.now(); say(next ? `test lock: waiting for a gate that has the next turn on this computer: ${whoHolds(next)}` : `test lock: waiting for another heavy test run on this computer: ${whoHolds(view)}`); },
     sleep: (ms) => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
       if (Date.now() - lastSaid >= sayEveryMs) { lastSaid = Date.now(); say(`test lock: still waiting (${minutes(Date.now() - started)} min)`); }

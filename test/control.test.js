@@ -7,15 +7,14 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { makeProject, runScript, startScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR, aloneDir } = require('./helpers');
+const { makeProject, runScript, startScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR, aloneDir, freshPort } = require('./helpers');
 const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 const { pidAlive: alive } = require('../plugin/monitor/lib/pid-alive');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const psWorks = inspectPids([process.pid]).size > 0;
 
 test('a stale pid file that now names an unrelated program: status says not running, stop kills nothing, start starts a janitor', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
   const unrelated = spawn('sleep', ['300'], { stdio: 'ignore' });
   try {
     const runDir = path.join(project.stateDir, 'run');
@@ -60,7 +59,7 @@ test('a stale pid file that now names an unrelated program: status says not runn
 });
 
 test('janitor.enabled false: start and restart run the server only and stop a janitor left from before; status says off', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
   const setEnabled = (enabled) => fs.writeFileSync(project.configFile, JSON.stringify({ ...readJson(project.configFile), janitor: { enabled } }));
   const janitorFile = path.join(project.stateDir, 'run', 'janitor.json');
   try {
@@ -118,7 +117,7 @@ const silentStandIn = async (project, port) => {
 };
 
 test('start with this project\'s server silent on the port: says so, starts nothing, no advice about the port', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port } });
   const { child, file, record } = await silentStandIn(project, port);
   try {
@@ -140,7 +139,7 @@ test('start with this project\'s server silent on the port: says so, starts noth
 });
 
 test('stop with a silent port keeps the record of a server that runs or cannot be checked, and signals nothing', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const oldPort = await freePort();
+  const oldPort = freshPort();
   const project = makeProject({ config: { port: oldPort } });
   const { child, file } = await silentStandIn(project, oldPort);
   const stop = (options) => runScript(project, 'control.js', ['stop'], options);
@@ -149,7 +148,7 @@ test('stop with a silent port keeps the record of a server that runs or cannot b
     assert.equal(hung.status, 1, hung.stdout);
     assert.match(hung.stderr, /server: NOT stopped, this project's monitor is there .*does not answer/);
     // the port in the settings was changed while it ran: the new one is free
-    const port = await freePort();
+    const port = freshPort();
     fs.writeFileSync(project.configFile, JSON.stringify({ ...readJson(project.configFile), port }));
     const moved = stop();
     assert.equal(moved.status, 1, moved.stdout);
@@ -171,7 +170,7 @@ const whoAnswers = async (port) => { try { return await (await fetch(`http://127
 const setPort = (project, port) => fs.writeFileSync(project.configFile, JSON.stringify({ ...readJson(project.configFile), port }));
 
 test('the port was changed while the server ran: no second server, the record stays, every command says what to do, and that works', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async (t) => {
-  const [port, other] = [await freePort(), await freePort()];
+  const [port, other] = [freshPort(), freshPort()];
   const project = makeProject({ withGit: true, config: { port, net: false, openInBrowser: false } });
   t.after(() => { setPort(project, port); runScript(project, 'control.js', ['stop']); });
   assert.equal(runScript(project, 'control.js', ['start']).status, 0);
@@ -194,7 +193,7 @@ test('the port was changed while the server ran: no second server, the record st
 });
 
 test('start twice at the same moment: one server, both succeed, and the record names the one that serves', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false, openInBrowser: false, janitor: { enabled: false } } });
   t.after(() => runScript(project, 'control.js', ['stop']));
   const outs = await Promise.all([1, 2, 3].map(() => startScript(project, 'control.js', ['start']).exited));
@@ -204,7 +203,7 @@ test('start twice at the same moment: one server, both succeed, and the record n
 });
 
 test('start while the server of an earlier start still starts up waits for that one', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port, openInBrowser: false, janitor: { enabled: false } } });
   fs.mkdirSync(path.join(project.root, 'monitor'));
   fs.writeFileSync(path.join(project.root, 'monitor', 'server.js'), `setTimeout(() => require('http').createServer((q, r) => r.end(JSON.stringify({ project: 'temp', root: process.cwd(), pid: process.pid }))).listen(${port}, '127.0.0.1'), 2500); process.stdout.write('up');\n`);
@@ -223,7 +222,7 @@ test('start while the server of an earlier start still starts up waits for that 
 
 // A record that came with a copy of the project folder, naming a process that runs in the first one; `lsof` says nothing about it.
 test('a recorded process whose working folder cannot be read is unknown: stop signals nothing', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'linux' && 'Linux reads the folder from /proc') }, async (t) => {
-  const [first, copy] = [makeProject({ config: { port: await freePort() } }), makeProject({ config: { port: await freePort() } })];
+  const [first, copy] = [makeProject({ config: { port: freshPort() } }), makeProject({ config: { port: freshPort() } })];
   fs.mkdirSync(path.join(first.root, 'monitor'));
   fs.writeFileSync(path.join(first.root, 'monitor', 'janitor.js'), "setInterval(() => {}, 1000); process.stdout.write('up');\n");
   const child = spawn(process.execPath, ['monitor/janitor.js'], { cwd: first.root, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -242,7 +241,7 @@ test('a recorded process whose working folder cannot be read is unknown: stop si
 });
 
 test('records that came with a copy of the project folder: the first project\'s processes are not signalled and hold nothing up', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async (t) => {
-  const make = async () => makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+  const make = async () => makeProject({ withGit: true, config: { port: freshPort(), net: false, openInBrowser: false } });
   const [first, copy] = [await make(), await make()];
   for (const project of [first, copy]) t.after(() => runScript(project, 'control.js', ['stop']));
   runScript(first, 'control.js', ['start']);
@@ -267,7 +266,7 @@ const noMove = (!psWorks && 'ps is blocked here (sandbox)') || (process.platform
 
 for (const verb of ['stop', 'start']) {
   test(`the project folder was renamed while the monitor ran: ${verb} ends the old server and janitor`, { skip: noMove }, async (t) => {
-    const first = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+    const first = makeProject({ withGit: true, config: { port: freshPort(), net: false, openInBrowser: false } });
     const moved = at(first, `${first.root}-moved`);
     t.after(() => { runScript(moved, 'control.js', ['stop']); for (const { root } of [first, moved]) fs.rmSync(root, { recursive: true, force: true }); });
     await startAndSettle(first);
@@ -283,7 +282,7 @@ for (const verb of ['stop', 'start']) {
 }
 
 test('a copy of the project folder never ends the original\'s server, also not after the original was moved', { skip: noMove }, async (t) => {
-  const first = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+  const first = makeProject({ withGit: true, config: { port: freshPort(), net: false, openInBrowser: false } });
   const [copy, moved] = [at(first, `${first.root}-copy`), at(first, `${first.root}-moved`)];
   let original = first;
   t.after(() => { runScript(original, 'control.js', ['stop']); for (const { root } of [copy, moved]) fs.rmSync(root, { recursive: true, force: true }); });
@@ -308,7 +307,7 @@ test('init refuses the home folder and a folder that contains a monitored projec
   const inner = path.join(outer, 'apps', 'inner');
   fs.mkdirSync(path.join(inner, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(inner, '.claude', 'monitor.json'), '{"name":"inner","port":6590}');
-  const port = String(await freePort());
+  const port = String(freshPort());
   const nested = runScript({ root: outer }, 'control.js', ['init', '--name', 'outer', '--port', port]);
   assert.equal(nested.status, 1);
   assert.match(nested.stderr, /a folder below this one is already a monitor project/);
@@ -325,7 +324,7 @@ test('init refuses the home folder when HOME names it through a link or with a d
   const home = path.join(dir, 'home');
   fs.mkdirSync(path.join(home, 'shop'), { recursive: true });
   fs.symlinkSync(home, path.join(dir, 'link'));
-  const port = String(await freePort());
+  const port = String(freshPort());
   const init = (root, HOME) => runScript({ root }, 'control.js', ['init', '--name', 'shop', '--port', port], { env: { HOME } });
   for (const HOME of [path.join(dir, 'link'), `/${home}`]) {
     const { status, stderr } = init(home, HOME);
@@ -337,7 +336,7 @@ test('init refuses the home folder when HOME names it through a link or with a d
 });
 
 test('a config named through a link: status, next and stop know the project\'s own server, and still not another project\'s', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const port = await freePort();
+  const port = freshPort();
   const [project, other] = [makeProject({ withGit: true, config: { port } }), makeProject({ withGit: true, config: { port } })];
   const named = (proj) => { const link = path.join(tmpDir(), 'link'); fs.symlinkSync(proj.root, link); return { env: { AGENTDESK_CONFIG: path.join(link, '.claude', 'monitor.json') } }; };
   const [own, foreign] = [named(project), named(other)];
@@ -357,8 +356,8 @@ test('a config named through a link: status, next and stop know the project\'s o
 
 // stop finds the server by its port, not by the pid file: no pid file, and a wrapper process between the shell and node.
 test('stop kills a server that has no pid file, with its wrapper parent, and waits for the port; other projects and programs stay', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort() } });
-  const other = makeProject({ withGit: true, config: { port: await freePort() } });
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
+  const other = makeProject({ withGit: true, config: { port: freshPort() } });
   const wrapperFile = path.join(tmpDir(), 'wrapper-server.js'); // command line names server.js, like `disclaimer -- node monitor/server.js`
   fs.writeFileSync(wrapperFile, `const { spawn } = require('child_process'); const c = spawn(process.execPath, [process.env.WRAPPED_SERVER], { stdio: 'ignore' }); c.on('exit', () => process.exit(0)); setInterval(() => {}, 1000);\n`);
   const launch = (proj) => spawn(process.execPath, [wrapperFile], { cwd: proj.root, stdio: 'ignore', env: projectEnv(proj, { WRAPPED_SERVER: path.join(__dirname, '..', 'plugin', 'monitor', 'server.js') }) });
@@ -392,7 +391,7 @@ test('stop kills a server that has no pid file, with its wrapper parent, and wai
 });
 
 test('restart stops the old server, starts a new one and waits for /api/state 200', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
   try {
     const first = runScript(project, 'control.js', ['start']);
     assert.equal(first.status, 0, first.stderr);
@@ -407,7 +406,7 @@ test('restart stops the old server, starts a new one and waits for /api/state 20
 
 // TASK-599: a test's `control.js stop` ended the owner's monitor and server.log said nothing; now every stop by a signal leaves a dated line.
 test('stop leaves a dated line in server.log that names the signal and the server\'s pid', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'Windows ends a process without a signal it can catch') }, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
   try {
     const start = runScript(project, 'control.js', ['start']);
     assert.equal(start.status, 0, start.stderr);
@@ -419,20 +418,24 @@ test('stop leaves a dated line in server.log that names the signal and the serve
   } finally { runScript(project, 'control.js', ['stop']); }
 });
 
-test('restart refuses while a gate runs, and leaves the server alone', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
-  const project = makeProject({ config: { port: await freePort() } });
+test('stop and restart refuse while a gate runs, and leave the server and the janitor alone', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+  const project = makeProject({ config: { port: freshPort() } });
   const gate = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   const gateLock = require('../plugin/monitor/lib/gate-lock');
   try {
     assert.equal(runScript(project, 'control.js', ['start']).status, 0);
     const { pid } = readJson(path.join(project.stateDir, 'run', 'server.json'));
+    const janitor = readJson(path.join(project.stateDir, 'run', 'janitor.json')).pid;
     const locks = path.join(project.stateDir, 'locks');
     assert.equal(gateLock.acquire('id-TASK-7', { dir: locks, pid: gate.pid, info: { task: 'TASK-7', target: project.root } }).ok, true);
     const refused = runScript(project, 'control.js', ['restart']);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, new RegExp(`not restarted: a gate is running \\(TASK-7, pid ${gate.pid}\\)`));
     assert.ok(refused.stderr.includes(locks));
-    assert.equal(alive(pid), true);
+    const stop = runScript(project, 'control.js', ['stop']);
+    assert.equal(stop.status, 1, stop.stdout);
+    assert.match(stop.stderr, new RegExp(`not stopped: a gate is running \\(TASK-7, pid ${gate.pid}\\)\\. Nothing was stopped`));
+    assert.deepEqual([pid, janitor].map(alive), [true, true]);
     const closed = new Promise((resolve) => gate.once('close', resolve));
     gate.kill('SIGKILL');
     await closed;
@@ -440,8 +443,63 @@ test('restart refuses while a gate runs, and leaves the server alone', { skip: !
   } finally { gate.kill('SIGKILL'); runScript(project, 'control.js', ['stop']); }
 });
 
+test('a restart that does not happen leaves the janitor at work, and status warns when it is gone', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'no SIGSTOP here') }, async () => {
+  const port = freshPort();
+  const project = makeProject({ config: { port, net: false, openInBrowser: false } });
+  const pidOf = (service) => readJson(path.join(project.stateDir, 'run', `${service}.json`)).pid;
+  const status = () => runScript(project, 'control.js', ['status']).stdout;
+  const taker = net.createServer();
+  let server = 0;
+  try {
+    assert.equal(runScript(project, 'control.js', ['start']).status, 0);
+    server = pidOf('server');
+    const janitor = pidOf('janitor');
+    process.kill(server, 'SIGSTOP');
+    const refused = runScript(project, 'control.js', ['restart']);
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.match(refused.stderr, /not restarted: the old server was not stopped.*Nothing was stopped, the janitor included/);
+    assert.match(refused.stderr, /server: NOT stopped[^\n]*run `[^`\n]* restart` again[^\n]*then run `[^`\n]* restart`/);
+    assert.doesNotMatch(refused.stderr, / stop`/);
+    assert.doesNotMatch(refused.stdout, /janitor: stopped/);
+    assert.equal(alive(janitor), true);
+    const stopped = runScript(project, 'control.js', ['stop']);
+    assert.equal(stopped.status, 1, stopped.stdout);
+    assert.match(stopped.stderr, /server: NOT stopped[^\n]*then run `[^`\n]* stop`/);
+    assert.match(stopped.stdout, new RegExp(`janitor: left running \\(pid ${janitor}\\)`));
+    assert.equal(alive(janitor), true);
+    process.kill(janitor, 'SIGKILL');
+    await waitFor(() => !alive(janitor), { what: 'the janitor to end' });
+    assert.match(status(), /janitor:\s+NOT running - warning: .*once the server answers/);
+    process.kill(server, 'SIGCONT');
+    assert.match(status(), /janitor:\s+NOT running - warning: .*run \/agentdesk:start to bring it back/);
+    assert.match(runScript(project, 'control.js', ['start']).stdout, /janitor watcher started/);
+
+    // another program takes the port of a server that died: the start half of a restart fails, the janitor stays
+    const kept = pidOf('janitor');
+    process.kill(server, 'SIGKILL');
+    await waitFor(() => !alive(server), { what: 'the server to end' });
+    server = 0;
+    // tried until it works: on Linux the dead server's port can stay taken for a moment after its process reads as ended
+    await waitFor(() => new Promise((resolve) => {
+      // both are taken off after each try: a failed one would leave its own behind
+      const done = (isUp) => { taker.off('error', no); taker.off('listening', yes); resolve(isUp); };
+      const no = () => done(false);
+      const yes = () => done(true);
+      taker.once('error', no);
+      taker.once('listening', yes);
+      taker.listen(port, '127.0.0.1');
+    }), { what: 'the port of the server that ended to be free' });
+    assert.notEqual(runScript(project, 'control.js', ['restart']).status, 0);
+    assert.equal(alive(kept), true);
+  } finally {
+    if (server && alive(server)) process.kill(server, 'SIGCONT');
+    taker.close();
+    runScript(project, 'control.js', ['stop']);
+  }
+});
+
 test('restart looks at both logs before it stops anything: a refused log leaves the monitor running', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'no named pipes here') }, async () => {
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: freshPort() } });
   const pidOf = (service) => readJson(path.join(project.stateDir, 'run', `${service}.json`)).pid;
   try {
     assert.equal(runScript(project, 'control.js', ['start']).status, 0);
@@ -463,7 +521,7 @@ test('restart looks at both logs before it stops anything: a refused log leaves 
 test('diagnostics without a server: titles are masked by their first 200 characters, and a card that is a FIFO or over 1 MB is skipped', async () => {
   const title = `Velvet harbour ${'and more '.repeat(40)}`;
   const card = (name, rest = '') => `---\nid: TASK-1\ntitle: ${name}\n---\n${rest}`;
-  const project = makeProject({ config: { port: await freePort() }, files: { 'backlog/tasks/task-1 - A.md': card(title), 'backlog/tasks/task-2 - B.md': card('Copper lantern', 'x'.repeat(2 * 1024 * 1024)) } });
+  const project = makeProject({ config: { port: freshPort() }, files: { 'backlog/tasks/task-1 - A.md': card(title), 'backlog/tasks/task-2 - B.md': card('Copper lantern', 'x'.repeat(2 * 1024 * 1024)) } });
   require('child_process').execFileSync('mkfifo', [path.join(project.root, 'backlog', 'tasks', 'task-3 - C.md')]);
   fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
   const at = new Date().toISOString();
@@ -478,7 +536,7 @@ test('diagnostics without a server: titles are masked by their first 200 charact
 });
 
 test('in a sandbox that blocks ps, start and restart start nothing, stop nothing and say to run it outside the sandbox and tell the user', async () => {
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: freshPort() } });
   const blocked = { env: { NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'ps-blocked.js')}` } };
   for (const verb of ['start', 'restart']) {
     const out = runScript(project, 'control.js', [verb], blocked);
@@ -490,7 +548,7 @@ test('in a sandbox that blocks ps, start and restart start nothing, stop nothing
 
 test('init refuses a port out of range, and a port that a sibling project\'s config names, and suggests a free one', async () => {
   const parent = tmpDir();
-  const port = await freePort();
+  const port = freshPort();
   fs.mkdirSync(path.join(parent, 'first', '.claude'), { recursive: true });
   fs.writeFileSync(path.join(parent, 'first', '.claude', 'monitor.json'), JSON.stringify({ name: 'first', port }));
   const second = path.join(parent, 'second');
@@ -503,12 +561,12 @@ test('init refuses a port out of range, and a port that a sibling project\'s con
   assert.match(clash.stderr, /already used by the monitor config .*first.*not running now/);
   assert.match(clash.stderr, /Port \d+ is free: run init again with --port \d+/);
   assert.equal(fs.existsSync(path.join(second, '.claude', 'monitor.json')), false);
-  const other = await freePort();
+  const other = freshPort();
   assert.equal(runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(other)]).status, 0);
 });
 
 test('status exits non-zero when the server is not running', async () => {
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: quietPort() } });
   const out = runScript(project, 'control.js', ['status']);
   assert.match(out.stdout, /server:\s+not running/);
   assert.equal(out.status, 4);
@@ -521,7 +579,7 @@ test('a newcomer is told the command: before init, and when init runs twice; ini
   const early = runScript({ root }, 'control.js', ['start']);
   assert.equal(early.status, 2);
   assert.match(early.stderr, /no monitor yet: in its main folder run \/agentdesk:init in a Claude Code session/);
-  const port = String(await freePort());
+  const port = String(freshPort());
   const first = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);
   assert.equal(first.status, 0, first.stderr);
   const rules = JSON.parse(first.stdout.split('\n').find((line) => line.trim().startsWith('{')));
@@ -546,4 +604,18 @@ test('init from a plugin folder with a star in its path prints only the rule for
   const rules = JSON.parse(out.stdout.split('\n').find((line) => line.trim().startsWith('{')));
   assert.deepEqual(rules.permissions.allow, ['mcp__plugin_agentdesk_monitor__*']);
   assert.match(out.stdout, /^no rule for the wait for your clicks: .*"\*" or a parenthesis/m);
+});
+
+test('start warns of a state folder git does not ignore once for each time it happens', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+  const project = makeProject({ withGit: true, config: { port: freshPort() } });
+  const ignore = path.join(project.root, '.gitignore');
+  const warned = () => /does not ignore the state folder/.test(runScript(project, 'control.js', ['start']).stderr);
+  try {
+    fs.writeFileSync(ignore, '');
+    assert.deepEqual([warned(), warned()], [true, false]);
+    fs.writeFileSync(ignore, '.monitor/\n');
+    assert.equal(warned(), false);
+    fs.writeFileSync(ignore, '');
+    assert.deepEqual([warned(), warned()], [true, false]);
+  } finally { runScript(project, 'control.js', ['stop']); }
 });

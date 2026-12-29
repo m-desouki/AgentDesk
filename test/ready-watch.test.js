@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
-const { tmpDir, makeProject, makeStartedProject, startScript, waitFor, PLUGIN_DIR, projectEnv } = require('./helpers');
+const { tmpDir, makeProject, makeStartedProject, startScript, waitFor, PLUGIN_DIR, projectEnv, freshPort } = require('./helpers');
 const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
 const { takeReady, readyText, readyLedger, withReadySince, tellReady, IDLE_MS, GRACE_MS } = require('../plugin/monitor/lib/ready-told');
 const { loadConfig } = require('../plugin/monitor/lib/config');
@@ -136,12 +135,10 @@ test('told only after 3 minutes with a free place and the task untouched, whatev
   await w.pass(2);
   w.change(2, { updated_date: at(w.clock()) });
   await w.pass();
-  assert.deepEqual(w.take(), [], 'touched: the time starts over');
-  await w.settle();
-  assert.deepEqual(ids(w.take()), ['TASK-2']);
+  assert.deepEqual(ids(w.take()), ['TASK-2'], 'an edit of the task does not start the time over');
 });
 
-test('the 30-minute reminder skips a task whose last run failed or was stopped', async () => {
+test('the 5-minute reminder skips a task whose last run failed or was stopped', async () => {
   for (const status of ['failed', 'stopped']) {
     const w = world();
     w.done(1);
@@ -244,20 +241,38 @@ test('a new wait and its end are a new readiness', async () => {
   assert.deepEqual(ids(w.take()), ['TASK-2']);
 });
 
-test('ready beside a free agent place for 30 minutes: told once, with no feed line', async () => {
+test('ready beside a free agent place for 5 minutes: told with no feed line, and again every 5 minutes while unstarted', async () => {
   const w = world();
   w.done(1);
   await w.pass();
   w.state.tasks.push(task(3));
   assert.deepEqual(await w.pass(), []);
-  for (let i = 0; i < 14; i++) await w.pass(2);
+  for (let i = 0; i < 4; i++) await w.pass();
   assert.deepEqual(w.take(), []);
-  await w.pass(2);
+  await w.pass();
   assert.deepEqual(w.take(), [{ id: 'TASK-3', ended: false }]);
   assert.deepEqual(w.take(), []);
+  for (let i = 0; i < 4; i++) await w.pass();
+  assert.deepEqual(w.take(), []);
+  w.change(3, { updated_date: at(w.clock()) });
+  await w.pass();
+  assert.deepEqual(w.take(), [{ id: 'TASK-3', ended: false }]);
+  w.state.workers = [worker(3)];
+  for (let i = 0; i < 8; i++) await w.pass();
+  assert.deepEqual(w.take(), [], 'started');
 });
 
-test('no free place, or a gap in the passes, starts the 30 minutes over', async () => {
+test('a wait that ended is said as ended once, then as still unstarted', async () => {
+  const w = world();
+  await w.pass();
+  w.done(1);
+  await w.settle();
+  assert.deepEqual(w.take(), [{ id: 'TASK-2', ended: true }]);
+  for (let i = 0; i < 5; i++) await w.pass();
+  assert.deepEqual(w.take(), [{ id: 'TASK-2', ended: false }]);
+});
+
+test('no free place, or a gap in the passes, starts the 5 minutes over', async () => {
   const full = world({ settings: { parallel: false, agents: 3, paused: false } });
   full.done(1);
   await full.pass();
@@ -419,7 +434,7 @@ test('a pass that failed is not asked for again at once', async () => {
 });
 
 test('the words name the tasks and why', () => {
-  assert.match(readyText([{ id: 'TASK-2', ended: true }, { id: 'TASK-3', ended: false }]), /^TASK-2 is ready: the last dependency or wait ended\. TASK-3 has been ready for over 30 minutes/);
+  assert.match(readyText([{ id: 'TASK-2', ended: true }, { id: 'TASK-3', ended: false }]), /^TASK-2 is ready: the last dependency or wait ended\. TASK-3 has been ready for over 5 minutes/);
 });
 
 // ---- the server and the page ----
@@ -427,11 +442,10 @@ test('the words name the tasks and why', () => {
 const quiet = path.join(tmpDir(), 'quiet-load.js');
 fs.writeFileSync(quiet, "require('os').loadavg = () => [0.5, 0.5, 0.5];\n");
 const QUIET = { NODE_OPTIONS: `--require ${quiet}` };
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status, deps = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\nlabels: []\ndependencies: [${deps}]\ncreated_date: '${new Date().toISOString()}'\n---\n\nbody\n`;
 
 test('the server writes the line in the project language and gives «Remaining» the moment', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-1 - A.md': taskFile(1, 'In Progress'), 'backlog/tasks/task-2 - B.md': taskFile(2, 'To Do', 'TASK-1') } });
   const server = startScript(project, 'server.js', [], { env: QUIET });
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
@@ -463,7 +477,7 @@ test('the page says how long it has been ready and not started, in both language
 // ---- the two channels, against a real server ----
 // A record whose grace is over: the pass the server makes before anything is said keeps it, unless something holds the task by now.
 const toldProject = async (t, { config = {}, labels = '' } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const file = taskFile(2, 'To Do').replace('labels: []', `labels: [${labels}]`);
   const project = makeProject({ withGit: true, config: { port, ...config }, files: { 'backlog/tasks/task-2 - B.md': file } });
   fs.mkdirSync(project.stateDir, { recursive: true });
@@ -488,18 +502,18 @@ test('the next prompt says it once', async (t) => {
   const { project, seed } = await toldProject(t);
   seed();
   assert.match(await prompt(project), /TASK-2 is ready/);
-  assert.doesNotMatch(await prompt(project), /TASK-2/);
+  assert.doesNotMatch(await prompt(project), /TASK-2 (is ready|has been ready)/);
 });
 
 test('a hold or a pause put on since the last pass is seen before anything is said', async (t) => {
   const held = await toldProject(t, { labels: 'hold' });
   held.seed();
-  assert.doesNotMatch(await prompt(held.project), /TASK-2/);
+  assert.doesNotMatch(await prompt(held.project), /TASK-2 (is ready|has been ready)/);
 
   const paused = await toldProject(t);
   changeWorkSettings(paused.project.root, { paused: true }, projectEnv(paused.project));
   paused.seed();
-  assert.doesNotMatch(await prompt(paused.project), /TASK-2/);
+  assert.doesNotMatch(await prompt(paused.project), /TASK-2 (is ready|has been ready)/);
 });
 
 test('the button watcher prints it and ends, and the prompt does not say it again', async (t) => {
@@ -511,7 +525,7 @@ test('the button watcher prints it and ends, and the prompt does not say it agai
   clearTimeout(giveUp);
   assert.equal(watched.status, 0, watched.stdout);
   assert.match(watched.stdout, /^READY TASK-2 is ready/m);
-  assert.doesNotMatch(await prompt(project), /TASK-2/);
+  assert.doesNotMatch(await prompt(project), /TASK-2 (is ready|has been ready)/);
 });
 
 test('with no server to ask, nothing is said', async () => {

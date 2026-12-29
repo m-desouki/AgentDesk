@@ -13,6 +13,7 @@
 //   ready       a task in «Ready now» that only needs its build started, ready for READY_GRACE_MS, while a coordinator is at work, work is
 //               not paused, the agent limit is not reached and the load is not in danger; not a task held by a label, a recorded wait, a
 //               deferral, or a visual task without mockup-ok.
+//   codeGone    the folder the server runs from is gone: a plugin update deleted it (lib/page-health.js).
 //   sandbox     the server was started where it may not list processes (a command sandbox).
 // No dependencies beyond the monitor's own lib.
 const path = require('path');
@@ -32,7 +33,7 @@ const READY_GRACE_MS = 15 * 60 * 1000;
 const HOLD_LABELS = ['needs-decision', 'later', 'hold', 'draft', 'mockup'];
 const GUARD_SWITCHES = ['editGuard', 'resultGuard', 'coordinatorReminders'];
 const HEALTH_FILE = 'health.json';
-const KINDS = ['watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
+const KINDS = ['codeGone', 'watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
 
 const ms = (value) => { const at = Date.parse(value || ''); return Number.isFinite(at) ? at : NaN; };
 const iso = (at) => new Date(at).toISOString();
@@ -132,8 +133,12 @@ const checkReady = ({ ready = [], tasks = [], waits = {}, work = {}, running = 0
 
 const checkSandbox = ({ sandboxed, startedMs }) => (sandboxed && Number.isFinite(startedMs) ? [{ key: 'sandbox', kind: 'sandbox', level: 'warn', since: iso(startedMs) }] : []);
 
+// The server's own code folder was deleted (a plugin update). Nothing else is looked at then (server.js healthFacts).
+const checkCodeGone = ({ codeGone, now }) => (codeGone ? [{ key: 'codeGone', kind: 'codeGone', level: 'bad', since: iso(now) }] : []);
+
 // Every check over one set of facts. A check that throws takes only itself out.
 const checkAll = (facts, onError = () => {}) => {
+  if (facts.codeGone) return checkCodeGone(facts);
   const atWork = isAtWork(facts, facts.now);
   const all = [];
   for (const check of [checkWatcher, checkJanitor, checkGuards, checkUndelivered, checkReady, checkSandbox]) {
@@ -167,6 +172,7 @@ const track = (open, problems, now) => {
 
 // The feed line of a problem that just showed, in the project's language; info (a guard off on purpose) has none.
 const FEED_TEXT = {
+  codeGone: (language) => i18n.translate(language, 'server.health.codeGone'),
   watcher: (language) => i18n.translate(language, 'server.health.watcher'),
   undelivered: (language, id) => i18n.translate(language, 'server.health.undelivered', { id }),
   janitorFailed: (language) => i18n.translate(language, 'server.health.janitorFailed'),
@@ -202,7 +208,8 @@ const createHealth = ({ stateDir, language = 'en', writes = true, everyMs = 15 *
       const line = feedLineOf(item, language);
       if (!line) continue;
       // auto: the monitor wrote it, the owner was told nothing by the coordinator (lib/result-delivery.js does not count it)
-      try { appendFeedLine(path.join(stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: iso(facts.now), kind: line.kind, ref: line.ref, text: line.text, auto: true }); } catch (e) { onError('feed', e); }
+      // routine: «ready» alone; every other line here warns of a fault, and the page never folds those
+      try { appendFeedLine(path.join(stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: iso(facts.now), kind: line.kind, ref: line.ref, text: line.text, auto: true, ...(item.kind === 'ready' ? { routine: true } : {}) }); } catch (e) { onError('feed', e); }
     }
     return items;
   };

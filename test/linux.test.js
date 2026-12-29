@@ -6,10 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR, aloneDir, projectEnv } = require('./helpers');
+const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR, aloneDir, projectEnv, freshPort } = require('./helpers');
 const rules = require('../plugin/monitor/lib/janitor-rules');
 const fileLock = require('../plugin/monitor/lib/file-lock');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
@@ -19,7 +18,6 @@ const { nodeProblem } = require('../plugin/monitor/lib/node-version');
 
 const psWorks = fileLock.inspectPids([process.pid]).size > 0;
 const needsPs = { skip: !psWorks && 'ps is blocked here (sandbox)' };
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const DEAD_PID = 2 ** 22 + 777;
 
 // A PATH with only the named tools of this machine, plus stand-ins: { ps: '<sh script>' }.
@@ -119,7 +117,7 @@ test('a gate lock from another container: waited for, listed as running elsewher
   const write = (at) => fs.writeFileSync(file, JSON.stringify({ pid: DEAD_PID, space: 'linux-other', task: 'MAIN', at: new Date(at).toISOString() }));
   write(Date.now());
   assert.equal(gateLock.acquire('id-MAIN', { dir, waitMs: 50, pollMs: 20 }).ok, false);
-  assert.deepEqual(gateLock.liveGateHolders(dir, { inspect: () => new Map() }), [{ pid: DEAD_PID, id: 'MAIN', elsewhere: true }]);
+  assert.deepEqual(gateLock.liveGateHolders(dir, { inspect: () => new Map() }), [{ pid: DEAD_PID, id: 'MAIN', elsewhere: true, file }]);
   write(Date.now() - gateLock.MAX_UNVERIFIED_HOLD_MS - 1000);
   assert.deepEqual(gateLock.liveGateHolders(dir), []);
   assert.equal(gateLock.acquire('id-MAIN', { dir }).ok, true);
@@ -133,7 +131,7 @@ test('a lock names the process space of its writer; one without it is local ever
 });
 
 test('a janitor started in another container: not a second one while its log moves, replaced once the log is quiet', needsPs, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort(), language: 'en' } });
+  const project = makeProject({ withGit: true, config: { port: freshPort(), language: 'en' } });
   const pidFile = path.join(project.stateDir, 'run', 'janitor.json');
   const log = path.join(project.stateDir, 'logs', 'janitor-watch.log');
   for (const file of [pidFile, log]) fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -151,7 +149,7 @@ test('a janitor started in another container: not a second one while its log mov
 });
 
 test('stop never signals by a pid that belongs to another container', needsPs, async () => {
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: freshPort() } });
   const { port } = readJson(project.configFile);
   const server = http.createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ project: 'temp', root: project.root, pid: process.pid, pidSpace: 'linux-other' })); });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
@@ -176,7 +174,7 @@ test('toolProblem tells not installed, BusyBox and a sandbox apart', () => {
 });
 
 test('stop and restart fail, and say why, when ps is missing or blocked; the server keeps running', needsPs, async () => {
-  const project = makeProject({ withGit: true, config: { port: await freePort(), language: 'en' } });
+  const project = makeProject({ withGit: true, config: { port: freshPort(), language: 'en' } });
   try {
     assert.equal(runScript(project, 'control.js', ['start']).status, 0);
     const before = readJson(path.join(project.stateDir, 'run', 'server.json')).pid;
@@ -236,7 +234,7 @@ test('no git, no repository, no commit: one line each from init, start and the g
   }
   for (const [env, why] of [[{ PATH: noGitPath }, /note: `git` is not installed/], [{}, /note: .* is not a git repository/]]) {
     const root = aloneDir();
-    const init = runScript({ root }, 'control.js', ['init', '--name', 'x', '--port', String(await freePort())], { env });
+    const init = runScript({ root }, 'control.js', ['init', '--name', 'x', '--port', String(freshPort())], { env });
     assert.equal(init.status, 0, init.stderr);
     assert.match(init.stdout, why);
   }

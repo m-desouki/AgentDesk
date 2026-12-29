@@ -198,7 +198,7 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   assert.equal(JSON.parse(byPort.stdout || '{}').hookSpecificOutput?.permissionDecision, 'deny', byPort.stderr);
   // a plugin root with only the shell filter would make node fail loudly: an ordinary command never gets that far
   const filterOnly = filterOnlyRoot(t);
-  assert.notEqual(viaShell('pkill -f chrome', { CLAUDE_PLUGIN_ROOT: filterOnly }).stderr, '');
+  assert.match(JSON.parse(viaShell('pkill -f chrome', { CLAUDE_PLUGIN_ROOT: filterOnly }).stdout).hookSpecificOutput.permissionDecisionReason, /could not check this command/);
   const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnly });
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });

@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript, cpuMs } = require('./helpers');

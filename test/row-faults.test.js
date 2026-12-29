@@ -2,20 +2,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { git, makeProject, startScript, waitFor } = require('./helpers');
+const { git, makeProject, startScript, waitFor, freshPort } = require('./helpers');
 
 const MIN = 60 * 1000;
 const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * MIN).toISOString();
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status = 'In Progress', extra = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n${extra}---\n\n## Description\n\nwork\n`;
 const agent = (id, role, extra = {}) => ({ id, role, status: 'done', task: 'TASK-7', note: `note ${id}`, model: 'sonnet', startedAt: iso(14 * 60), updatedAt: iso(13 * 60), ...extra });
 
 // TASK-7 as the server tells it: its pipeline row and its line of «Remaining». prepare: git work done first, returning the
 // commit the gate record carries.
 const view = async (t, { agents = [], check, prepare, status, extra } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-7 - Work-7.md': taskFile(7, status, extra), 'backlog/tasks/task-9 - Work-9.md': taskFile(9, 'To Do') } });
   const commit = prepare ? prepare(project.root) : '';
   fs.mkdirSync(project.stateDir, { recursive: true });

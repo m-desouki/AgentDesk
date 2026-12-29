@@ -3,11 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor, cpuMs } = require('./helpers');
+const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor, cpuMs, freshPort } = require('./helpers');
 const { execFileSync } = require('child_process');
 const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
 const i18n = require('../plugin/monitor/i18n');
@@ -159,7 +158,7 @@ test('the same error is one problem with a count, the newest first; old lines an
 // ---- the page's side ----
 const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
 const block = html.slice(html.indexOf('/* report:begin */'), html.indexOf('/* report:end */'));
-const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, problemAct, REPORT_URL_MAX, REPORT_QUIET_MS })`);
+const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, problemAct, reportTitle, markCounts, markedHtml, shortAbout, maskTyped, REPORT_URL_MAX, REPORT_QUIET_MS })`);
 const ABOUT = { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' };
 const PROBLEM = { key: 'k1', source: 'record-agent', event: 'PreToolUse', message: "open '<state>/agents.json' & more", count: 3 };
 // The ids and the required fields of a GitHub form, read from its file.
@@ -167,47 +166,142 @@ const formOf = (file) => fs.readFileSync(path.join(ROOT_DIR, '.github', 'ISSUE_T
   .map((part) => ({ id: /^\s+id: (\S+)/m.exec(part)?.[1], required: /required: true/.test(part) })).filter((field) => field.id);
 
 test('the address opens this project\'s form with every required field filled, under the ids the form has', () => {
-  const bug = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM), steps: '' }, ABOUT, PROBLEM);
+  const found = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM), note: 'pushing a branch' }, ABOUT, PROBLEM, 'Diag line 1\nDiag line 2');
+  const mine = page.buildReport({ kind: 'bug', note: 'No row showed\nfor TASK-4' }, ABOUT);
   const idea = page.buildReport({ kind: 'idea', idea: 'Sort the list\nplease', why: 'أريد الأهم في الأعلى' }, ABOUT);
-  for (const [report, file] of [[bug, 'bug_report.yml'], [idea, 'feature_request.yml']]) {
+  for (const [report, file] of [[found, 'monitor_report.yml'], [mine, 'monitor_report.yml'], [idea, 'feature_request.yml']]) {
     const url = new URL(report.url);
     assert.equal(url.origin + url.pathname, 'https://github.com/m-desouki/AgentDesk/issues/new');
     const params = Object.fromEntries(url.searchParams);
     assert.equal(params.template, file);
     const form = formOf(file);
-    assert.ok(form.length >= 3);
     for (const { id, required } of form) if (required) assert.ok(params[id], `${file}: ${id} is filled`);
     for (const key of Object.keys(params)) assert.ok(['template', 'title'].includes(key) || form.some((field) => field.id === key), `${file} has a field ${key}`);
-    assert.deepEqual([report.missing, report.long], ['', false]);
-    assert.equal(params.version, '9.9.9');
+    assert.deepEqual([report.missing, report.long, report.trimmed], ['', false, false]);
   }
-  assert.equal(new URL(bug.url).searchParams.get('what'), page.problemText(PROBLEM), 'the text arrives as it was shown');
-  assert.equal(new URL(bug.url).searchParams.get('title'), `record-agent: ${PROBLEM.message}`);
+  assert.deepEqual(formOf('monitor_report.yml'), [{ id: 'what', required: true }, { id: 'details', required: false }], 'two boxes');
+  const params = Object.fromEntries(new URL(found.url).searchParams);
+  assert.equal(params.what, `${page.problemText(PROBLEM)}\n\npushing a branch`, 'the text as shown, then the note');
+  assert.equal(params.details, 'AgentDesk 9.9.9 · macOS (Darwin 1.2), Node 24.0.0\n\nDiag line 1\nDiag line 2', 'the diagnostics travel in the link');
+  assert.equal(params.title, "record-agent: open '<state>/agents.json' & more");
+  assert.equal(new URL(mine.url).searchParams.get('title'), 'No row showed');
+  assert.equal(new URL(mine.url).searchParams.get('details'), 'AgentDesk 9.9.9 · macOS (Darwin 1.2), Node 24.0.0', 'none chosen, none sent');
   assert.equal(new URL(idea.url).searchParams.get('title'), 'Sort the list');
   assert.equal(new URL(idea.url).searchParams.get('problem'), 'أريد الأهم في الأعلى');
+  assert.equal(new URL(idea.url).searchParams.get('version'), '9.9.9');
 });
 
-test('what the owner takes out of the text is gone from the title too; a broken character does not stop the page', () => {
+test('the title never carries a masked value or a key=value piece, nor the whole error line', () => {
+  const at = (message) => page.reportTitle({ source: 'guard-push' }, page.problemText({ ...PROBLEM, source: 'guard-push', message }));
+  assert.equal(at('Cannot read <project>/<path> on branch <path>: ENOENT, token=ghp_***'), 'guard-push: Cannot read <project>/<path> on branch <path>: ENOENT');
+  assert.equal(at('token=ghp_*** expired; try again'), 'guard-push: expired');
+  assert.equal(at('Bearer *** refused'), 'guard-push: Bearer refused');
+  assert.equal(at('api_key=***'), 'guard-push: error');
+  assert.ok([...at('x'.repeat(300))].length <= 80);
+  // what the owner takes out of the text is gone from the title too
   const text = page.problemText(PROBLEM).replace('agents.json', 'REMOVED');
-  const url = page.buildReport({ kind: 'bug', what: text }, ABOUT, PROBLEM).url;
-  assert.doesNotMatch(decodeURIComponent(url), /agents\.json/);
-  assert.equal(new URL(url).searchParams.get('title'), "record-agent: open '<state>/REMOVED' & more");
-  assert.equal(new URL(page.buildReport({ kind: 'bug', what: 'only this' }, ABOUT, PROBLEM).url).searchParams.get('title'), 'only this');
-  assert.doesNotThrow(() => page.buildReport({ kind: 'bug', what: 'x\ud83d' }, ABOUT));
+  assert.doesNotMatch(decodeURIComponent(page.buildReport({ kind: 'bug', what: text }, ABOUT, PROBLEM).url), /agents\.json/);
+  assert.equal(page.reportTitle(PROBLEM, 'only this'), 'only this');
+  assert.doesNotThrow(() => page.buildReport({ kind: 'bug', note: 'x\ud83d' }, ABOUT));
 });
 
-test('an empty report is not sent; a text too long for an address opens the form without it and is there to paste', () => {
-  assert.equal(page.buildReport({ kind: 'bug', what: '  ' }, ABOUT).missing, 'what');
+test('what the owner types is masked like an error before it reaches the title or the link', () => {
+  const typed = 'push failed token=abc123secret ghp_ABCDEFGHIJKLMNOPQRSTuv in /Users/jane/acme-shop/src at jane@acme.com via https://intranet.acme/x';
+  const report = page.buildReport({ kind: 'bug', note: typed }, ABOUT);
+  const url = decodeURIComponent(report.url);
+  for (const secret of ['abc123secret', 'ABCDEFGHIJKLMNOPQRST', '/Users/jane', 'acme-shop', 'jane@acme.com', 'intranet.acme']) assert.ok(!url.includes(secret), secret);
+  assert.equal(new URL(report.url).searchParams.get('what'), 'push failed token=*** ghp_*** in <path> at <email> via <url>');
+  assert.equal(new URL(report.url).searchParams.get('title'), 'push failed ghp_*** in <path> at <email> via <url>'.replace(' ghp_***', ''));
+  const idea = page.buildReport({ kind: 'idea', idea: 'Read C:\\Users\\jane\\notes.txt', why: 'sk-ant-api03-abcdefghijkl' }, ABOUT);
+  assert.equal(new URL(idea.url).searchParams.get('title'), 'Read <path>');
+  assert.equal(new URL(idea.url).searchParams.get('problem'), 'sk-ant-***');
+  // plain words, commands and fractions stay
+  assert.equal(page.maskTyped('I typed /agentdesk:status and and/or 3/4 at 10:30'), 'I typed /agentdesk:status and and/or 3/4 at 10:30');
+  const note = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM), note: 'see ~/work/x' }, ABOUT, PROBLEM);
+  assert.match(new URL(note.url).searchParams.get('what'), /\n\nsee <path>$/, 'the note under a found error too');
+});
+
+test('typed masking: prose stays readable, and the secrets people paste are masked', () => {
+  // plain prose that looks a little like a secret stays as written
+  for (const prose of ['cookie: the banner is gone', 'basic settings page', 'Basic understanding of it', 'author: Jane', 'tokens: 1200 used', 'secret: the plan', 'key: the cache', 'pass: 3 tests',
+    'branch sk-refactor-payment-flow-2', 'installed agentdesk@1.8.0', 'version 1.8.0.1 is out', 'v1.2.3.4 and 10.30', 'Bearer of bad news', 'I typed /agentdesk:status and and/or 3/4 at 10:30']) assert.equal(page.maskTyped(prose), prose, prose);
+  const masked = {
+    '--token abc123def456': '--token ***',
+    '--password hunter22secret': '--password ***',
+    'curl -u jane:hunter22secret https://x': 'curl -u jane:*** <url>',
+    'key=abc123def456': 'key=***',
+    '"token": "abc123def456"': '"token": "***"',
+    '{"password":"hunter22secret"}': '{"password":"***"}',
+    'pass: hunter22secret': 'pass: ***',
+    'password: hunter': 'password: ***',
+    'Authorization: token abcdef123456': 'Authorization: ***',
+    'Authorization: Bearer abcdef123456': 'Authorization: ***',
+    'header Bearer abcdef123456': 'header Bearer ***',
+    'see /Users/jane/My Projects/acme/src/a.js now': 'see <path> now',
+    'open \\\\server\\share\\notes.txt': 'open <path>',
+    'mail jane@acme.com today': 'mail <email> today',
+    'host 192.168.1.20 down': 'host <ip> down',
+    'key sk-proj-abcDEF1234567890ghijKL': 'key sk-proj-***',
+    'open "C:\\Users\\Jane Doe" failed': 'open "<path>" failed',
+    'in "/Users/jane/My Documents", then': 'in "<path>", then',
+    "copied '\\\\server\\share\\Jane Doe\\a.txt'": "copied '<path>'",
+    'كلمة السر: abc123def456': 'كلمة السر: ***',
+    'Cookie: session=abc123; theme=dark': 'Cookie: ***',
+  };
+  for (const [typed, want] of Object.entries(masked)) assert.equal(page.maskTyped(typed), want, typed);
+  // a mark the server wrote keeps its path
+  assert.equal(page.maskTyped('Cannot read <project>/a/b/c here'), 'Cannot read <project>/a/b/c here');
+  // whatever lib/redact.js masks in prose is masked here too
+  const { redact } = require('../plugin/monitor/lib/redact');
+  for (const text of ['token=abc123secret', 'api_key: AbC123dEf456', '--password=hunter22', 'Bearer abcDEF123456789', 'sk-ant-api03-abcdefghijkl', 'ghp_ABCDEFGHIJKLMNOPQRSTuv', 'AKIAABCDEFGHIJKLMNOP', 'https://jane:hunter22@host/x', '-u jane:hunter22']) {
+    assert.notEqual(redact(text, { prose: true }), text, `redact masks ${text}`);
+    assert.notEqual(page.maskTyped(text), text, text);
+  }
+});
+
+test('a found error the owner edited is masked too, in the text and the title', () => {
+  const edited = 'Hook failed token=abc123secret in /Users/jane/x/y for jane@acme.com';
+  const report = page.buildReport({ kind: 'bug', what: edited, note: '' }, ABOUT, PROBLEM);
+  const params = new URL(report.url).searchParams;
+  assert.equal(params.get('what'), 'Hook failed token=*** in <path> for <email>');
+  for (const secret of ['abc123secret', '/Users/jane', 'jane@acme.com']) { assert.ok(!params.get('title').includes(secret), secret); assert.ok(!report.text.includes(secret), secret); }
+  const marks = page.buildReport({ kind: 'bug', what: page.problemText({ ...PROBLEM, message: 'open <project>/a/b/c failed' }), note: '' }, ABOUT, PROBLEM);
+  assert.match(new URL(marks.url).searchParams.get('what'), /<project>\/a\/b\/c/);
+});
+
+test('marks: counted by kind for the green line, and wrapped for the full text without letting HTML in', () => {
+  assert.deepEqual({ ...page.markCounts('<project>/<path> at <path>, <user>@<host> <url> <ip> <email> <text> token=ghp_*** <state>') }, { folders: 2, paths: 2, names: 2, addresses: 3, other: 1, keys: 1 });
+  assert.deepEqual({ ...page.markCounts('nothing here <b>') }, {});
+  assert.equal(page.markedHtml('<b>x</b> <path> a=***'), '&lt;b&gt;x&lt;/b&gt; <mark>&lt;path&gt;</mark> a=<mark>***</mark>');
+  assert.equal(page.shortAbout(ABOUT), 'AgentDesk 9.9.9 · macOS · Node 24');
+});
+
+test('an empty report is not sent; a text too long for an address opens the form without it, and the diagnostics give way first', () => {
+  assert.equal(page.buildReport({ kind: 'bug', note: '  ' }, ABOUT).missing, 'note');
+  assert.equal(page.buildReport({ kind: 'bug', what: ' ', note: 'only a note' }, ABOUT, PROBLEM).missing, 'what');
   assert.equal(page.buildReport({ kind: 'idea', idea: '' }, ABOUT).missing, 'idea');
   assert.equal(page.buildReport({ kind: 'idea', idea: 'x', why: ' ' }, ABOUT).missing, 'why');
-  const long = page.buildReport({ kind: 'bug', what: 'ش'.repeat(1500), steps: 'first' }, ABOUT);
-  assert.equal(long.long, true);
+  const diagnostics = Array.from({ length: 300 }, (_, i) => `line ${i} with some words in it`).join('\n');
+  const trimmed = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM) }, ABOUT, PROBLEM, diagnostics);
+  assert.deepEqual([trimmed.trimmed, trimmed.long], [true, false]);
+  assert.ok(trimmed.url.length <= page.REPORT_URL_MAX);
+  const details = new URL(trimmed.url).searchParams.get('details');
+  assert.match(details, /^AgentDesk 9\.9\.9[\s\S]*\nline 0 with[\s\S]*\n… \(\d+ more lines left out to fit in the link\)$/);
+  assert.ok(trimmed.text.includes('line 299 with'), 'the copy holds them all');
+  const long = page.buildReport({ kind: 'bug', note: 'ش'.repeat(1500) }, ABOUT, null, diagnostics);
+  assert.deepEqual([long.long, long.trimmed], [true, false]);
   assert.ok(long.url.length < page.REPORT_URL_MAX);
   assert.equal(new URL(long.url).searchParams.get('what'), null);
-  assert.ok(long.text.includes('ش'.repeat(1500)) && long.text.includes('first') && long.text.includes('9.9.9'));
+  assert.equal(new URL(long.url).searchParams.get('template'), 'monitor_report.yml');
+  assert.ok(long.text.includes('ش'.repeat(1500)) && long.text.includes('9.9.9') && long.text.includes('line 299'));
+  const longIdea = page.buildReport({ kind: 'idea', idea: 'Sort', why: 'ش'.repeat(1500) }, ABOUT);
+  assert.deepEqual([longIdea.long, longIdea.idea], [true, true]);
+  assert.equal(new URL(longIdea.url).searchParams.get('problem'), null);
+  assert.equal(new URL(longIdea.url).searchParams.get('template'), 'feature_request.yml');
+  assert.ok(longIdea.text.includes('ش'.repeat(1500)));
 });
 
-test('Review report and Ignore act on the same error, the newest one the line names; Open in GitHub quiets nothing', () => {
+test('Review report and Ignore act on the same error, the newest one the line names; opening GitHub quiets nothing, «I sent it» does', () => {
   const older = { ...PROBLEM, key: 'k0' };
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(page.problemAct('review', [PROBLEM, older])), { open: PROBLEM, quiet: [] });
@@ -216,7 +310,9 @@ test('Review report and Ignore act on the same error, the newest one the line na
   const line = html.slice(html.indexOf('const problemLineHtml'), html.indexOf('const alertLineHtml'));
   assert.match(line, /problemWords\(alert\)/, 'the line names the newest error');
   const send = html.slice(html.indexOf("$('report-send').addEventListener('click'"), html.indexOf('// The sound.'));
-  assert.ok(send.length > 0 && !send.includes('quietProblems'), 'Open in GitHub does not hide the error');
+  const opened = send.slice(0, send.indexOf("$('report-sent-yes')"));
+  assert.ok(opened.length > 0 && !opened.includes('quietProblems'), 'opening GitHub does not hide the error');
+  assert.match(send.slice(send.indexOf("$('report-sent-yes')")), /^\$\('report-sent-yes'\)\.onclick = \(\) => \{\n  if \(reportProblem\) quietProblems\(\[reportProblem\.key\]\);/, '«I sent it» hides the error the window was opened for');
   const clicks = html.slice(html.indexOf("const act = e.target.closest('[data-problem-act]')"));
   assert.match(clicks.slice(0, 300), /problemAct\(act, problemsNow\(\)\)/);
 });
@@ -232,7 +328,7 @@ test('an error the owner ignored stays quiet for a week; another one still shows
 });
 
 test('a logged hook error reaches /api/state cleaned, with the version and the system beside it', async (t) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port } });
   execFileSync('git', ['-C', project.root, 'branch', 'feature/zeta-billing']);
   writeLog(project.stateDir, [

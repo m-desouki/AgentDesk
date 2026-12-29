@@ -3,18 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
+const { makeProject, startScript, waitFor, freshPort } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
 const { forScript } = require('./support/for-script');
 const i18n = require('../plugin/monitor/i18n');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 test('the machine reading names the live gates that only wait for their turn', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false } });
   const locks = path.join(project.stateDir, 'locks');
   for (const id of ['TASK-48', 'TASK-49']) assert.equal(gateLock.acquire(`id-${id}`, { dir: locks, info: { task: id } }).ok, true);
@@ -74,7 +72,7 @@ for (const language of ['ar', 'en']) {
 
 // TASK-580: a gate on the gate server has no process here; the gates answer says so, and the where chip does not call it local work.
 test('the gates answer names the gate that runs on the gate server, not one whose remote run is on this computer now', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false } });
   const remote = { result: 'running', lane: 'remote', startedAt: new Date().toISOString(), owner: process.pid };
   fs.mkdirSync(project.stateDir, { recursive: true });

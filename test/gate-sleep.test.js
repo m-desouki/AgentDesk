@@ -55,5 +55,5 @@ for (const [exit, expected] of [[1, 'interrupted'], [0, 'passed']]) {
 test('page and live view: an interrupted gate keeps its neutral row even with failing tests, and says that the Mac slept', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', file), 'utf8');
   assert.match(read('lib/gate-live.js'), /st\.summary\.fail > 0\)\) && !c\.interrupted/);
-  assert.match(read('index.html'), /gate\?\.interrupted \? tx\('recent\.slept'\) : tx\('recent\.stopped'\)/);
+  assert.match(read('index.html'), /gate\?\.interrupted \? \(gate\.interrupted === 'killed' \? tx\('recent\.killed'\) : tx\('recent\.slept'\)\) : tx\('recent\.stopped'\)/);
 });

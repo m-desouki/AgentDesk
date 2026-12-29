@@ -60,7 +60,7 @@ const fromHost = ({ worktreesDir, reviewsFile }) => {
     enabled: bool, capUsd: number, limits: (value) => isPlain(value) && number(value.min) && number(value.max), spentUsd: orNull(number), allUsd: orNull(number), reservedUsd: orNull(number),
     leftUsd: number, problem: text(500), since: time, month: word, monthUsd: orNull(number), tasksLeft: orNull(number), isReady: bool, stopped: word,
     tooDear: number, tooDearUsd: orNull(number), source: word, sources: listOf(word, 10), ofTen: number, shares: listOf(number, 10), atOnce: number, isAtOnceBroken: bool,
-    lastStarts: (value) => isPlain(value) && number(value.credit) && number(value.plan), isTurn: bool,
+    lastStarts: (value) => isPlain(value) && number(value.credit) && number(value.plan), isTurn: bool, isCreditNext: bool, lostAt: time,
     service: orNull((value) => isPlain(value) && word(value.kind) && time(value.until)), isPaused: bool, minReserveUsd: number, results: number,
     maxResults: number, fitting: orNull(number), unlabelled: number, claude: orNull(bool), typedError: word,
   };

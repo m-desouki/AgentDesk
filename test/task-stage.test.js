@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
+const { makeProject, startScript, waitFor, freshPort } = require('./helpers');
 const { stageFromRuns } = require('../plugin/monitor/lib/task-stage');
 const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
 const { readyList } = require('../plugin/monitor/lib/scheduler/ready');
@@ -132,7 +131,6 @@ test('a reviewer that went silent leaves the task waiting at review', () => {
 
 // ---------- the rows the server builds ----------
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 test('server rows: the same rule, and the list follows them', async (t) => {
   const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
@@ -156,7 +154,7 @@ test('server rows: the same rule, and the list follows them', async (t) => {
   ];
   const dependsOn3 = (n) => (n === 7 || n === 8 ? '[TASK-3]' : '[]');
   const files = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((n) => [`backlog/tasks/task-${n} - Work-${n}.md`, `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\ndependencies: ${dependsOn3(n)}\n---\n\n## Description\n\nwork\n`]));
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, language: 'en' }, files });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(agents.map((a) => [a.id, a]))));

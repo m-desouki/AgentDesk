@@ -68,10 +68,11 @@ const inspected = (out) => {
 };
 
 // pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails.
-const inspectPids = (pids) => {
+// env: of the `ps` call; the text of a start time follows its language and time zone
+const inspectPids = (pids, { env } = {}) => {
   if (!pids.length) return new Map();
   let out = '';
-  try { out = execFileSync('ps', inspectArgs(pids), { encoding: 'utf8', timeout: 5000, stdio: QUIET }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
+  try { out = execFileSync('ps', inspectArgs(pids), { encoding: 'utf8', timeout: 5000, stdio: QUIET, ...(env ? { env } : {}) }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
   return inspected(out);
 };
 // What `ps` prints, for the server, which must go on answering while a `ps` hangs: '' when nothing is known. It never throws, never rejects
@@ -128,6 +129,11 @@ const printed = (tool, args, timeout, more = {}) => {
 // 8 characters ("develop+"), so names cannot be compared.
 const PS_COLUMNS = 'pid=,ppid=,etime=,%cpu=,uid=,command=';
 const allProcesses = () => printed('ps', ['-axww', '-o', PS_COLUMNS], 15000);
+// Map pid -> process group; null when ps gives nothing.
+const processGroups = () => {
+  const text = printed('ps', ['-ax', '-o', 'pid=,pgid='], 15000);
+  return text ? new Map(text.split('\n').map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, pgid]) => pid > 0 && pgid > 0)) : null;
+};
 const oneArgs = (pid) => ['-ww', '-o', PS_COLUMNS, '-p', String(pid)];
 const oneProcess = (pid, timeout = 15000) => printed('ps', oneArgs(pid), timeout, { killSignal: 'SIGKILL' });
 const oneProcessAsync = (pid) => psAnswer(oneArgs(pid));
@@ -196,6 +202,6 @@ const namedProcesses = () => {
 
 module.exports = {
   toolProblem, processListRefused, processListRefusedAsync, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
-  PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
+  PS_COLUMNS, allProcesses, processGroups, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };

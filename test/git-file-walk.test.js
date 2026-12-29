@@ -87,7 +87,7 @@ for (const shell of SHELLS) test(`${shell}: a guard that cannot run reads only t
   t.after(() => gate.kill('SIGKILL'));
   assert.equal(gateLock.acquire('id-MAIN', { dir, pid: gate.pid, info: { task: 'MAIN' } }).ok, true);
   const refused = fire();
-  assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /^Refused by the AgentDesk kill guard: it could not check this command \(node ended with code 1: e{200}\), and a gate/);
-  assert.ok(refused.stderr.length < 700, 'one short line');
+  assert.equal(refused.status, 0);
+  assert.match(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecisionReason, /^Refused by the AgentDesk kill guard: it could not check this command \(node ended with code 1: e{200}\), and a gate/);
+  assert.ok(refused.stdout.length < 800, 'one short line');
 });

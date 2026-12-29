@@ -19,6 +19,7 @@ const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
 const { gateHoldOf, reviewedOf, mergeUnderWay } = require('../auto-gate');
 const { tasksOf } = require('../agent-tasks');
+const { lastRunsOf } = require('../remaining');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
@@ -199,6 +200,11 @@ const createScheduler = (deps) => {
       working: workers.map((worker) => ({ name: worker.name, ...(worker.kind ? { kind: worker.kind } : {}), ...(worker.credit ? { credit: true } : {}) })),
       agents: { running: countAgents(state.workers), limit: settings.parallel ? settings.agents : 1, paused: Boolean(settings.paused), ...(settings.problem ? { problem: settings.problem } : {}) },
       creditStarts: beside().next || [],
+      // the tasks whose last run failed or was stopped: not asked for again (lib/idle-stop.js startableOf), as in ready-watch.js
+      failed: [...lastRunsOf([...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => worker && !worker.fromWorktree).map((worker) => ({ ...worker, task: worker.taskId })))].filter(([, status]) => status === 'failed' || status === 'stopped').map(([id]) => id),
+      // lib/places-line.js: the tasks that wait for another of their area, and the credit's places
+      waiting: (list.waiting || []).filter((line) => line.hold.code === 'area').map((line) => ({ item: line.item, area: line.hold.area, behind: line.hold.on[0] })),
+      ...(beside().isOn ? { credit: { atOnce: beside().atOnce, running: beside().running.length } } : {}),
       waits: state.taskWaits || {},
     };
   };

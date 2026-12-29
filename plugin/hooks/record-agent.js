@@ -42,14 +42,18 @@ const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteHandedOut } = require('../monitor/lib/role-line');
+const { placesLine } = require('../monitor/lib/places-line');
 const { resultMarkOf } = require('../monitor/lib/result-delivery');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
 const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
+const { adoptByCall } = require('../monitor/lib/adopt-agents');
 const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
-const { subTagOf, askCredit, creditFirstRefusal } = require('../monitor/lib/credit-first');
+const { subTagOf, isExempt, askCredit, creditFirstRefusal } = require('../monitor/lib/credit-first');
+const { readCredit } = require('../monitor/lib/credit-spend');
+const { hasLabel, LABEL } = require('../monitor/lib/scheduler/rules');
 const { dependencyRefusal, overlapRefusal, readDependencyRecord, hasBuild, plainId } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { modelNameOf } = require('../monitor/lib/model-name');
@@ -557,6 +561,7 @@ const settleLeftOver = (config, session) => {
 
 // An event of an agent the recorder waits for (hooks/on-agent-tool.sh).
 const recordSeen = (config, event) => {
+  if (event.hook_event_name === 'PreToolUse') adoptByCall(config, event); // one that ran before the monitor was set up
   noteSeen(config.stateDir, event.agent_id);
   if (event.hook_event_name === 'PreToolUse') settleByReport(config, event);
 };
@@ -706,11 +711,31 @@ const launchNote = (config, event) => {
   return notes.join('\n');
 };
 
+// A first build of a task without the credit-ok label while work on Console credit is on: said, never refused, on the terms of launchNote.
+// Silent for a launch "credit first" never asks about (a [sub: reason] among them) and for a task that ran on the credit, where a label
+// starts nothing. Asked before the launch is saved: its own row would count as a build on record.
+const creditLabelNote = (config, event) => {
+  const input = event.tool_input;
+  if (!input || typeof input !== 'object' || event.permission_mode === 'auto' || !config.coordinatorReminders.enabled || isExempt(event) || !isCoordinatorSession(config, event)) return '';
+  const { enabled, stopped, problem, tried } = readCredit(config.root);
+  if (problem || enabled !== true || stopped) return '';
+  const launch = launchOf(config, event, '');
+  if (describeLaunch(launch, launch.agentType).role !== 'executor') return '';
+  const agents = readAgents(config);
+  const record = readDependencyRecord(config.backlogDir);
+  const unlabelled = tasksOf(launch).filter((id) => {
+    const task = record.tasks.get(plainId(id));
+    return task && !hasLabel(task, LABEL.creditOk) && !tried.some((other) => worksOn({ task: other }, id)) && !hasBuild(config, agents, plainId(id));
+  });
+  return unlabelled.length ? `AgentDesk: Console credit is on, and ${unlabelled.join(', ')} has no ${LABEL.creditOk} label. If reading and editing files is all it needs, add the label and leave it to the monitor.` : '';
+};
+
 const handbackReminder = (config, event) => {
   const response = event.tool_response;
   if (event.agent_id || !response || typeof response !== 'object' || response.status !== 'completed') return;
   if (!config.coordinatorReminders.enabled || !isCoordinatorSession(config, event)) return;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: HANDBACK_REMINDER } }));
+  // the free places with it (lib/places-line.js): the caller waits for the answer
+  return placesLine(config).then((places) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [HANDBACK_REMINDER, places].filter(Boolean).join('\n\n') } })); });
 };
 
 const HANDLERS = {
@@ -733,6 +758,8 @@ const HANDLERS = {
       return;
     }
     const own = taskModel(config, event);
+    let labelNote = '';
+    try { labelNote = creditLabelNote(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
     const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event, { credit: await askCredit(config, event), model: own.write });
     if (refusal) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
@@ -747,13 +774,13 @@ const HANDLERS = {
     const input = own.write ? { ...event.tool_input, model: own.write } : event.tool_input;
     let note = '';
     try { note = launchNote(config, { ...event, tool_input: input }); } catch (error) { logFailure(config, 'PreToolUse', error); }
-    note = [note, own.note, dependencyNote].filter(Boolean).join('\n');
+    note = [note, own.note, dependencyNote, labelNote].filter(Boolean).join('\n');
     const keyed = Boolean(rowKey && input && typeof input === 'object' && typeof input.prompt === 'string');
     const changed = keyed || Boolean(own.write);
     if (!changed && !note) return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(changed ? { updatedInput: keyed ? withRowKey(input, rowKey) : input } : {}), ...(note ? { additionalContext: note } : {}) } }));
   },
-  PostToolUse: (config, event) => {
+  PostToolUse: async (config, event) => {
     if (isAgentTool(event) && event.tool_use_id) {
       confirmLaunch(config, event);
       retryTaskMoves(config);
@@ -762,7 +789,7 @@ const HANDLERS = {
       try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
       // A foreground agent's result is in this answer: the coordinator looks at it before the owner gets it (rule 13 of the skill).
       // A background one's comes with a later prompt (hooks/session-guard.js).
-      try { handbackReminder(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+      try { await handbackReminder(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
     }
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);
     else if (event.tool_name === STOP_TOOL) recordTaskStop(config, event);

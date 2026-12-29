@@ -3,19 +3,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
+const { makeProject, startScript, waitFor, freshPort } = require('./helpers');
 
 const MIN = 60 * 1000;
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const agent = (id, role, task, model, extra = {}) => {
   const at = new Date(Date.now() - 2 * MIN).toISOString();
   return { id, role, status: 'working', task, note: `note ${id}`, model, startedAt: new Date(Date.now() - 20 * MIN).toISOString(), updatedAt: at, lastActivity: at, ...extra };
 };
 const stateWith = async (agents, t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-7 - Work-7.md': taskFile(7) } });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(agents.map((a) => [a.id, a]))));

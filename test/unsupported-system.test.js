@@ -1,8 +1,9 @@
 // A system the plugin does not support (Windows without Git Bash) must get a plugin that does nothing, not one that stops the session.
 // There a shell-form command hook runs in PowerShell, and a PreToolUse hook that fails refuses the call unless it says "onFailure":
 // "continue" (code.claude.com/docs/en/hooks, "Failed hooks on Windows without Git Bash"); a Claude Code older than the field ignores it
-// (tried: 2.1.145, 2.1.286). Any other exit code than 0 leaves a notice in the session. PowerShell knows no `exec`: it says so on stderr,
-// goes on with the next statement, `exit 0`, and ends with that. No PowerShell was at hand: its rules are written down here, not tried.
+// (tried: 2.1.145, 2.1.286). Any other exit code than 0 leaves a notice in the session. PowerShell knows no `exec`, and may or may not
+// find a `sh.exe` on PATH: what it cannot run it says on stderr, goes on with the next statement, `exit 0`, and ends with that. No
+// PowerShell was at hand: its rules are written down here, not tried.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -22,8 +23,7 @@ test('in PowerShell, which has no `exec`, every hook does nothing and ends with 
   fs.symlinkSync(process.execPath, path.join(nodeOnly, 'node'));
   for (const hook of allHooks) {
     // What Windows PowerShell 5.1 has to read: outside of single quotes no `||`, `&&`, `[` or other text it would stop at.
-    const seen = hook.command.replace(/'[^']*'/g, 'TEXT');
-    assert.match(seen, /^exec (?:node|sh -c TEXT) "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/[\w.-]+"(?: [a-z]+)?; exit 0$/, `${nameOf(hook)}: in plugin/hooks/hooks.json (or interrupt.json) write the command as: exec node "\${CLAUDE_PLUGIN_ROOT}/hooks/<file>" [word]; exit 0`);
+    assert.match(hook.command, /^(?:exec node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/[\w.-]+"(?: [a-z]+)?; exit 0$/, `${nameOf(hook)}: in plugin/hooks/hooks.json (or interrupt.json) write the command as: exec node "\${CLAUDE_PLUGIN_ROOT}/hooks/<file>.js" [word]; exit 0, or sh "\${CLAUDE_PLUGIN_ROOT}/hooks/<file>.sh" [word]; exit 0`);
     for (const PATH of [nodeOnly, nothing]) {
       const { status, stdout } = spawnSync('/bin/sh', ['-c', hook.command.replace(/^exec /, 'no-such-command ')], { cwd: nothing, encoding: 'utf8', timeout: 30000, input: '{}', env: { PATH, HOME: nothing, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: nothing } });
       assert.deepEqual([status, stdout], [0, ''], nameOf(hook));

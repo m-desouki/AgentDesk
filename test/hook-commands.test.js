@@ -1,6 +1,7 @@
 // The commands in hooks.json and interrupt.json themselves, run by a shell as Claude Code does: a shell script that is not there or cannot
-// be read means exit 0 and not a word (exit code 2 refuses the call, and that is what dash gives for `sh <missing file>`), a node script 1,
-// which refuses nothing; one that is there is run as if the shell had been called with it alone.
+// be read means exit 0 and nothing on stdout (exit code 2 refuses the call, and that is what dash gives for `sh <missing file>`; what the
+// shell says on stderr of a hook that ended with 0 is not shown), a node script 1, which refuses nothing. One that is there gets its input
+// and argument; a node script's exit code is the hook's, a shell script's is not passed on.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -11,7 +12,7 @@ const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const commands = [...new Set(['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks).flat())
   .flatMap((entry) => entry.hooks.map((hook) => hook.command)))];
-const partsOf = (command) => { const [, script, arg = ''] = /^exec .*"[^"]*\/hooks\/([\w.-]+)"(?: (\w+))?; exit 0$/.exec(command); return { script, arg }; };
+const partsOf = (command) => { const [, script, arg = ''] = /^(?:exec node|sh) "[^"]*\/hooks\/([\w.-]+)"(?: (\w+))?; exit 0$/.exec(command); return { script, arg }; };
 const pathOf = (name) => { try { return execFileSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' }).trim(); } catch { return ''; } };
 const SHELLS = ['bash', 'dash'].map((name) => [name, pathOf(name)]).filter(([, file]) => file);
 const removed = (t, dir) => { t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
@@ -38,13 +39,13 @@ const fakePlugin = (t, name, end) => {
 const endWith = (code) => ({ sh: `exit ${code}`, js: `process.exitCode = ${code};` });
 
 for (const [name, shell] of SHELLS) {
-  test(`${name}: a shell script that is missing or cannot be read ends with 0 and says nothing; a node script ends with 1, never 2`, (t) => {
+  test(`${name}: a shell script that is missing or cannot be read ends with 0 and prints nothing; a node script ends with 1, never 2`, (t) => {
     const PATH = pathWith(t, shell);
     const empty = removed(t, tmpDir('hook-empty-'));
     const check = (command, root, options, what) => {
       const { status, signal, stdout, stderr } = run(shell, command, root, { PATH, input, ...options });
       if (command.startsWith('exec node ')) assert.deepEqual([status, signal, stdout], [1, null, ''], what);
-      else assert.deepEqual([status, signal, stdout, stderr], [0, null, '', ''], what);
+      else assert.deepEqual([status, signal, stdout], [0, null, ''], `${what}: ${stderr}`);
     };
     const input = JSON.stringify({ session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pkill node; git pull' } });
     const places = [empty, path.join(empty, 'gone'), path.join(empty, 'it\'s "gone"'), 'C:\\Users\\Some One\\.claude\\plugins\\agentdesk', ''];
@@ -58,20 +59,26 @@ for (const [name, shell] of SHELLS) {
     for (const command of commands) check(command, locked, {}, command);
   });
 
-  test(`${name}: a script that is there gets its input and argument, in the same process, and its exit code is the hook's`, (t) => {
+  test(`${name}: a script that is there gets its input and argument; only a node script passes its exit code on`, (t) => {
     const PATH = pathWith(t, shell);
     const check = (root, code, options) => {
       for (const command of commands) {
         const { script, arg } = partsOf(command);
         const out = run(shell, command, root, { PATH, input: '{"a":1}', ...options });
-        assert.deepEqual([out.status, out.stdout, out.stderr], [code, `${out.pid}|${path.join(root, 'hooks', script)}|${arg}|{"a":1}`, 'said\n'], command);
+        const node = script.endsWith('.js');
+        const [pid, ...rest] = out.stdout.split('|');
+        assert.deepEqual([out.status, rest.join('|'), out.stderr], [node ? code : 0, `${path.join(root, 'hooks', script)}|${arg}|{"a":1}`, 'said\n'], command);
+        if (node) assert.equal(Number(pid), out.pid, `${command}: exec, no shell left over`);
       }
     };
     for (const code of [0, 1, 2, 127]) check(fakePlugin(t, 'plain', endWith(code)), code);
     check(fakePlugin(t, 'a "b" \'c\' $d `e` \\f', endWith(2)), 2);
     check(fakePlugin(t, 'Some One\'s \\plugins\\agentdesk', endWith(2)), 2, { written: true });
     const killed = fakePlugin(t, 'killed', { sh: 'kill -9 $$', js: "process.kill(process.pid, 'SIGKILL');" });
-    for (const command of commands) assert.equal(run(shell, command, killed, { PATH }).signal, 'SIGKILL', command);
+    for (const command of commands) {
+      const { status, signal } = run(shell, command, killed, { PATH });
+      assert.deepEqual([status, signal], command.startsWith('exec node ') ? [null, 'SIGKILL'] : [0, null], command);
+    }
   });
 
   test(`${name}: with a gate running, a guard that is there but cannot run refuses; one whose script is gone does not`, (t) => {
@@ -86,10 +93,12 @@ for (const [name, shell] of SHELLS) {
     assert.equal(guards.length, 2);
     for (const command of guards) {
       const refused = run(shell, command, incomplete, { PATH, project, input });
-      assert.equal(refused.status, 2);
-      assert.match(refused.stderr, /^Refused by the AgentDesk (?:kill|checkout) guard: it could not check/);
+      assert.equal(refused.status, 0, refused.stderr);
+      const answer = JSON.parse(refused.stdout).hookSpecificOutput;
+      assert.equal(answer.permissionDecision, 'deny');
+      assert.match(answer.permissionDecisionReason, /^Refused by the AgentDesk (?:kill|checkout) guard: it could not check/);
       const gone = run(shell, command, path.join(incomplete, 'gone'), { PATH, project, input });
-      assert.deepEqual([gone.status, gone.stdout, gone.stderr], [0, '', '']);
+      assert.deepEqual([gone.status, gone.stdout], [0, ''], gone.stderr);
     }
   });
 }

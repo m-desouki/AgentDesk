@@ -3,23 +3,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
-const { MONITOR_DIR, git, makeProject, startScript, waitFor } = require('./helpers');
+const { MONITOR_DIR, git, makeProject, startScript, waitFor, freshPort } = require('./helpers');
 const { computeEta } = require('../plugin/monitor/lib/eta');
 const i18n = require('../plugin/monitor/i18n');
 
 const MIN = 60 * 1000;
 const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * MIN).toISOString();
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, extra = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n${extra}---\n\n## Description\n\nwork\n`;
 const agent = (id, role, extra = {}) => ({ id, role, status: 'working', task: 'TASK-7', note: `note ${id}`, model: 'sonnet', startedAt: iso(20), updatedAt: iso(1), lastActivity: iso(1), ...extra });
 const built = (extra = {}) => agent('exec-a', 'executor', { status: 'done', startedAt: iso(14 * 60), updatedAt: iso(13 * 60), lastActivity: iso(13 * 60), ...extra });
 const research = (extra = {}) => agent('research-a', 'researcher', { progress: 60, step: 'comparing', ...extra });
 
 const rowFor = async (t, agents, { check, merged, dependencies } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const files = { 'backlog/tasks/task-7 - Work-7.md': taskFile(7, dependencies ? `dependencies: [${dependencies}]\n` : ''), 'backlog/tasks/task-9 - Work-9.md': taskFile(9) };
   const project = makeProject({ withGit: true, config: { port }, files });
   if (merged) {

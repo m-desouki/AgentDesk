@@ -3,11 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, tmpDir, git, cpuMs } = require('./helpers');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, tmpDir, git, cpuMs, freshPort } = require('./helpers');
 const { diagnosticsText, offlineText, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE } = require('../plugin/monitor/lib/diagnostics');
 const { stampErrors, parseLine, labelOf, isError } = require('../plugin/monitor/lib/server-errors');
 const { strictClean, namesPattern, MAX_MESSAGE } = require('../plugin/monitor/lib/strict-clean');
@@ -245,11 +244,10 @@ test('Claude Code: only the version and where it runs, as the last session start
 });
 
 // ---- the server and the command ----
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const runCommand = (project) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'), 'diagnostics'], { cwd: project.root, encoding: 'utf8', timeout: 60000, env: projectEnv(project) });
 
 test('GET /api/diagnostics and the diagnostics command: the same text, under the rules of the other endpoints; the command works with the server down', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Refund the zeta invoice\nstatus: ${status}\ncreated_date: '2026-01-01 10:00'\nlabels: []\ndependencies: []\n---\n`;
   const project = makeProject({ withGit: true, config: { port, name: 'zeta-shop' }, files: { 'backlog/tasks/task-1 - zeta.md': taskFile(1, 'In Progress'), 'backlog/tasks/task-2 - zeta.md': taskFile(2, 'To Do') } });
   git(project.root, 'branch', 'refundflow');
@@ -318,7 +316,7 @@ test('page errors: kind, function, line and column of this page only, the last f
 });
 
 test('the window puts the page into the text: browser and version, size, theme and language, and its errors', () => {
-  const page = vm.runInNewContext(`${between('/* diagnostics:begin */', '/* diagnostics:end */')}; ({ pageLine, pageErrorText, withPageLines, withDiagnostics, browserName })`);
+  const page = vm.runInNewContext(`${between('/* diagnostics:begin */', '/* diagnostics:end */')}; ({ pageLine, pageErrorText, withPageLines, browserName })`);
   const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.1.2 Safari/537.36';
   const agents = [[chrome, 'Chrome 159'], [`${chrome} Edg/158.0.0.1`, 'Edge 158'], ['Mozilla/5.0 (X11; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox 140'], ['Mozilla/5.0 (Macintosh) AppleWebKit/605.1 Version/27.1 Safari/605.1', 'Safari 27'], ['X HeadlessChrome/159.0', 'Chrome 159'], ['zeta', 'other browser']];
   for (const [userAgent, name] of agents) assert.equal(page.browserName(userAgent), name);
@@ -330,66 +328,164 @@ test('the window puts the page into the text: browser and version, size, theme a
   assert.match(text, /^Page errors, last 1:\n- 3m TypeError in draw 12:3 x2$/m);
   assert.doesNotMatch(text, /not included here/);
   assert.match(page.withPageLines(textOf(), line, page.pageErrorText([], NOW)), /^Page errors: none$/m);
-  assert.equal(page.withDiagnostics('report', ' '), 'report');
-  assert.equal(page.withDiagnostics('report', 'text\n'), 'report\n\n```text\ntext\n```');
 });
 
-test('the window: folded, the copy button only under the open text, nothing in the link, and the form has the box', () => {
+test('the window: diagnostics are a switch, the text is read under «Read the full text» with Copy text inside it, and the monitor form has the box', () => {
   const drawer = between('id="report-drawer"', '<div class="help" id="help"');
-  assert.match(drawer, /<div id="diag-body" hidden>\s*<textarea id="diag-text"[\s\S]*?id="diag-copy"[\s\S]*?<\/div>\s*<\/div>/);
-  assert.doesNotMatch(between('/* report:begin */', '/* report:end */'), /diag/i, 'the link is built without the diagnostics');
-  const form = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf8').split(/^  - type: /m).find((part) => /id: diagnostics/.test(part));
-  assert.match(form, /label: Diagnostics\n/);
-  assert.match(form, /render: text/);
-  assert.doesNotMatch(form, /required: true/);
+  assert.match(drawer, /<button type="button" class="sw" id="report-diag" role="switch" aria-checked="true"/, 'on by default');
+  assert.match(drawer, /<div class="rp-full" id="report-full" hidden>[\s\S]*?id="report-copy"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>/, 'Copy text lives inside the full text');
+  for (const gone of ['id="report-cancel"', 'id="diag-text"', 'id="diag-copy"', 'report.auto']) assert.ok(!drawer.includes(gone), `${gone} is gone`);
+  assert.equal((drawer.match(/class="rp-go"/g) || []).length, 1, 'one big button');
+  const form = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'monitor_report.yml'), 'utf8');
+  assert.match(form, /^labels: \[bug, from-monitor\]$/m);
+  const details = form.split(/^  - type: /m).find((part) => /id: details/.test(part));
+  assert.match(details, /render: text/);
+  assert.doesNotMatch(details, /required: true/);
+  const bugForm = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf8').split(/^  - type: /m).find((part) => /id: diagnostics/.test(part));
+  assert.match(bugForm, /label: Diagnostics\n/, 'the long form keeps its box for reports written by hand');
 });
 
 // The window's own code, with a page made of plain objects.
-const openWindow = ({ long = false, ok = true } = {}) => {
+const openWindow = ({ ok = true, clipOk = true, diagnostics = `${PAGE_LINE}\n${PAGE_ERRORS_LINE}` } = {}) => {
   const elements = new Map();
-  const copied = []; const toasts = [];
-  const $ = (id) => { if (!elements.has(id)) elements.set(id, { value: '', dataset: { kind: 'bug' }, setAttribute() {}, toggleAttribute() {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener(name, listener) { this[`on${name}`] = listener; }, focus() {} }); return elements.get(id); };
-  const code = `${between('/* diagnostics:begin */', '/* diagnostics:end */')}
+  const copied = []; const toasts = []; const quieted = []; const timers = [];
+  const element = () => {
+    const attributes = {};
+    return { value: '', dataset: { kind: 'bug' }, hidden: false, disabled: false, textContent: '', innerHTML: '', href: '', placeholder: '', setAttribute(name, value) { attributes[name] = String(value); }, getAttribute: (name) => (name in attributes ? attributes[name] : null), toggleAttribute(name, on) { if (on) attributes[name] = ''; else delete attributes[name]; }, classList: { toggle() {}, add() {}, remove() {} }, addEventListener(name, listener) { this[`on${name}`] = listener; }, focus() {} };
+  };
+  const $ = (id) => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
+  const document = { documentElement: {}, querySelectorAll: () => [], addEventListener(name, listener) { if (name === 'click') this.click = listener; }, contains: () => false };
+  const code = `${between('/* report:begin */', '/* report:end */')}
+    ${between('/* diagnostics:begin */', '/* diagnostics:end */')}
     ${html.slice(html.indexOf('let reportOpen = false;'), html.indexOf('// The sound. It plays for two things only:'))}`;
+  const PROBLEM = { key: 'k1', source: 'guard-push', event: 'PreToolUse', message: 'Cannot read <project>/<path> on branch <path>: ENOENT, token=ghp_***', count: 2, at: '2026-12-28T10:00:00Z' };
   vm.runInNewContext(code, {
-    $, tx: (key) => key, showToast: (text) => toasts.push(text), lastState: null, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, setGear() {}, problemText: () => '', problemsNow: () => [], quietProblems() {}, getComputedStyle: () => ({ colorScheme: 'light' }),
-    buildReport: () => ({ url: 'link', text: 'REPORT', long, missing: '' }), window: { innerWidth: 570 },
-    navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { copied.push(text); } } }, document: { documentElement: {}, querySelectorAll: () => [], addEventListener() {}, contains: () => false },
-    fetch: async () => ({ ok, status: 500, json: async () => ({ text: `${PAGE_LINE}\n${PAGE_ERRORS_LINE}` }) }),
+    $, tx: (key) => key, txn: (key, n) => `${key}:${n}`, esc: (text) => String(text), showToast: (text, tone = 'bad') => toasts.push([text, tone]), problemWords: () => 'words',
+    lastState: { about: { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' } }, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, setGear() {},
+    problemsNow: () => [PROBLEM], quietProblems: (keys) => quieted.push(...keys), getComputedStyle: () => ({ colorScheme: 'light' }), window: { innerWidth: 570 }, setTimeout: (run) => timers.push(run),
+    navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { if (!clipOk) throw new Error('denied'); copied.push(text); } } }, document,
+    fetch: async () => ({ ok, status: 500, json: async () => ({ text: diagnostics }) }),
   });
-  return { $, copied, toasts, settle: () => new Promise((resolve) => setImmediate(resolve)) };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const params = () => Object.fromEntries(new URL($('report-send').href).searchParams);
+  const send = () => { let prevented = false; $('report-send').onclick({ preventDefault() { prevented = true; } }); while (timers.length) timers.shift()(); return prevented; };
+  // the alert's Review report: the click the page listens for on the document
+  const review = () => document.click({ target: { closest: (selector) => (selector === '[data-problem-act]' ? { dataset: { problemAct: 'review' } } : null) } });
+  return { $, copied, toasts, quieted, settle, params, send, review, PROBLEM };
 };
 
-test('show, edit, copy; a long report and the diagnostics share one copy', async () => {
-  const shown = 'Page: Chrome 159, 570 px wide, light, en\nPage errors: none';
-  const both = 'REPORT\n\n```text\nedited\n```';
-  const short = openWindow();
-  short.$('report-open').onclick();
-  assert.equal(short.$('diag-body').hidden, true, 'folded when it opens');
-  await short.$('diag-toggle').onclick();
-  assert.deepEqual([short.$('diag-body').hidden, short.$('diag-text').value], [false, shown]);
-  short.$('diag-text').value = 'edited';
-  short.$('diag-copy').onclick(); await short.settle();
-  short.$('report-send').onclick({ preventDefault() {} }); await short.settle();
-  assert.deepEqual(short.copied, ['edited'], 'a report that fits in the link leaves the clipboard alone');
-  await short.$('diag-toggle').onclick(); await short.$('diag-toggle').onclick();
-  assert.equal(short.$('diag-text').value, 'edited', 'folding keeps the edit');
-  short.$('report-close').onclick(); short.$('report-open').onclick();
-  assert.deepEqual([short.$('diag-body').hidden, short.$('diag-text').value], [true, ''], 'folded and fresh at the next opening');
-
-  const long = openWindow({ long: true });
-  long.$('report-open').onclick();
-  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
-  await long.$('diag-toggle').onclick(); long.$('diag-text').value = 'edited';
-  long.$('diag-copy').onclick(); await long.settle();
-  await long.$('diag-toggle').onclick(); // folded again, but already copied
-  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
-  long.$('report-drawer').dataset.kind = 'idea';
-  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
-  assert.deepEqual(long.copied, ['REPORT', both, both, 'REPORT'], 'never one without the other once the owner copied the diagnostics; a suggestion has none');
+test('the found error opens ready: diagnostics on and in the link, a switch takes them out, a failed load leaves them out and says so', async () => {
+  const w = openWindow();
+  w.$('report-open').onclick();
+  assert.equal(w.$('report-send').getAttribute('aria-disabled'), 'true', 'the button waits for the diagnostics');
+  await w.settle();
+  assert.equal(w.$('report-send').getAttribute('aria-disabled'), 'false');
+  assert.equal(w.$('report-diag').getAttribute('aria-checked'), 'true');
+  w.$('report-note').value = 'it broke';
+  w.$('report-drawer').oninput();
+  assert.equal(w.params().template, 'monitor_report.yml');
+  assert.equal(w.params().what, 'it broke');
+  assert.match(w.params().details, /^AgentDesk 9\.9\.9 · macOS \(Darwin 1\.2\), Node 24\.0\.0\n\nPage: Chrome 159, 570 px wide, light, en\nPage errors: none$/);
+  w.$('report-diag').onclick();
+  assert.equal(w.$('report-diag').getAttribute('aria-checked'), 'false');
+  assert.equal(w.params().details, 'AgentDesk 9.9.9 · macOS (Darwin 1.2), Node 24.0.0', 'switched off: no diagnostics in the link');
+  assert.equal(w.$('report-about').textContent, 'AgentDesk 9.9.9 · macOS · Node 24');
 
   const broken = openWindow({ ok: false });
-  broken.$('report-open').onclick();
-  await broken.$('diag-toggle').onclick();
-  assert.deepEqual([broken.$('diag-body').hidden, broken.toasts], [true, ['report.diag.fail']]);
+  broken.$('report-open').onclick(); await broken.settle();
+  assert.deepEqual([broken.$('report-diag').disabled, broken.$('report-diag').getAttribute('aria-checked'), broken.$('report-diag-sub').textContent], [true, 'false', 'report.diag.fail']);
+  assert.deepEqual(broken.toasts, [], 'said in the window, not in a red line');
+});
+
+test('after the GitHub button the window asks; «I sent it» hides the alert, «I did not» goes back; success is never red', async () => {
+  const w = openWindow();
+  w.review(); await w.settle();
+  assert.equal(w.$('report-what').value, 'Hook: guard-push (PreToolUse)\nError: Cannot read <project>/<path> on branch <path>: ENOENT, token=ghp_***\nSeen: 2 times in the last 24 hours');
+  assert.equal(w.params().title, 'guard-push: Cannot read <project>/<path> on branch <path>: ENOENT', 'no token in the title');
+  assert.match(w.$('report-clean').innerHTML, /^<b>report\.clean\.count:4<\/b> report\.clean\.folders:1 · report\.clean\.paths:2 · report\.clean\.keys:1$/);
+  assert.equal(w.send(), false, 'the link opens');
+  assert.deepEqual([w.$('report-form').hidden, w.$('report-step').hidden, w.$('report-long').hidden], [true, false, true]);
+  assert.equal(w.$('report-again').href, w.$('report-send').href);
+  w.$('report-sent-no').onclick();
+  assert.deepEqual([w.$('report-form').hidden, w.$('report-step').hidden, w.quieted.length], [false, true, 0], '«I did not» changes nothing');
+  w.send();
+  w.$('report-sent-yes').onclick();
+  assert.deepEqual(w.quieted, ['k1'], 'the alert of that error is hidden');
+  assert.deepEqual(w.toasts, [['report.thanks', 'ok']]);
+  assert.equal(w.$('report-drawer').getAttribute('aria-hidden'), 'true', 'the window closed');
+  assert.deepEqual(w.copied, [], 'a report that fits leaves the clipboard alone');
+});
+
+test('the full text: marks highlighted, Copy text and «No GitHub account?» copy the whole report, an empty text is asked for', async () => {
+  const w = openWindow();
+  w.review(); await w.settle();
+  w.$('report-more').onclick();
+  assert.equal(w.$('report-full').hidden, false);
+  assert.match(w.$('report-full-what').innerHTML, /Cannot read <mark>&lt;project&gt;<\/mark>\/<mark>&lt;path&gt;<\/mark>[\s\S]*token=ghp_<mark>\*\*\*<\/mark>/);
+  w.$('report-copy').onclick(); w.$('report-no-account').onclick(); await w.settle();
+  assert.equal(w.copied.length, 2);
+  assert.match(w.copied[0], /^guard-push: Cannot read[\s\S]*Seen: 2 times[\s\S]*AgentDesk 9\.9\.9 · macOS[\s\S]*```text\nPage: Chrome 159/);
+  assert.deepEqual(w.toasts, [['copy.done', 'ok'], ['report.copiedNoAccount', 'ok']]);
+  w.$('report-edit').onclick();
+  assert.deepEqual([w.$('report-what').hidden, w.$('report-full-what').hidden], [false, true], 'Edit text shows the box');
+  w.$('report-what').value = '';
+  assert.equal(w.send(), true, 'an empty text does not open GitHub');
+  assert.deepEqual(w.toasts.at(-1), ['report.missing', 'info']);
+
+  const gear = openWindow();
+  gear.$('report-open').onclick(); await gear.settle();
+  assert.equal(gear.send(), true, 'from the gear the one question must be answered');
+  gear.$('report-note').value = 'see ~/work/shop/a.js';
+  gear.$('report-drawer').oninput();
+  assert.deepEqual([gear.$('report-clean-sub').hidden, gear.$('report-clean-sub').textContent], [false, 'report.clean.sub'], 'a count of masked values in typed text says the cleaning can miss something');
+  gear.$('report-note').value = 'ضغطت ابدأ ولم يظهر شيء';
+  gear.$('report-drawer').oninput();
+  assert.equal(gear.$('report-clean-sub').hidden, true, 'nothing masked: the one line already says it');
+  assert.equal(gear.send(), false);
+  assert.equal(gear.params().title, 'ضغطت ابدأ ولم يظهر شيء');
+  gear.$('report-sent-yes').onclick();
+  assert.deepEqual([gear.quieted, gear.toasts.at(-1)], [[], ['report.thanksPlain', 'ok']]);
+});
+
+test('a report too long for the link: the diagnostics lose their last lines first; then the form opens with the title only and the report is copied', async () => {
+  const many = Array.from({ length: 400 }, (_, i) => `TASK-${i} doing | needs none | page live:build/run | next none`).join('\n');
+  const w = openWindow({ diagnostics: many });
+  w.review(); await w.settle();
+  w.send();
+  assert.equal(w.$('report-long').hidden, false);
+  assert.equal(w.$('report-long').textContent, 'report.step.trimmed');
+  assert.ok(w.$('report-send').href.length <= 6000);
+  assert.match(w.params().details, /more lines left out to fit in the link\)$/);
+  await w.settle();
+  assert.equal(w.copied.length, 1, 'the whole report is on the clipboard');
+  assert.ok(w.copied[0].includes('TASK-399'));
+  assert.deepEqual(w.toasts, [], 'said in the window, in a neutral line');
+  const long = openWindow();
+  long.$('report-open').onclick(); await long.settle();
+  long.$('report-note').value = 'ش'.repeat(1500);
+  long.send(); await long.settle();
+  assert.equal(long.$('report-long').textContent, 'report.step.long');
+  assert.equal(long.$('report-step-body').textContent, 'report.step.bodyLong', 'never says the report is written in the page when it is not');
+  assert.equal(w.$('report-step-body').textContent, 'report.step.body', 'a trimmed report is still in the page');
+  const idea = openWindow();
+  idea.$('report-open').onclick(); await idea.settle();
+  idea.$('report-drawer').dataset.kind = 'idea';
+  idea.$('report-idea').value = 'Sort'; idea.$('report-why').value = 'ش'.repeat(1500);
+  idea.send(); await idea.settle();
+  assert.deepEqual([idea.$('report-long').textContent, idea.$('report-step-body').textContent], ['report.step.longIdea', 'report.step.bodyLongIdea'], 'a suggestion names the box its own form has, and is called a suggestion');
+  assert.equal(idea.params().template, 'feature_request.yml');
+  assert.equal(long.params().what, undefined);
+  assert.ok(long.copied[0].includes('ش'.repeat(1500)));
+  const refused = openWindow({ clipOk: false });
+  refused.$('report-open').onclick(); await refused.settle();
+  refused.$('report-note').value = 'ش'.repeat(1500);
+  refused.send(); await refused.settle();
+  assert.equal(refused.$('report-long').textContent, 'report.step.notCopied', 'never says copied when it was not');
+  assert.equal(refused.$('report-step-body').textContent, 'report.step.bodyNotCopied', 'and never says paste it there above that line');
+  const refusedIdea = openWindow({ clipOk: false });
+  refusedIdea.$('report-open').onclick(); await refusedIdea.settle();
+  refusedIdea.$('report-drawer').dataset.kind = 'idea';
+  refusedIdea.$('report-idea').value = 'Sort'; refusedIdea.$('report-why').value = 'ش'.repeat(1500);
+  refusedIdea.send(); await refusedIdea.settle();
+  assert.deepEqual([refusedIdea.$('report-long').textContent, refusedIdea.$('report-step-body').textContent], ['report.step.notCopiedIdea', 'report.step.bodyNotCopiedIdea'], 'a suggestion that could not be copied is called a suggestion');
 });

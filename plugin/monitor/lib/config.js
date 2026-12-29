@@ -234,6 +234,17 @@ const switchOf = (value, file, key, fallback = true) => {
   return { enabled: enabled === undefined ? fallback : enabled };
 };
 
+// workWake: true, false or { enabled, wakeOnStart, maxPerHour }. wakeOnStart: a gate or batch start wakes too (the owner, decision-348);
+// maxPerHour: wakes an hour for the kinds that are not urgent (lib/work-events.js URGENT goes past it).
+const WAKE_ON_START = true;
+const workWakeOf = (value, file) => {
+  const object = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const { enabled } = switchOf(value === undefined || typeof value === 'boolean' ? value : { enabled: object.enabled }, file, 'workWake');
+  if (object.wakeOnStart !== undefined && typeof object.wakeOnStart !== 'boolean') throw new MonitorConfigError(`${file}: "workWake.wakeOnStart" must be true or false`);
+  if (object.maxPerHour !== undefined && !(Number.isInteger(object.maxPerHour) && object.maxPerHour >= 1 && object.maxPerHour <= 60)) throw new MonitorConfigError(`${file}: "workWake.maxPerHour" must be a whole number from 1 to 60`);
+  return { enabled, wakeOnStart: object.wakeOnStart ?? WAKE_ON_START, maxPerHour: object.maxPerHour ?? 12 };
+};
+
 const scriptList = (value, fallback, file, field) => {
   if (value === undefined) return fallback;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry.trim())) throw new MonitorConfigError(`${file}: "janitor.${field}" must be a list of names`);
@@ -482,6 +493,8 @@ const normalize = (raw, file, explicit) => {
     roleLine: switchOf(raw.roleLine, file, 'roleLine'),
     // the server starts the next batch gate by itself (lib/auto-gate.js); off unless true, or { "enabled": true }
     autoGate: switchOf(raw.autoGate, file, 'autoGate', false),
+    // the coordinator woken by changes in the running work (lib/work-events.js): `WORK` lines of the button watcher; false turns it off
+    workWake: workWakeOf(raw.workWake, file),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {

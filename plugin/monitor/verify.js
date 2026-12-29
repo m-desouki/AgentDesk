@@ -345,7 +345,7 @@ const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getT
 const minutesText = (seconds) => require('./lib/i18n-safe').plural(config.language, 'mwait.minutes', Math.round(seconds / 60));
 const translate = (...args) => require('./lib/i18n-safe').translate(...args);
 const feedMachine = (kind, text) => {
-  try { require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text, auto: true }); } // auto: the owner was told nothing (lib/result-delivery.js)
+  try { require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text, auto: true, ...(kind === 'info' ? { routine: true } : {}) }); } // auto: the owner was told nothing (lib/result-delivery.js)
   catch { /* the feed is best effort */ }
 };
 const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };
@@ -403,7 +403,9 @@ if (!wantsMachine) machineLines.push(`machine lock: not taken (gate.lanes.${lane
 // AGENTDESK_GATE_LOAD_POLL_S (30) seconds, with no time limit unless AGENTDESK_GATE_LOAD_WAIT_S sets one. A TASK gate also waits while the
 // monitor's load guard holds this project (lib/load-guard.js: the danger level). It keeps its place meanwhile: the id and checkout locks
 // stay held, the record says 'queued' with the reason, the gates behind it do not count the wait, and the feed says why, again every
-// 10 minutes. It waits BEFORE the machine lock, so a gate waiting for the load never keeps another project's run off the machine.
+// 10 minutes. It waits BEFORE the machine lock, so a gate waiting for the load never keeps another gate off the machine. A gate that
+// wants the machine lock does claim its next turn meanwhile (TASK-630): new `npm test` runs wait, so they cannot keep the load up
+// (not while the load guard holds the gate, and for the first 10 minutes of the wait only).
 // A merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
   const guardHolds = () => task !== 'MAIN' && require('./lib/load-guard').readGuard(STATE).active;
@@ -429,8 +431,20 @@ const loadWaitLine = (() => {
     return over && !card.poll({ over, waitedMs: Date.now() - startedWait, load, limit: loadMax });
   };
   const say = (load) => ({ load: load.toFixed(1), limit: loadMax });
+  const turn = wantsMachine ? machineLock.claimTurn({ info: { project: config.name, task, lane: laneBefore } }) : null;
+  const { sleep } = require('./lib/file-lock');
+  // No claim while the load guard holds this gate (it cannot take the lock then), and none after 10 minutes of waiting: the load may
+  // come from something else than tests, and a card may wait for the owner (30 minutes), so test runs are not held back for that.
+  const claimMs = 10 * 60 * 1000;
+  // the poll is as long as the mark stays fresh (30 s), so the mark is beaten in shorter steps
+  const sleepClaiming = (ms) => {
+    for (let left = ms; left > 0; left -= 1000) {
+      if (guardHeld || Date.now() - startedWait >= claimMs) turn?.drop(); else turn?.beat();
+      sleep(Math.min(left, 1000));
+    }
+  };
   const result = gateSafety.waitForLoad({
-    max: loadMax, busy, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: require('./lib/file-lock').sleep, remindMs: LOAD_REMIND_MS,
+    max: loadMax, busy, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: sleepClaiming, remindMs: LOAD_REMIND_MS,
     onWait: (load) => {
       emitEvent('GATE-STEP waiting-for-load');
       console.log(`${task}: waiting, ${guardHeld ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
@@ -444,6 +458,7 @@ const loadWaitLine = (() => {
     },
     onStill: (load, waitedMs) => feedMachine('info', translate(config.language, 'lguard.feed.gateStill', { id: task, ...say(load), minutes: minutesText(waitedMs / 1000) })),
   });
+  turn?.drop(); // takeMachine marks it again if the lock is not free
   card.settle();
   if (queuedAt && result.waited) { markQueued(false); recordQueued({ layer: 'local' }); }
   const seconds = Math.round((Date.now() - startedWait) / 1000);
@@ -665,7 +680,9 @@ if (child.pid) machine?.update({ pgid: child.pid, runAt: now(), maxSeconds: runC
 // The test group on record for the monitor's load guard (lib/test-runs.js): found by this pid and start time, never by name. A MAIN gate
 // is recorded too, and the guard never touches it. While the guard holds the group paused, that time does not count (below).
 const testRuns = require('./lib/test-runs');
-const testRun = child.pid ? testRuns.register(STATE, { kind: 'gate', task, owner: process.pid, ownerStart: gateLock.procStart(process.pid), root: child.pid, rootStart: gateLock.procStart(child.pid), group: true, background: /taskpolicy/.test(launch.line), target, lane }) : '';
+// ownerStartC, rootStartC: the same two read in one language and time zone, for the janitor of another process (lib/dead-gates.js)
+const stableStart = (pid) => require('./lib/platform').startOf(pid, { env: testRuns.stableEnv() });
+const testRun = child.pid ? testRuns.register(STATE, { kind: 'gate', task, owner: process.pid, ownerStart: gateLock.procStart(process.pid), ownerStartC: stableStart(process.pid), root: child.pid, rootStart: gateLock.procStart(child.pid), rootStartC: stableStart(child.pid), group: true, background: /taskpolicy/.test(launch.line), target, lane }) : '';
 process.on('exit', () => testRuns.unregister(testRun));
 // Paused time, kept apart: it counts neither against the limit nor in the recorded seconds. A mark left by a server that is gone (its
 // guard file stale) is no pause: the gate resumes its own group then and counts on.

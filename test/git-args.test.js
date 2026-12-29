@@ -127,7 +127,9 @@ const LOOKED_AT = {
     "'rev-list', '--count', `${main}..${row.tip}`",
     "'--literal-pathspecs', 'log', '-1', '--format=%cs', '--', file",
     "'log', '--first-parent', '--merges', '-n', String(MAX_MERGES), '--format=%H%x09%P%x09%cI%x09%s', main, '--'",
+    "'log', '--all', '-i', '--grep=TASK-', '-n', String(MAX_MERGES), '--format=%B', '--', ...paths", // paths built here, after --
     "'log', main, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--'",
+    "'cat-file', '-e', `${task.refCommit}^{commit}`", // refCommit is hex digits only (lib/task-refs.js)
     "'reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--'",
     "'for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`",
     "'rev-list', '--count', main",

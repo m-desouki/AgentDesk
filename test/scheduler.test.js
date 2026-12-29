@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git } = require('./helpers');
+const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git, freshPort } = require('./helpers');
 const { readyList, compactList } = require('../plugin/monitor/lib/scheduler/ready');
 const { buildSnapshot, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
 const { priorityOf, areasOf } = require('../plugin/monitor/lib/scheduler/rules');
@@ -402,10 +401,9 @@ test('config: mode, maxHeavy and loadStart; the keys of older versions are ignor
 
 // ---------- the server ----------
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, extra = '') => `---\nid: TASK-${n}\ntitle: Secret work ${n}\nstatus: To Do\nlabels: []\ndependencies: []\ncreated_date: '${new Date().toISOString()}'\n${extra}---\n\nbody\n`;
 const startServer = async (t, { scheduler, state = {}, files } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, ...(scheduler ? { scheduler } : {}) }, files: files || {
     'backlog/tasks/task-1 - Work-1.md': taskFile(1, 'priority: high\n'),
     'backlog/tasks/task-2 - Work-2.md': taskFile(2).replace('dependencies: []', 'dependencies: [TASK-1]'),

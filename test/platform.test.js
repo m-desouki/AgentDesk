@@ -37,6 +37,7 @@ const QUESTIONS = [
   ['listenersOn', [6400], [['execFileSync', 'lsof', ['-nP', '-iTCP:6400', '-sTCP:LISTEN', '-t'], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], [], []],
   ['allProcesses', [], [['execFileSync', 'ps', ['-axww', '-o', COLUMNS], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB }]], '', null],
   ['oneProcess', [42], [['execFileSync', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB, killSignal: 'SIGKILL' }]], '', null],
+  ['processGroups', [], [['execFileSync', 'ps', ['-ax', '-o', 'pid=,pgid='], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB }]], null, null],
   ['listeningPorts', [], [['execFileSync', 'lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], { encoding: 'utf8', timeout: 30000, stdio: QUIET, maxBuffer: 32 * MB }]], {}, {}],
   ['workingDirsOf', [[42, 43]], [['execFileSync', 'lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', '42,43'], { encoding: 'utf8', timeout: 30000, stdio: QUIET, maxBuffer: 32 * MB }]], {}, {}],
   ['listWithAge', [], [['execFileSync', 'ps', ['-axww', '-o', 'pid=,ppid=,etime=,command='], { encoding: 'utf8', timeout: 3000, maxBuffer: 32 * MB, stdio: QUIET }]], '', null],

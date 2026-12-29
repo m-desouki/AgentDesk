@@ -9,7 +9,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { isBranchName } = require('./branch-name');
 const { parseFrontmatter } = require('./frontmatter');
-const { taskRefsOf, taskMergeOf, mergedBranchOf } = require('./task-refs');
+const { taskRefsOf, taskMergeOf, mergedBranchOf, taskIdOfBranch } = require('./task-refs');
 const { isPutOnTip, undoneBy } = require('./merge-proof');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
@@ -137,10 +137,18 @@ const readBranches = (repo, main, { now, tasks, failed }) => {
 };
 
 // ---- checkouts -----------------------------------------------------------------------------------------------------------
-// The one line the setup asks the user to add to .gitignore is not work under way.
+// The one line the setup adds to .gitignore (the file itself, when it made it) is not work under way.
+const MONITOR_IGNORE = /^\s*\/?\.monitor\/?\s*$/;
 const isOnlyMonitorIgnore = (repo, checkout) => {
-  const changed = linesOf(gitIn(repo, checkout, ['diff', 'HEAD', '--unified=0', '--', '.gitignore'])).filter((line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---) /.test(line));
-  return changed.length > 0 && changed.every((line) => /^\+\s*(?:\/?\.monitor\/?)?\s*$/.test(line));
+  let now = null;
+  try { now = readFolderFile(checkout, '.gitignore'); } catch { /* unreadable */ }
+  if (now === null) return false;
+  const lines = (text) => text.split('\n').map((line) => line.trimEnd()).filter(Boolean);
+  const after = lines(now);
+  const others = after.filter((line) => !MONITOR_IGNORE.test(line));
+  const before = lines(gitIn(repo, checkout, ['show', 'HEAD:.gitignore']));
+  if (before.some((line) => MONITOR_IGNORE.test(line))) return false; // committed already: a later edit of the file is the user's
+  return others.length < after.length && others.join('\n') === before.join('\n');
 };
 // `status -z`: "XY path", and a rename is followed by its old path.
 const changedFiles = (checkout, label, { repo, skip, failed }) => {
@@ -231,7 +239,13 @@ const readMerges = (repo, main) => linesOf(git(repo, ['log', '--first-parent', '
   const task = TASK_MERGE.exec(subject);
   return { sha, tip: parents.split(' ')[1] || '', date, subject, backlogId: task ? `TASK-${Number(task[1])}` : '' };
 });
-const contradictionsOf = (repo, main, { tasks, branches }) => {
+// The task numbers that commits of any ref name, apart from commits that touch only the backlog (the backlog tool's own).
+const committedTasks = (repo, backlog) => {
+  const paths = backlog && !backlog.startsWith('..') ? ['.', `:(exclude,top)${backlog}`] : [];
+  const log = git(repo, ['log', '--all', '-i', '--grep=TASK-', '-n', String(MAX_MERGES), '--format=%B', '--', ...paths]);
+  return new Set([...log.matchAll(/\bTASK-(\d+(?:\.\d+)*)/gi)].map((found) => `TASK-${found[1]}`));
+};
+const contradictionsOf = (repo, main, { tasks, branches, backlog }) => {
   if (!main || !tasks.length) return [];
   const isUndone = undoneBy(git(repo, ['log', main, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--']));
   const merges = readMerges(repo, main).map((merge) => ({ ...merge, undone: isUndone(merge.sha) || isUndone(merge.tip) }));
@@ -245,6 +259,13 @@ const contradictionsOf = (repo, main, { tasks, branches }) => {
     const named = mergedNames.filter((name) => names(task.words, name));
     return named.length === 1 ? named[0] : '';
   };
+  const committed = committedTasks(repo, backlog);
+  const branchNames = [...new Set([...tips.keys(), ...unmerged.keys()])];
+  const hasWork = (task) => committed.has(task.id)
+    || Boolean(task.refCommit) && gitSays(repo, ['cat-file', '-e', `${task.refCommit}^{commit}`])
+    || Boolean(task.refBranch) && branchNames.includes(task.refBranch)
+    || branchNames.some((name) => taskIdOfBranch(name) === task.id || branchNamesOf(task.id).includes(name))
+    || [...branchNames, ...mergedNames].some((name) => name !== main && isTelling(name) && names(task.words, name));
   const saysOf = (task) => {
     const branch = branchNamesOf(task.id).find((name) => tips.has(name)) || task.refBranch || namedMergedBranch(task);
     const open = unmerged.get(branch);
@@ -254,7 +275,8 @@ const contradictionsOf = (repo, main, { tasks, branches }) => {
     const tip = tips.get(branch) || '';
     const putOnTip = !!tip && merges.some((row) => row.tip === tip) && isPutOnTip({ reflog: git(repo, ['reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--']), branch, tip, main, upstreamOf: () => git(repo, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`]).trim() });
     const merge = taskMergeOf({ id: task.id, branch, tip, refCommit: task.refCommit, merges, task, putOnTip });
-    return merge ? `merged into the main branch on ${merge.date.slice(0, 10)} (${merge.sha.slice(0, 7)})` : '';
+    if (merge) return `merged into the main branch on ${merge.date.slice(0, 10)} (${merge.sha.slice(0, 7)})`;
+    return task.status === 'In Progress' && !hasWork(task) ? 'no branch and no commit was found for it' : '';
   };
   return tasks.map((task) => ({ id: task.id, title: clip(task.title), status: task.status, git: saysOf(task) })).filter((row) => row.git);
 };
@@ -283,7 +305,7 @@ const survey = (config, { now = Date.now() } = {}) => {
     mainBranch: main,
     ...(main && main !== config.mainBranch ? { configuredMainBranch: config.mainBranch } : {}),
     backlog: { present: fs.existsSync(backlogDir), open: open.map(({ id, title, status, updated }) => ({ id, title: clip(title), status, updated })), done: tasks.length - open.length },
-    contradictions: contradictionsOf(repo, main, { tasks, branches }),
+    contradictions: contradictionsOf(repo, main, { tasks, branches, backlog: relative(backlogDir) }),
     branches,
     worktrees: readWorktrees(trees, context),
     uncommitted: isGit ? changesOf(repo, 'the main checkout', context) : null,

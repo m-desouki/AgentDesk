@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, runScript, startScript, waitFor, readJson, tmpDir, pageCookie, withCardFp } = require('./helpers');
+const { makeProject, runScript, startScript, waitFor, readJson, tmpDir, pageCookie, withCardFp, freshPort } = require('./helpers');
 const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 
 const PHRASE = 'موافق على تغيير اسم المجلدات القديمة كلها إلى الاسم الجديد بعد أخذ نسخة احتياطية منها';
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const open = (project, input) => runScript(project, 'card.js', ['action-open', JSON.stringify({ id: 'say-yes', title: 'Approve the rename?', ...input })]);
 const serve = async (t, project) => {
   const { port } = readJson(path.join(project.root, '.claude', 'monitor.json'));
@@ -35,7 +33,7 @@ test('phrase is one line of at most 200 characters, and nothing is opened otherw
 });
 
 test('a phrase card is served with its words, waits like a step, and cannot be handed over', async (t) => {
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: freshPort() } });
   assert.equal(open(project, { phrase: PHRASE }).status, 0);
   const base = await serve(t, project);
   const state = await (await fetch(`${base}/api/state`)).json();
@@ -59,7 +57,7 @@ const cdp = (url) => new Promise((resolve, reject) => {
 });
 
 test('the page shows the phrase whole with Copy, in the row and in the details, without a reply box or a hand-over', { skip: !CHROME && 'no Chrome here', timeout: 60000 }, async (t) => {
-  const project = makeProject({ config: { port: await freePort(), language: 'ar' } });
+  const project = makeProject({ config: { port: freshPort(), language: 'ar' } });
   assert.equal(open(project, { phrase: PHRASE, detail: 'للموافقة اكتب العبارة التالية في المحادثة.' }).status, 0);
   const base = await serve(t, project);
   const dir = tmpDir('agentdesk-chrome-');

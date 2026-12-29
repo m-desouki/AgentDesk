@@ -109,7 +109,7 @@ const holderCandidates = (dir, alive) => {
     if (!ID_LOCK.test(name)) continue;
     const { holder } = readHolder(path.join(dir, name));
     if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) continue;
-    if (!pidIsLocal(holder)) { if (holderAlive(holder)) elsewhere.push({ pid: holder.pid, id: idOf(holder, name), elsewhere: true }); }
+    if (!pidIsLocal(holder)) { if (holderAlive(holder)) elsewhere.push({ pid: holder.pid, id: idOf(holder, name), elsewhere: true, file: path.join(dir, name) }); }
     else if (alive(holder.pid)) candidates.push({ holder, name });
   }
   return { candidates: candidates.map(({ holder, name }) => ({ holder, id: idOf(holder, name) })), elsewhere };

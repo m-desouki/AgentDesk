@@ -225,9 +225,8 @@ test('kept until a branch or tag moves; a failing or slow git keeps the old answ
 });
 
 test('the server: a Done task shipped in a squashed release reads as merged, an unproven one says nothing, releases are in /api/state', async (t) => {
-  const net = require('node:net');
-  const { git, makeStartedProject, startScript, waitFor } = require('./helpers');
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)); }); });
+  const { git, makeStartedProject, startScript, waitFor, freshPort } = require('./helpers');
+  const port = freshPort();
   const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: Done\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\nupdated_date: '2026-11-01T00:00:00Z'\n---\n`;
   const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - A.md': taskFile(9), 'backlog/tasks/task-10 - B.md': taskFile(10), 'backlog/tasks/task-11 - C.md': taskFile(11), 'backlog/tasks/task-12 - D.md': taskFile(12).replace(/created_date: '[^']*'/, "created_date: '2099-01-01T00:00:00Z'") } });
   const work = (file) => { fs.writeFileSync(path.join(project.root, file), 'x\n'); git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', file); };

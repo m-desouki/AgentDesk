@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, git, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { PLUGIN_DIR, git, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor, freshPort } = require('./helpers');
 
 const MONITOR_DIR = path.join(PLUGIN_DIR, 'monitor');
 const GUARD = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const serve = async (project, port) => {
   const server = startScript(project, 'server.js', []);
   const base = `http://127.0.0.1:${port}`;
@@ -19,7 +17,7 @@ const serve = async (project, port) => {
 const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: ${status}\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\nupdated_date: '2026-11-01T00:00:00Z'\n---\n`;
 
 test('a task merged into main stays on the merge chain while its executor still works; it is listed once and not "not started"', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-5 - A.md': taskFile(5, 'In Progress') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-5');
   fs.writeFileSync(path.join(project.root, 'f.txt'), 'x');
@@ -45,7 +43,7 @@ test('a task merged into main stays on the merge chain while its executor still 
 });
 
 test('a merged task that is still To Do: listed as merged while AgentDesk ran nothing, on the merge chain once a gate or an agent is on record', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-6 - B.md': taskFile(6, 'To Do') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-6');
   fs.writeFileSync(path.join(project.root, 'g.txt'), 'x');
@@ -79,7 +77,7 @@ test('a task merged by hand keeps its MAIN gate where the project set a gate com
   const { loadConfig } = require(path.join(MONITOR_DIR, 'lib', 'config'));
   const isOwn = (lanes) => loadConfig({ cwd: makeProject({ config: { gate: { lanes } } }).root, env: {} }).gate.hasOwnLanes;
   assert.deepEqual([undefined, { full: { command: 'npm test' } }, { full: { command: ' npm run verify ' } }, { full: { command: 'make check' } }, { fast: { command: 'npm test' } }].map(isOwn), [false, false, false, true, true]);
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, gate: { lanes: { full: { command: 'make check' } } } }, files: { 'backlog/tasks/task-6 - B.md': taskFile(6, 'In Progress') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-6');
   fs.writeFileSync(path.join(project.root, 'g.txt'), 'x');

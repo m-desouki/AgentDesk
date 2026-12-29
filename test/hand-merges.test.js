@@ -6,15 +6,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { git, makeProject, runScript, startScript, waitFor } = require('./helpers');
+const { git, makeProject, runScript, startScript, waitFor, freshPort } = require('./helpers');
 const { isPutOnTip, undoneBy } = require('../plugin/monitor/lib/merge-proof');
 const { createRevertLookup, RETRY_MS } = require('../plugin/monitor/lib/revert-lookup');
 
 const MERGE_STEP = 4; // from here on the row says that the task is in main
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status, notes = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Implementation Notes\n\n${notes}\n`;
 const fileOf = (n) => `backlog/tasks/task-${n} - Work-${n}.md`;
 
@@ -47,7 +45,7 @@ const readTasks = async (t, project, env = {}) => {
   const state = await (await fetch(url)).json();
   return (id) => ({ step: state.pipeline.rows.find((r) => r.id === id)?.step ?? -1, reason: state.remaining.rows.find((r) => r.id === id)?.reason || '' });
 };
-const newProject = async (files) => { const port = await freePort(); return { ...makeProject({ withGit: true, config: { port }, files }), port }; };
+const newProject = async (files) => { const port = freshPort(); return { ...makeProject({ withGit: true, config: { port }, files }), port }; };
 
 // Each: the git work around the task's branch. The gate record then carries that branch's commit, as after a real gate.
 const CASES = {
@@ -133,7 +131,7 @@ test('the agent of a new branch is not called finished because a merge brought i
   CASES['main merged into another branch, then fast-forwarded; the task\'s branch is new'](project.root, 'task-7');
   const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString();
   fs.mkdirSync(project.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ a: { id: 'a', role: 'executor', status: 'working', task: 'TASK-7', startedAt: at(20), updatedAt: at(10) } }));
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ a: { id: 'a', role: 'executor', status: 'working', task: 'TASK-7', startedAt: at(20), updatedAt: at(10), recordedBy: 'hook' } })); // quiet past MERGE_QUIET_MS, so only merge detection decides; a hook row is never unconfirmed
   await readTasks(t, project);
   const state = await (await fetch(`http://127.0.0.1:${project.port}/api/state`)).json();
   assert.equal(state.workers.find((w) => w.name === 'a').status, 'working');

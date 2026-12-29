@@ -139,7 +139,9 @@ test('nothing starts while a gate or a merge runs, the load is not safe, the gua
 });
 
 test('what `merge` printed is read back', () => {
-  assert.deepEqual(resultOf('merge: x\nmerge: 1 gate run(s); merged: TASK-1, TASK-2; failing: none; left out: none\n', 0), { outcome: 'merged', merged: ['TASK-1', 'TASK-2'], failed: [], left: [], pending: [], why: '' });
+  assert.deepEqual(resultOf('merge: x\nmerge: 1 gate run(s); merged: TASK-1, TASK-2; failing: none; left out: none\n', 0), { outcome: 'merged', merged: ['TASK-1', 'TASK-2'], failed: [], left: [], pending: [], why: '', leftWhy: {} });
+  // TASK-637: why each branch was left out, from its own line, for the coordinator's wake line
+  assert.deepEqual(resultOf('merge: TASK-3 left out: conflict: CONFLICT (content) in a.js\nmerge: 2 gate run(s); merged: none; failing: none; left out: TASK-3\n', 1).leftWhy, { 'TASK-3': 'conflict: CONFLICT (content) in a.js' });
   assert.equal(resultOf('merge: 4 gate run(s); merged: TASK-1; failing: TASK-2; left out: TASK-3; not tried: TASK-4\n', 1).outcome, 'partly');
   assert.deepEqual(resultOf('merge: 4 gate run(s); merged: TASK-1; failing: TASK-2; left out: TASK-3; not tried: TASK-4\n', 1).pending, ['TASK-4']);
   assert.equal(resultOf('merge: 1 gate run(s); merged: none; failing: TASK-1; left out: none\n', 1).outcome, 'none');
@@ -208,6 +210,9 @@ test('the real `merge` on a fixture repo: one batch, bisected on its fail, a fee
   const state = readJson(path.join(project.stateDir, STATE_FILE));
   assert.equal(state.running, null);
   assert.deepEqual(state.tried.map(({ tasks, outcome }) => [tasks, outcome]), [[['TASK-1', 'TASK-2', 'TASK-3'], 'partly']]);
+  // TASK-637: the whole result and the lane stay with the set, for the coordinator's wake lines (lib/work-events.js)
+  assert.deepEqual([state.tried[0].merged, state.tried[0].failed, state.tried[0].left, state.tried[0].lane], [['TASK-1', 'TASK-3'], ['TASK-2'], [], 'local']);
+  assert.ok(state.tried[0].endedAt);
   // the records still say the same three wait (as a stale read would): the same tips are never started again
   assert.match(await auto.tick(), /^tried already: /);
   assert.equal(spawned.length, 1);
@@ -252,13 +257,14 @@ test('off by default and when switched off; an earlier server\'s batch is waited
 
   const on = setUp({ 'TASK-1': 'one.txt' });
   fs.mkdirSync(on.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(on.stateDir, STATE_FILE), JSON.stringify({ running: { pid: 424242, key: 'k', tasks: ['TASK-7'] }, tried: [] }));
+  fs.writeFileSync(path.join(on.stateDir, STATE_FILE), JSON.stringify({ running: { pid: 424242, key: 'k', tasks: ['TASK-7'], startedAt: '2026-12-27T09:00:00.000Z' }, tried: [{ key: 'k', tasks: ['TASK-7'], at: '2026-12-27T09:00:00.000Z' }] }));
   const waiting = autoGateFor(on, ['TASK-1'], { alive: () => true });
   assert.equal(await waiting.auto.tick(), 'a batch of an earlier server runs');
   const busy = autoGateFor(on, ['TASK-1'], { machine: { gateIds: ['TASK-9'], level: 'safe' } });
   assert.equal(await busy.auto.tick(), 'a gate runs (TASK-9)');
   assert.deepEqual(busy.feed.map(({ kind, text }) => [kind, text]), [['warn', 'autogate.feed.unknown {"tasks":"TASK-7","log":"logs/auto-gate.log"}']]);
   assert.equal(readJson(path.join(on.stateDir, STATE_FILE)).running, null);
+  assert.equal(readJson(path.join(on.stateDir, STATE_FILE)).tried[0].outcome, 'unknown', 'its end is told to the coordinator as unknown');
   const high = autoGateFor(on, ['TASK-1'], { machine: { gateIds: [], level: 'high' } });
   assert.equal(await high.auto.tick(), 'the load is high');
   assert.equal(feed.length + waiting.spawned.length + busy.spawned.length + high.spawned.length, 0);

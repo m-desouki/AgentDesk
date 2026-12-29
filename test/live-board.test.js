@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie, freshPort } = require('./helpers');
 const { mergedButOpen } = require('../plugin/monitor/lib/forgotten-status');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-23 10:00'\nlabels: []\n---\n\nbody\n`;
 const taskPath = (project, n) => path.join(project.root, 'backlog', 'tasks', `task-${n} - Work-${n}.md`);
 const pendingClick = (id, extra = {}) => ({ id, type: 'decide', target: 'decision-1', choice: 'accepted', note: 'ok', status: 'pending', createdAt: new Date().toISOString(), ...extra });
@@ -41,7 +39,7 @@ test('mergedButOpen: only To Do / In Progress tasks with a merge on main, with t
 });
 
 test('the board: a merged task still "To Do" is flagged, and a status edit shows on the very next /api/state', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: {
     [path.join('backlog', 'tasks', 'task-7 - Work-7.md')]: taskFile(7, 'To Do'),
     [path.join('backlog', 'tasks', 'task-8 - Work-8.md')]: taskFile(8, 'To Do'),
@@ -128,7 +126,7 @@ test('watch --once: requests already pending at start are printed as OPEN and it
 });
 
 test('watch --once with the server down: a pending line is printed once as UNCHECKED, never ends the wait, and is checked again when the server is back (0.2.1)', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const pending = pendingClick('abcdef0123456789');
   const project = makeProject({ config: { port } });
   appendRequest(project, pending);

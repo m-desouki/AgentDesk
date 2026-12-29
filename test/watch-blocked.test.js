@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const http = require('http');
 const path = require('path');
-const { makeStartedProject: makeProject, startScript, readJson, sleep, waitFor } = require('./helpers');
+const { makeStartedProject: makeProject, startScript, readJson, sleep, waitFor, quietPort, freshPort } = require('./helpers');
 const { askIssued } = require('../plugin/monitor/lib/issued-check');
 const { BLOCKED_EXIT, blockedWhy, blockedLine, explainUnreachable, serverProcessRuns, isLinuxSandbox } = require('../plugin/monitor/lib/watch-blocked');
 const { verdictLine } = require('../plugin/monitor/lib/watch-verdict');
@@ -14,7 +13,6 @@ const { pidSpace } = require('../plugin/monitor/lib/file-lock');
 const { watcherLine, offlineText } = require('../plugin/monitor/lib/diagnostics');
 const heartbeat = require('../plugin/monitor/lib/watcher-heartbeat');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const QUICK_WATCH = { env: { MONITOR_WATCH_POLL_MS: '200', MONITOR_WATCH_SETTLE_MS: '300', MONITOR_WATCH_BLOCKED_MS: '600', SANDBOX_RUNTIME: '' } }; // the sandbox of whoever runs the tests stays out
 const pendingClick = (id, extra = {}) => ({ id, type: 'decide', target: 'decision-1', choice: 'accepted', note: 'ok', status: 'pending', createdAt: new Date().toISOString(), ...extra });
 const appendRequest = (project, row) => fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(row)}\n`);
@@ -27,7 +25,7 @@ const stateDirOf = () => { const project = makeProject(); fs.mkdirSync(project.s
 
 // ---- what the check answers ----
 test('issued-check says why: refused (nothing reachable), timeout, or an answer that is not the expected one', async () => {
-  assert.equal((await askIssued(await freePort(), ['abcdef0123456789'], 1000)).cause, 'refused');
+  assert.equal((await askIssued(await quietPort(), ['abcdef0123456789'], 1000)).cause, 'refused');
   const silent = http.createServer(() => {});
   const wrong = http.createServer((req, res) => { res.writeHead(500); res.end('{}'); });
   await Promise.all([silent, wrong].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
@@ -93,7 +91,7 @@ test('UNCHECKED no longer says "not running" when the server process runs, and s
 
 // ---- the watcher ----
 test('watch --once: the server process runs but its port refuses: UNCHECKED lines, then BLOCKED, exit 3, heartbeat marked blocked', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port } });
   writeServerRecord(project.stateDir);
   appendRequest(project, pendingClick('abcdef0123456789'));
@@ -132,7 +130,7 @@ test('watch --once with a pending click: the click is UNCHECKED with the true re
 });
 
 test('watch --once: a server whose record is written before its port opens (starting) is waited for, not BLOCKED', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const click = pendingClick('abcdef0123456789');
   const project = makeProject({ config: { port } });
   writeServerRecord(project.stateDir);
@@ -154,7 +152,7 @@ test('watch --once: a server whose record is written before its port opens (star
 });
 
 test('two watchers started where the server cannot be reached both end with BLOCKED: no older one stays to print the same lines', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port } });
   writeServerRecord(project.stateDir);
   appendRequest(project, pendingClick('abcdef0123456789'));
@@ -168,7 +166,7 @@ test('two watchers started where the server cannot be reached both end with BLOC
 });
 
 test('watch (streaming) stops with BLOCKED too; with no server record it keeps waiting as before', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port } });
   writeServerRecord(project.stateDir);
   const stream = startScript(project, 'watch-buttons.js', [], QUICK_WATCH);

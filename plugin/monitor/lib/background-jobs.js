@@ -73,7 +73,7 @@ const feedFile = (config) => path.join(config.stateDir, 'feed.jsonl');
 
 const feed = (config, kind, text, ref = '') => {
   // (0.2.42) under the feed lock: the archive's rewrite of feed.jsonl would drop a line appended meanwhile
-  try { appendFeedLine(feedFile(config), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text, auto: true }); } catch { /* the feed is best effort */ } // auto: lib/result-delivery.js
+  try { appendFeedLine(feedFile(config), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text, auto: true, ...(kind === 'info' ? { routine: true } : {}) }); } catch { /* the feed is best effort */ } // auto: lib/result-delivery.js
 };
 
 // The row id. A deploy row is "deploy-…" (the page's pipeline recognises deploy rows by that prefix), and a deploy of a

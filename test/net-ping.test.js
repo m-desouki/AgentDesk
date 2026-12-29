@@ -2,13 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { createNetProbe, parseLatency, pingArgs, fakeSnapshot } = require('../plugin/monitor/lib/net-ping');
 const i18n = require('../plugin/monitor/i18n');
 const config = require('../plugin/monitor/lib/config');
-const { makeProject, startScript, waitFor, tmpDir } = require('./helpers');
+const { makeProject, startScript, waitFor, tmpDir, freshPort } = require('./helpers');
 
 const REPLY = (ms) => `PING 1.1.1.1 (1.1.1.1): 56 data bytes\n64 bytes from 1.1.1.1: icmp_seq=0 ttl=57 time=${ms} ms\n`;
 // a stand-in for execFile: each call takes the next scripted answer ('fail' or a latency); `hold` keeps the call open until released
@@ -90,9 +89,8 @@ test('config: on by default, "net": false or { enabled: false } turns it off', (
   assert.equal(load({ enabled: true }).net.enabled, true);
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const stateOf = async (extraConfig, env) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, ...extraConfig } });
   const server = startScript(project, 'server.js', [], { env });
   const base = `http://127.0.0.1:${port}`;

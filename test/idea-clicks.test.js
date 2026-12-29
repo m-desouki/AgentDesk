@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { makeProject, startScript, waitFor, tmpDir, pageCookie, withCardFp, needsBacklogCli } = require('./helpers');
+const { makeProject, startScript, waitFor, tmpDir, pageCookie, withCardFp, needsBacklogCli, freshPort } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 const BODY = '\nloose words\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nsummary\n<!-- SECTION:DESCRIPTION:END -->\n\n## Extra\n\nkept as it is\n';
 const draft = (n, labels) => `---\nid: DRAFT-${n}\ntitle: Idea ${n}\nstatus: Draft\ncreated_date: '2026-11-19T10:00:00Z'\n${labels}priority: medium\n---\n${BODY}`;
@@ -29,7 +27,7 @@ const standInFolder = () => {
 };
 
 const boot = async (t, { standIn = true, only, files = {} } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { ...DRAFTS, ...files } });
   const { stand, env: standEnv } = standInFolder();
   const env = { ...(only ? { PATH: only } : {}), ...(standIn ? standEnv : {}) };

@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, git, makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { PLUGIN_DIR, git, makeProject, runScript, startScript, readJson, waitFor, tmpDir, freshPort } = require('./helpers');
 
 const MONITOR_DIR = path.join(PLUGIN_DIR, 'monitor');
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 const serve = async (project, port, env = {}) => {
   const server = startScript(project, 'server.js', [], { env });
@@ -19,7 +17,7 @@ const serve = async (project, port, env = {}) => {
 };
 
 test('page guard: a page file that does not compile is not served; the last good copy is, with one line, and open pages do not reload', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port } });
   const pageDir = tmpDir('agentdesk-page-');
   const pageFile = path.join(pageDir, 'index.html');
@@ -77,7 +75,7 @@ test('an agent stopped with TaskStop is closed by the hook, the other one goes o
 });
 
 test('a deploy record, or an agent started after its task merged, is not shown as finished by that merge', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-5');
   fs.writeFileSync(path.join(project.root, 'f.txt'), 'x');

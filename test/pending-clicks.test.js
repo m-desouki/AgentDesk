@@ -29,3 +29,11 @@ test('the lines said about clicks and a missing watcher', () => {
   assert.match(watcherText({ ageMs: null }), /no heartbeat/);
   assert.match(watcherText({ ageMs: 180000 }), /3 min ago/);
 });
+
+test('lines nobody vouches for are not counted as clicks', () => {
+  const one = Object.assign(['PENDING a', 'UNVERIFIED b'], { unverified: 1 });
+  assert.match(pendingText(one, 2), /^The owner clicked 1 button on the monitor[^\n]*1 more line is marked UNVERIFIED/);
+  const none = pendingText(Object.assign(['UNVERIFIED b', 'UNVERIFIED c'], { unverified: 2 }), 2);
+  assert.match(none, /^requests\.jsonl holds 2 pending lines[^\n]*no click of the owner/);
+  assert.doesNotMatch(none, /The owner clicked|Handle each/);
+});

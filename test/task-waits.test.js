@@ -2,10 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject, projectEnv, readJson, runScript, startScript, waitFor } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject, projectEnv, readJson, runScript, startScript, waitFor, freshPort } = require('./helpers');
 const { waitsIn, splitWaits, setWait, forgetEnded, parseOn } = require('../plugin/monitor/lib/task-waits');
 
 const NOW = Date.parse('2030-01-10T12:00:00Z');
@@ -150,7 +149,7 @@ test('a broken file is not written over, and the command says so', () => {
 });
 
 test('the server gives the live waits, drops one that ended, and answers with a broken file', async (t) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = projectOf({ config: { port } });
   // a tag without a date of its own, on a commit older than the wait: still a new release
   assert.equal(wait(project, 'TASK-9', '--on', 'release', '--why', 'goes out with the next version').status, 0);

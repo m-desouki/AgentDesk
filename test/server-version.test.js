@@ -5,7 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
-const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, readJson, startScript, waitFor } = require('./helpers');
+const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, readJson, startScript, waitFor, freshPort } = require('./helpers');
 const { isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, olderPluginNote, newerPluginVersion } = require('../plugin/monitor/lib/server-version');
 
 const OWN = readJson(path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json')).version;
@@ -111,7 +111,7 @@ test('the page is told of the newer plugin, and no longer when the plugin went b
 });
 
 test('a real server names its version, and the newer one the page shows', async (t) => {
-  const port = await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const free = probe.address().port; probe.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, openInBrowser: false } });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'hook-nudges.json'), JSON.stringify({ pluginVersion: '99.0.0' }));

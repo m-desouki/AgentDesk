@@ -50,8 +50,9 @@ const main = () => {
   } catch (error) {
     if (config) appendLog(config, 'hooks.log', `${new Date().toISOString()} guard-push: ${error && error.message}\n`);
     if (mode === 'block') say({ permissionDecision: 'deny', permissionDecisionReason: `Refused by the AgentDesk push guard: it could not check this command (${String(error && error.message).slice(0, 200)}), and it is set to block. Ask the owner, or wait until the guard works again.` });
+    else if (error && error.code === 'MODULE_NOT_FOUND') process.exitCode = 1; // a file of the plugin is gone: on-bash.sh reads the setting
   }
 };
 
 main();
-process.exitCode = 0;
+process.exitCode = process.exitCode || 0;

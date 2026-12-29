@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, pageCookie, startScript, waitFor, withCardFp } = require('./helpers');
+const { makeProject, pageCookie, startScript, waitFor, withCardFp, freshPort } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
 const { answeredStatus } = require('../plugin/monitor/lib/decisions');
 
@@ -86,7 +85,7 @@ test('the drawer has the same tick boxes', { skip: SKIP, timeout: 90000 }, async
 });
 
 test('the note has room for the list only on a card whose options can be combined; no chosen option is cut from the status', { timeout: 60000 }, async (t) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const free = s.address().port; s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = makeProject({ config: { port, language: 'en' }, files: FILES });
   const long = Array.from({ length: 8 }, (_, i) => `Q${i + 1} ${'x'.repeat(60)}`);
   fs.mkdirSync(project.stateDir, { recursive: true });

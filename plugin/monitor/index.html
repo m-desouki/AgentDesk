@@ -27,6 +27,8 @@
     /* one colour per model family */
     --m-fable: #ff5c6c; --m-opus: #b388ff; --m-sonnet: #6aa0ff; --m-haiku: #e2e05a;
     --hover: rgba(255,255,255,.03); --shadow: rgba(0,0,0,.5); --scrim: rgba(0,0,0,.6); --tip-bg: #2b2b28; --tip-text: #eceae4;
+    /* the picture viewer is dark in both themes */
+    --view-bg: rgba(8,9,12,.92); --view-text: #f4f3ee; --view-btn: #1b2130; --view-hover: #2a3245; --view-line: #6b7180; --view-mark: #4d8dff;
     /* a panel's edge: one soft ring in dark, a ring and a small lift in light */
     --card: 0 0 0 1px rgba(255,255,255,.08);
     --robot-edge: none; /* the white robot in the header needs an edge on the light page only */
@@ -45,6 +47,7 @@
       --on-amber: #ffffff; --on-green: #ffffff; --on-red: #ffffff; --on-blue: #ffffff; --on-teal: #ffffff; --on-amber-soft: #3d2900;
       --m-fable: #c8102e; --m-opus: #7a28c8; --m-sonnet: #1a4fd0; --m-haiku: #666100;
       --hover: rgba(31,30,27,.04); --shadow: rgba(31,30,27,.16); --scrim: rgba(31,30,27,.38); --tip-bg: #2b2b28; --tip-text: #f4f3ee;
+      --view-bg: rgba(8,9,12,.92); --view-text: #f4f3ee; --view-btn: #1b2130; --view-hover: #2a3245; --view-line: #6b7180; --view-mark: #4d8dff;
       --card: 0 0 0 1px rgba(31,30,27,.08), 0 1px 2px -1px rgba(31,30,27,.08), 0 2px 6px rgba(31,30,27,.05);
       --robot-edge: drop-shadow(0 0 .5px rgba(30,35,60,.75));
     }
@@ -450,6 +453,10 @@
   .drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 24px; overflow-wrap: anywhere; }
   .drawer-body .log-path { display: block; overflow: visible; margin-top: 4px; } .log-path .en { display: block; } /* the whole path, on its own left-to-right line */
   .drawer-body h4 { font-size: 12.5px; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+  .dn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .dn .ox-bar { flex: 1 1 90px; } .dn .dn-say { flex: 0 1 auto; }
+  .tlog { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content max-content; column-gap: 12px; }
+  .tlog > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 5px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .tlog > div:last-child { border-bottom: 0; } .tlog .num { color: var(--muted); font-size: 12.5px; } .tlog .en { color: var(--muted); font-size: 12.5px; }
   .explain { background: var(--blue-bg); border-radius: 10px; padding: 8px 12px; margin-top: 12px; }
   .explain h4:first-child { margin-top: 2px; }
   .opt { border-top: 1px solid var(--line); padding: 6px 0; }
@@ -468,6 +475,26 @@
   .md pre code { padding: 0; background: none; }
   .kv .tag { gap: 5px; }
   .kv { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  /* pictures on a card and the viewer over the page (decision-335) */
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .thumb { flex: none; width: 120px; height: 76px; padding: 0; overflow: hidden; border-radius: 8px; background: var(--sunk); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; }
+  .thumb:hover:not(:disabled) { background: var(--sunk); box-shadow: 0 0 0 2px var(--blue); }
+  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .dlg.viewer { flex-direction: column; justify-content: stretch; gap: 14px; padding: 14px 20px; background: var(--view-bg); color: var(--view-text); }
+  .vbar { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 14px; }
+  .vname { overflow-wrap: anywhere; }
+  .viewer .vclose, .viewer .vnav { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; background: var(--view-btn); color: var(--view-text); box-shadow: 0 0 0 1px var(--view-line); }
+  .viewer .vclose:hover:not(:disabled), .viewer .vnav:hover:not(:disabled) { background: var(--view-hover); }
+  .viewer .vclose { min-height: 34px; padding: 4px 14px; border-radius: 8px; }
+  .viewer svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* the stage takes the room, the picture only its own size: a click beside what is drawn lands on the stage and closes */
+  .vstage { flex: 1; align-self: stretch; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 0 90px; }
+  .vpic { display: block; max-width: 100%; max-height: 100%; }
+  .viewer .vnav { position: absolute; top: calc(50% - 22px); width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+  .viewer .vleft { left: 36px; } .viewer .vright { right: 36px; }
+  .vstrip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .vstrip .thumb { width: 96px; height: 60px; cursor: pointer; }
+  .vstrip .thumb[aria-current="true"] { box-shadow: 0 0 0 3px var(--view-mark); }
   .help { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
   .help.open { display: flex; }
   .help-link { margin-inline-start: auto; flex: none; padding: 2px 6px; background: none; box-shadow: none; color: var(--blue); font-size: 12px; }
@@ -553,7 +580,7 @@
     .since-at { display: none; }
     .tabs button { padding: 0 9px; gap: 5px; }
     .meta > .arch > summary.btn, .meta > .ibtn { padding: 0 6px; }
-    #all-tasks-box .num, #archive-box .num { display: none; }
+    #all-tasks-box .num { display: none; }
     /* The row never overflows: the active tab gives up the end of its label first. */
     .tabs, .tabs button.on { min-width: 0; flex-shrink: 1; }
     .tabs button.on > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -624,7 +651,6 @@
   .ox .empty { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; font-size: 12px; }
   .ox .empty svg { width: 13px; height: 13px; color: var(--faint); }
   .ox .empty.line { border-top: 1px solid var(--line); }
-  .wide-only { display: none; }
   [dir="ltr"] .chev { transform: scaleX(-1); }
   .m { color: var(--muted); } .warn { color: var(--amber); } .bad { color: var(--red); } .strong { color: var(--text); font-weight: 600; }
 
@@ -642,6 +668,10 @@
   .hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }
   .hc:hover:not(:disabled) { background: var(--raise); } .hc:hover:not(:disabled) .bdg { box-shadow: inset 0 0 0 1px var(--line); }
   .hc:active:not(:disabled) { transform: none; }
+  /* A cell with no panel to jump to (no deploy on record): it only tells. */
+  .hc[data-jump=""], .hc[data-jump=""]:hover:not(:disabled) { background: var(--panel); cursor: default; } .hc[data-jump=""]:hover:not(:disabled) .bdg { box-shadow: none; }
+  /* The release cell: the tag stays whole, the day beside it gives way (the tooltip has the full date). */
+  .hc .v > .en { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .hc .v > .en ~ .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
   .hc svg { width: 13px; height: 13px; } .hc .bdg svg { width: 16px; height: 16px; }
   .hc .k { display: block; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 17px; }
@@ -650,6 +680,7 @@
   .hc .v { font-variant-numeric: tabular-nums; }
   .hc .v .num, .hc .v .en { font-size: 15px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
+  .hc .v .num.gid { font-weight: 400; } /* the gate's task id reads as a name, not as a figure */
   /* One scale for the cards at every width: Arabic words 13px (the page's task titles), numbers and percentages 12px.
      Every card's number is 12px in the page's own face (the mono one is wider and looks heavier), so no card outweighs another. */
   .hc[data-jump="now-sec"] .v .num, .hc[data-jump="tests-sec"] .v .num, .hc[data-jump="health"] .v .num, .hc[data-jump="usage-sec"] .v .num { font-family: var(--font); font-size: 12px; }
@@ -698,32 +729,75 @@
   .al.prob .t b { display: block; font-weight: 600; }
   .al.prob .t small { display: block; color: var(--muted); font-size: 11.5px; }
   .al.prob .act { min-height: 28px; padding: 0 10px; font-size: 12px; }
-  .rp-kinds { display: flex; gap: 6px; margin: 12px 0 2px; }
-  .rp-kinds button { min-height: 32px; padding: 0 14px; background: transparent; color: var(--muted); }
+  .rp-kinds { display: inline-flex; gap: 2px; margin: 12px 0 2px; padding: 3px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--sunk); }
+  .rp-kinds button { min-height: 30px; padding: 0 14px; border: 0; background: transparent; box-shadow: none; color: var(--muted); }
   .rp-kinds button[aria-pressed="true"] { background: var(--raise); color: var(--text); font-weight: 600; }
-  .rp-f { display: block; margin-top: 12px; }
+  .rp-found { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--amber-line); border-radius: 10px; background: var(--amber-bg); }
+  .rp-found svg { width: 20px; height: 20px; margin-top: 2px; color: var(--amber); }
+  .rp-found b { display: block; font-size: 15px; font-weight: 600; }
+  .rp-found small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  .rp-f { display: block; margin-top: 14px; }
   .rp-f > span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12.5px; }
-  .rp-f textarea, .rp-f input { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; line-height: 1.6; }
-  .rp-f textarea { resize: vertical; }
+  .rp-f textarea, .rp-f input, .rp-full textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; line-height: 1.6; }
+  .rp-f textarea, .rp-full textarea { resize: vertical; }
   .rp-f textarea::placeholder { color: var(--faint); opacity: 1; }
-  .rp-f textarea:focus-visible, .rp-f input:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; border-color: transparent; }
-  .rp-f textarea.found { direction: ltr; text-align: left; font: 12.5px/1.7 var(--mono); }
-  .rp-f code { display: block; padding: 7px 10px; border-radius: 8px; background: var(--sunk); color: var(--muted); font: 12px/1.6 var(--mono); text-align: left; overflow-wrap: anywhere; }
-  .rp-hidden { margin: 10px 0 0; padding: 7px 10px; border-radius: 8px; background: var(--green-bg); font-size: 12.5px; }
-  .rp-diag { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; }
-  .rp-dh { display: flex; align-items: center; gap: 12px; }
-  .rp-dh > div { flex: 1; min-width: 0; }
-  .rp-dh b { display: block; font-weight: 600; font-size: 14px; }
-  .rp-dh small, .rp-df small { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
-  .rp-diag .act { flex: none; min-height: 28px; padding: 0 12px; font-size: 13px; }
-  .rp-diag textarea { display: block; width: 100%; height: 300px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--text); font: 12px/1.65 var(--mono); text-align: left; resize: vertical; }
-  .rp-diag textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; border-color: transparent; }
-  .rp-df { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-  .rp-note { margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
-  .report-drawer[data-kind="bug"] [data-for="idea"], .report-drawer[data-kind="idea"] [data-for="bug"], .report-drawer:not([data-found]) #report-hidden { display: none; }
-  .rp-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-  .rp-foot .act { min-height: 36px; }
-  .rp-foot a.act { display: inline-flex; align-items: center; border-radius: 8px; text-decoration: none; }
+  .rp-f textarea:focus-visible, .rp-f input:focus-visible, .rp-full textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; border-color: transparent; }
+  .rp-sent { margin-top: 14px; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+  .rp-sh { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--raise); }
+  .rp-sh b { flex: 1; font-weight: 600; font-size: 14px; }
+  .rp-more { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: var(--blue); font-size: 13px; }
+  .rp-more svg { width: 14px; height: 14px; transition: transform .15s; }
+  .rp-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .rp-items { margin: 0; padding: 0 12px; list-style: none; }
+  .rp-items li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .rp-items li:first-child { border-top: 0; }
+  .rp-items li > svg { width: 16px; height: 16px; color: var(--green); }
+  .rp-items li.off > svg { color: var(--faint); }
+  .rp-items li > div { flex: 1; min-width: 0; }
+  .rp-items b, .rp-items label { display: block; font-size: 13.5px; font-weight: 500; }
+  .rp-items small { display: block; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .rp-items code { flex: none; color: var(--muted); font: 12px/1.5 var(--mono); }
+  .rp-clean { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); background: var(--green-bg); font-size: 13px; line-height: 1.6; }
+  .rp-clean svg { width: 17px; height: 17px; margin-top: 2px; color: var(--green); }
+  .rp-clean b { font-weight: 600; }
+  .rp-clean small { display: block; color: var(--muted); font-size: 12px; }
+  .rp-full { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--sunk); }
+  .rp-full pre { margin: 0 0 8px; color: var(--text); font: 12px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: start; }
+  .rp-full textarea { margin-bottom: 8px; font: 12.5px/1.7 var(--mono); direction: ltr; text-align: left; }
+  .rp-full mark { padding: 0 2px; border-radius: 3px; background: var(--amber-bg); color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber-line); }
+  .rp-full details { margin-bottom: 8px; }
+  .rp-full summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+  .rp-full details pre { max-height: 260px; margin-top: 6px; overflow: auto; }
+  .rp-tools { display: flex; justify-content: flex-end; gap: 8px; }
+  .rp-tools .act { min-height: 30px; padding: 0 12px; font-size: 13px; }
+  .rp-newer { margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
+  .report-drawer[data-kind="bug"] [data-for="idea"], .report-drawer[data-kind="idea"] [data-for="bug"], .report-drawer:not([data-found]) [data-for="found"] { display: none; }
+  .rp-foot { flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 16px; border-top: 1px solid var(--line); text-align: center; }
+  .rp-go { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border-radius: 10px; background: var(--amber-solid); color: var(--on-amber-solid); font-size: 15px; font-weight: 650; text-decoration: none; }
+  .rp-go:hover { background: color-mix(in srgb, var(--amber-solid) 88%, var(--text)); }
+  .rp-go:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .rp-go[aria-disabled="true"] { opacity: .6; cursor: progress; }
+  .rp-go svg { width: 18px; height: 18px; }
+  .rp-where { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .rp-link { align-self: center; min-height: 28px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: var(--blue); font-size: 13px; text-decoration: none; }
+  .rp-link:hover { text-decoration: underline; }
+  .rp-step { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 28px; text-align: center; }
+  .rp-step[hidden] { display: none; }
+  .rp-step-ico { display: grid; place-items: center; width: 64px; height: 64px; border: 1px solid var(--amber-line); border-radius: 50%; background: var(--amber-bg); color: var(--amber); }
+  .rp-step-ico svg { width: 30px; height: 30px; }
+  .rp-step h4 { margin: 6px 0 0; font-size: 18px; }
+  .rp-step p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.7; }
+  .rp-step .rp-long { padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raise); color: var(--text); }
+  .rp-pic { position: relative; display: flex; flex-direction: column; gap: 8px; width: 260px; margin: 6px 0; padding: 12px 12px 48px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--sunk); }
+  .rp-pic i { display: block; height: 8px; border-radius: 4px; background: var(--raise); }
+  .rp-pic i:first-child { width: 55%; } .rp-pic i:nth-child(2) { height: 40px; }
+  .rp-pic span { position: absolute; inset-inline-end: 12px; bottom: 10px; padding: 4px 16px; border-radius: 6px; background: var(--green); color: var(--on-green); font-size: 13px; font-weight: 600; box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--red); direction: ltr; }
+  .rp-step .rp-small { font-size: 12.5px; }
+  .rp-answer { display: flex; gap: 10px; margin-top: 4px; }
+  .rp-answer .act { min-height: 38px; padding: 0 22px; }
+  #toast[data-tone="ok"] { background: linear-gradient(var(--green-bg), var(--green-bg)), var(--panel); color: var(--green); border-color: var(--green); }
+  #toast[data-tone="info"] { background: var(--raise); color: var(--text); border-color: var(--line-2); }
+  #report-form[hidden], .rp-foot[hidden] { display: none; }
   .stall { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .stall svg { width: 14px; height: 14px; }
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
@@ -787,10 +861,10 @@
   /* Remaining: open tasks under the live operations, why each waits and on whom; the header folds the list. */
   .ox > .ph.rem-h { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; background: color-mix(in srgb, var(--panel) 55%, var(--bg)); color: var(--text); font: inherit; text-align: start; flex-wrap: nowrap; }
   .ox > .ph.rem-h:hover { background: color-mix(in srgb, var(--panel) 35%, var(--bg)); }
-  /* the header is a div with sibling buttons (a button never holds another): the fold toggle, the chip and the chevron */
+  /* the header is a div with sibling buttons (a button never holds another): the fold toggle and the chevron */
   .rem-fold { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: start; }
   .rem-fold:hover:not(:disabled), .rem-fold:active:not(:disabled) { background: none; transform: none; }
-  .rem-fold:focus-visible, .rem-wait:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .rem-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .rem-chev-btn { flex: none; }
   .rem.folded > .ph.rem-h, .since.folded > .ph.rem-h { border-bottom-color: transparent; }
   .ox.since > .ph.rem-h h2 > svg { color: var(--blue); }
@@ -807,10 +881,6 @@
   .since-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .since-t small { color: var(--muted); font-size: 12px; }
   .ox > .ph.rem-h h2 > svg { color: var(--amber); }
   .ox > .ph #rem-cnt { flex: none; font-family: var(--font); white-space: nowrap; }
-  .rem-wait { flex: none; padding: 0 8px; border: 0; border-radius: 9px; background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-line); color: var(--amber); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
-  .rem-wait { position: relative; } .rem-wait::after { content: ''; position: absolute; inset: -5px 0; } /* the tap area is the header's full height */
-  .rem-wait:hover:not(:disabled) { background: var(--amber-bg); }
-  .rem-wait b { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
   .rem-chev { flex: none; width: 14px; height: 14px; color: var(--muted); transition: transform .15s ease-out; }
   .folded .rem-chev { transform: rotate(-90deg); }
   [dir="rtl"] .folded .rem-chev { transform: rotate(90deg); }
@@ -901,6 +971,7 @@
   @keyframes slide { from { inset-inline-start: 0; } to { inset-inline-start: 65%; } }
   .ox-segs { display: flex; gap: 2px; height: 5px; }
   .ox-segs i { flex: 1; border-radius: 1.5px; background: var(--line-2); }
+  .ox-segs i.back { background: var(--gray); } .ox-st.back .dot { background: var(--gray); } .ox-st.back { color: var(--gray); }
   .ox-segs i.done { background: var(--green); } .ox-segs i.run { background: var(--blue); } .ox-segs i.wait { background: var(--amber); } .ox-segs i.fail { background: var(--red); }
   .ox-stage .sl { overflow: hidden; color: var(--muted); font-size: 10.5px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; }
   /* Work that ended on Console credit: how it ended over the columns of the bar and the model, its cost in the last one. */
@@ -955,11 +1026,15 @@
   .ox-feed .ox-tr:first-child { border-top: 0; }
   .ox-feed .ox-tr.open { align-items: start; padding-block: 6px; }
   .ox-feed .ox-tr.open .ox-t { white-space: normal; overflow-wrap: anywhere; }
+  /* Lines the program wrote by itself, folded into one grey line (and, unfolded, the lines under it) */
+  .ox-feed .ox-fold .ox-t, .ox-feed .ox-sub .ox-t { color: var(--muted); }
+  .ox-feed .ox-fold .ox-t svg { width: 11px; height: 11px; vertical-align: -1px; margin-inline-end: 4px; }
+  .ox-feed .ox-sub .ox-t { padding-inline-start: 15px; }
+  .ox > .ph .more.imp[aria-pressed="true"] { background: var(--amber-bg); color: var(--amber); }
   .ox .today { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 5px 10px; }
   .ox .today-cell { min-height: 20px; padding: 0; background: none; border-radius: 0; }
   .ox .today-cell b { gap: 5px; font: 500 12px/1.4 var(--mono); }
   .ox .today-cell b svg { width: 13px; height: 13px; }
-  .ox-agents .ox-th, .ox-agents .ox-tr { grid-template-columns: 14px minmax(0, 1fr) 92px 64px 56px 44px; }
 
   /* The Feed tab's kind filter, and the two other tabs in the same density. */
   .fchips { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
@@ -983,7 +1058,6 @@
     .view[data-view="now"] { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
     .view[data-view="now"] > .health { grid-column: 1 / -1; }
     .view[data-view="now"] .col { display: grid; gap: var(--gap); min-width: 0; align-content: start; }
-    .wide-only { display: block; }
     .ox-stage { grid-template-columns: 48px minmax(0, 1fr); }
     .ox-pct { font-size: 14px; }
     .ox-c-id, .ox-c-commit { display: block; }
@@ -992,7 +1066,7 @@
   }
 
   /* The ops wall: on a desktop window the page is exactly the window tall. The columns split the height, the list panels (gates, deploys,
-     the latest changes, the last agents) take what the small ones leave and scroll inside themselves, so no band stays empty. */
+     the latest changes) take what the small ones leave and scroll inside themselves, so no band stays empty. */
   @media (min-width: 1000px) and (min-height: 520px) {
     html, body { height: 100dvh; }
     body { display: flex; flex-direction: column; overflow: hidden; }
@@ -1001,9 +1075,10 @@
     .view[data-view="now"] .col { display: flex; flex-direction: column; min-height: 0; align-content: normal; }
     .view[data-view="now"] .col > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
     .view[data-view="now"] .col > .panel > .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-    .view[data-view="now"] .col > #recent-sec, .view[data-view="now"] .col > #changes-sec { flex: 1 1 0; }
+    .view[data-view="now"] .col > #changes-sec { flex: 1 1 0; }
     .view[data-view="now"] .col > #tests-sec { flex: 0 1 auto; }
-    .view[data-view="now"] .col > #now-sec { flex: 0 0 auto; max-height: 44%; }
+    /* The running operations take the height their rows need; the column scrolls, and «Remaining» folds to make room (opsfit, below). */
+    .view[data-view="now"] .col > #now-sec { flex: 0 0 auto; }
     .view[data-view="now"] .col > #remaining-sec, .view[data-view="now"] .col > #since-sec { flex: 0 0 auto; }
   .view[data-view="now"] .col > #remaining-sec .rem-list { max-height: 55vh; overflow: auto; overscroll-behavior: contain; }
     .view[data-view="now"] .col > #shipped-sec { flex: 0 0 auto; max-height: 40%; }
@@ -1011,7 +1086,7 @@
     .view[data-view="now"] .col > .panel > .ph { flex: none; }
     /* A long "finished since" list can take the whole first column: the list panels under it keep their header (28 px and the ring), and
        the column scrolls to them. The padding and the margin leave room for the panels' rings inside the scroll box. */
-    .view[data-view="now"] .col > #tests-sec:not([hidden]), .view[data-view="now"] .col > #recent-sec { min-height: 30px; }
+    .view[data-view="now"] .col > #tests-sec:not([hidden]) { min-height: 30px; }
     .view[data-view="now"] [id="dc1"] { overflow-y: auto; margin: -1px; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
   }
   @media (min-width: 520px) and (max-width: 699px) { .brand b { display: inline; } }
@@ -1093,11 +1168,21 @@
   .rl-list .rl-file { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
   .rl-list .rl-mark { flex: none; color: var(--amber); }
   .rl-list .rl-more { color: var(--muted); }
+  /* The role line and the last full gate share one row; the list of own edits opens under both. */
+  #coordline { display: flex; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); }
+  #roleline, #phase0line { display: contents; }
+  #coordline .rl { border-top: 0; }
+  #coordline .rl-list { order: 1; flex-basis: 100%; }
+  #coordline:has(#phase0line:not([hidden])) #roleline .rl { padding-inline-end: 6px; }
+  #roleline:not([hidden]) ~ #phase0line .rl { padding-inline-start: 0; }
+  #roleline:not([hidden]) ~ #phase0line .rl svg { display: none; }
+  #roleline:not([hidden]) ~ #phase0line .rl::before { content: '·'; }
   .sg svg { width: 14px; height: 14px; }
   .sg-h { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
   .sg-h svg { color: var(--blue); }
   .sg-acts { display: flex; align-items: center; gap: 5px; min-width: 0; height: 24px; overflow: hidden; }
   .sg-say { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .sg-why { min-width: 0; margin-inline-start: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--amber); }
   .sg-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; background: var(--raise); box-shadow: var(--card); white-space: nowrap; }
   .sg-chip svg { width: 12px; height: 12px; color: var(--muted); }
   .sg-chip .en { color: var(--text); font-size: 11.5px; }
@@ -1440,7 +1525,7 @@
     <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button></div>
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now" data-i18n-title="tab.now" data-i18n-aria-label="tab.now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed" data-i18n-title="tab.feed" data-i18n-aria-label="tab.feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team" data-i18n-title="tab.team" data-i18n-aria-label="tab.team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
     <details class="arch" id="all-tasks-box"><summary class="btn" data-i18n-title="alltasks" data-i18n-aria-label="alltasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg><span class="num" id="all-tasks-count">0</span></summary><div class="pop" id="all-tasks"></div></details>
-    <details class="arch" id="archive-box"><summary class="btn" data-i18n-title="archive" data-i18n-aria-label="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span class="num" id="archive-count">0</span></summary><div class="pop" id="archive"></div></details>
+    <details class="arch" id="archive-box"><summary class="btn" data-i18n-title="archive" data-i18n-aria-label="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></summary><div class="pop" id="archive"></div></details>
     <details class="arch" id="search-box"><summary class="btn" data-i18n-title="search" data-i18n-aria-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></summary><div class="pop search-pop"><input type="search" id="search-input" class="search-input" autocomplete="off" spellcheck="false" dir="auto" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder"><div id="search-results"></div></div></details>
     <button id="ideas-btn" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ideas-sec" data-i18n-title="ideas" data-i18n-aria-label="ideas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span class="ibadge ideas" id="ideas-badge">0</span></button><button id="inbox-btn" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="inbox-sec" data-i18n-title="inbox" data-i18n-aria-label="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span class="ibadge" id="inbox-badge">0</span></button>
     <!-- At the end of the row, as one compact group: the where chip, the gear with its menu of settings and, last (far left in Arabic), the language switch. -->
@@ -1452,17 +1537,16 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="phase0line" hidden></div><div id="sched" hidden></div></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="coordline" hidden><div id="roleline" hidden></div><div id="phase0line" hidden></div></div><div id="sched" hidden></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
-      <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
-      <section class="panel ox rem" id="remaining-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list" data-i18n-title="remaining.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg><span data-i18n="remaining.title"></span></h2><span class="cnt" id="rem-cnt"></span></button><span class="rem-note" data-i18n="remaining.note"></span><button type="button" class="rem-wait" id="rem-wait" hidden></button><button type="button" class="rem-fold rem-chev-btn" id="rem-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list rem-list" id="rem-list"></div></section>
+      <section class="panel ox" id="now-sec" tabindex="-1"><div class="pausebar" id="takeoverbar" role="status" hidden><span data-i18n="takeover.line"></span></div><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
+      <section class="panel ox rem" id="remaining-sec" tabindex="-1" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list" data-i18n-title="remaining.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg><span data-i18n="remaining.title"></span></h2><span class="cnt" id="rem-cnt"></span></button><span class="rem-note" data-i18n="remaining.note"></span><button type="button" class="rem-fold rem-chev-btn" id="rem-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list rem-list" id="rem-list"></div></section>
       <section class="panel ox" id="tests-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg><span id="gates-title"></span></h2><span class="cnt" id="gates-cnt"></span><span class="phsub tail" id="gates-sub"></span><button type="button" class="more" id="gates-more" hidden></button></div><div class="list" id="tests"></div></section>
-      <section class="panel ox wide-only" id="recent-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="ops.recentAgents"></span></h2><span class="cnt" id="recent-cnt"></span><button type="button" class="more tail" data-jump="tab:team"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="recent"></div></section>
     </div>
     <div class="col" id="dc2">
       <section class="panel ox" id="shipped-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg><span data-i18n="ops.deploys"></span></h2></div><div class="list" id="shipped"></div></section>
-      <section class="panel ox" id="changes-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="ops.changes"></span></h2><span class="cnt" id="changes-cnt"></span><button type="button" class="more tail" data-jump="tab:feed"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="changes"></div></section>
+      <section class="panel ox" id="changes-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="ops.changes"></span></h2><span class="cnt" id="changes-cnt"></span><button type="button" class="more tail imp" id="changes-important" data-i18n-title="ops.importantTip"><span data-i18n="ops.important"></span></button><button type="button" class="more" data-jump="tab:feed"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="changes"></div></section>
       <section class="panel ox" id="today-sec" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span data-i18n="today.title"></span></h2></div><div class="today" id="today"></div><div id="today-cost"></div></section>
     </div>
   </div>
@@ -1509,24 +1593,45 @@
     <div class="grow"><h3 id="report-title" data-i18n="report.title"></h3></div>
     <button type="button" class="x" id="report-close" data-i18n-aria-label="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
-  <div class="drawer-body">
+  <div class="drawer-body" id="report-form">
     <div class="rp-kinds" role="group" data-i18n-aria-label="report.kinds"><button type="button" data-report-kind="bug" aria-pressed="true" data-i18n="report.bug"></button><button type="button" data-report-kind="idea" aria-pressed="false" data-i18n="report.idea"></button></div>
-    <label class="rp-f" data-for="bug"><span data-i18n="report.steps"></span><textarea id="report-steps" rows="2" maxlength="2000" dir="auto" data-i18n-placeholder="report.stepsHint"></textarea></label>
-    <label class="rp-f" data-for="bug"><span id="report-what-label"></span><textarea id="report-what" rows="6" maxlength="4000" dir="auto"></textarea></label>
-    <p class="rp-hidden" id="report-hidden" data-for="bug" data-i18n="report.hidden"></p>
+    <div class="rp-found" data-for="found"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><div><b data-i18n="report.found"></b><small id="report-found-sub"></small></div></div>
+    <label class="rp-f" data-for="bug"><span id="report-note-label"></span><textarea id="report-note" rows="3" maxlength="2000" dir="auto"></textarea></label>
     <label class="rp-f" data-for="idea"><span data-i18n="report.ideaTitle"></span><input type="text" id="report-idea" maxlength="200" dir="auto" autocomplete="off"></label>
-    <label class="rp-f" data-for="idea"><span data-i18n="report.ideaWhy"></span><textarea id="report-why" rows="6" maxlength="4000" dir="auto"></textarea></label>
-    <div class="rp-f"><span data-i18n="report.auto"></span><code id="report-about" dir="ltr"></code><span id="report-newer" hidden></span></div>
-    <div class="rp-diag" data-for="bug">
-      <div class="rp-dh"><div><b id="diag-title" data-i18n="report.diag.title"></b><small data-i18n="report.diag.about"></small></div><button type="button" class="act" id="diag-toggle" aria-expanded="false" aria-controls="diag-body" aria-describedby="diag-title"></button></div>
-      <div id="diag-body" hidden>
-        <textarea id="diag-text" dir="ltr" spellcheck="false" autocomplete="off" aria-labelledby="diag-title"></textarea>
-        <div class="rp-df"><button type="button" class="act" id="diag-copy" data-i18n="report.diag.copy"></button><small data-i18n="report.diag.paste"></small></div>
+    <label class="rp-f" data-for="idea"><span data-i18n="report.ideaWhy"></span><textarea id="report-why" rows="5" maxlength="4000" dir="auto"></textarea></label>
+    <section class="rp-sent" aria-labelledby="report-sent-title">
+      <div class="rp-sh"><b id="report-sent-title" data-i18n="report.sent"></b><button type="button" class="rp-more" id="report-more" aria-expanded="false" aria-controls="report-full"><span id="report-more-label"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+      <ul class="rp-items">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><div><b id="report-item-what"></b><small id="report-item-what-sub" data-for="found"></small></div></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><div><b id="report-item-about"></b></div><code id="report-about" dir="ltr"></code></li>
+        <li id="report-diag-row" data-for="bug"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><div><label for="report-diag" data-i18n="report.diag.title"></label><small id="report-diag-sub"></small></div><button type="button" class="sw" id="report-diag" role="switch" aria-checked="true" aria-describedby="report-diag-sub"></button></li>
+      </ul>
+      <div class="rp-clean" data-for="bug"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><div><span id="report-clean"></span><small id="report-clean-sub"></small></div></div>
+      <div class="rp-full" id="report-full" hidden>
+        <pre id="report-full-what" dir="auto"></pre>
+        <textarea id="report-what" rows="6" maxlength="4000" dir="ltr" spellcheck="false" aria-labelledby="report-item-what" hidden></textarea>
+        <pre id="report-full-about" dir="ltr"></pre>
+        <details id="report-diag-more"><summary id="report-diag-lines"></summary><pre id="report-diag-text" dir="ltr"></pre></details>
+        <div class="rp-tools"><button type="button" class="act" id="report-edit" data-for="found"></button><button type="button" class="act" id="report-copy" data-i18n="report.copy"></button></div>
       </div>
-    </div>
-    <p class="rp-note" data-i18n="report.note"></p>
+    </section>
+    <p class="rp-newer" id="report-newer" hidden></p>
   </div>
-  <div class="rp-foot"><a class="act recd" id="report-send" target="_blank" rel="noopener noreferrer" data-i18n="report.send"></a><button type="button" class="act" id="report-copy" data-i18n="report.copy"></button><button type="button" class="act" id="report-cancel" data-i18n="report.cancel"></button></div>
+  <div class="rp-foot" id="report-foot">
+    <a class="rp-go" id="report-send" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span data-i18n="report.send"></span></a>
+    <p class="rp-where" data-i18n="report.where"></p>
+    <button type="button" class="rp-link" id="report-no-account" data-i18n="report.noAccount"></button>
+  </div>
+  <div class="drawer-body rp-step" id="report-step" hidden>
+    <span class="rp-step-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span>
+    <h4 id="report-step-title" data-i18n="report.step.title" tabindex="-1"></h4>
+    <p id="report-step-body"></p>
+    <p class="rp-long" id="report-long" role="status" hidden></p>
+    <div class="rp-pic" aria-hidden="true"><i></i><i></i><i></i><span id="report-pic-create"></span></div>
+    <p class="rp-small" data-i18n="report.step.signin"></p>
+    <div class="rp-answer"><button type="button" class="act recd" id="report-sent-yes" data-i18n="report.step.yes"></button><button type="button" class="act" id="report-sent-no" data-i18n="report.step.no"></button></div>
+    <a class="rp-link" id="report-again" target="_blank" rel="noopener noreferrer" data-i18n="report.step.again"></a>
+  </div>
 </aside>
 
 <div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="help-title" aria-hidden="true">
@@ -1592,6 +1697,8 @@ const ICON = {
   eraser: '<path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"/><path d="m5.082 11.09 8.828 8.828"/>',
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
   squareCheck: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>',
+  vleft: '<path d="m15 18-6-6 6-6"/>',
+  vright: '<path d="m9 18 6-6-6-6"/>',
   cornerUpLeft: '<path d="M20 20v-7a4 4 0 0 0-4-4H4"/><path d="M9 14 4 9l5-5"/>',
   sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
@@ -2049,7 +2156,7 @@ const resultTag = (t) => {
 };
 const resultTagOf = (id) => resultTag((lastState?.tasks || []).find((t) => t.id === id));
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
-const haltedText = (gate) => (gate?.interrupted ? tx('recent.slept') : tx('recent.stopped'));
+const haltedText = (gate) => (gate?.interrupted ? (gate.interrupted === 'killed' ? tx('recent.killed') : tx('recent.slept')) : tx('recent.stopped'));
 const mergeChip = (t) => {
   if (t.status !== 'Done') return '';
   if (t.merged !== false) {
@@ -2070,12 +2177,12 @@ const modelBadge = (m) => MODEL_NAME[m] ? `<span class="mbadge m-${m}" title="${
 const roleName = (w) => workWord(w, { ...ROLE, deploy: WHO_VERB.deploy, gate: WHO_VERB.gate, job: WHO_VERB.job }, w.role);
 const ROLE_COLOR = { planner: 'var(--blue)', executor: 'var(--amber)', reviewer: 'var(--purple)' };
 const WORKER_STATUS = tx('wstatus');
-const WSTATUS_ICON = { working: ['play', 'var(--green)'], done: ['check', 'var(--green)'], failed: ['x', 'var(--red)'], stopped: ['circleStop', 'var(--red)'], idle: ['pause', 'var(--muted)'], silent: ['alert', 'var(--amber)'], merged: ['branch', 'var(--green)'] };
+const WSTATUS_ICON = { working: ['play', 'var(--green)'], done: ['check', 'var(--green)'], failed: ['x', 'var(--red)'], stopped: ['circleStop', 'var(--red)'], idle: ['pause', 'var(--muted)'], silent: ['alert', 'var(--amber)'], unconfirmed: ['info', 'var(--amber)'], merged: ['branch', 'var(--green)'] };
 // A background job that ended by itself, its result not known here: neither stopped by someone nor failed, and no success either.
 const NO_RESULT = tx('noResult');
 const isResultUnknown = (a) => a.status === 'stopped' && Object.hasOwn(NO_RESULT, a.noResult || '');
 const workerStatusTag = (status) => WSTATUS_ICON[status] ? iconTag(WSTATUS_ICON[status][0], WSTATUS_ICON[status][1], WORKER_STATUS[status] || status) : `<span class="tag">${esc(WORKER_STATUS[status] || status)}</span>`;
-const agentStatusTag = (w) => (isResultUnknown(w) ? iconTag('info', 'var(--muted)', NO_RESULT[w.noResult]) : workerStatusTag(w.status));
+const agentStatusTag = (w) => (isResultUnknown(w) ? iconTag('info', 'var(--muted)', NO_RESULT[w.noResult]) : w.handedBack ? iconTag('hourglass', 'var(--muted)', HANDED_BACK) : workerStatusTag(w.unconfirmed ? 'unconfirmed' : w.status));
 const noResultNote = (w) => (isResultUnknown(w) ? ` · <bdi>${esc(NO_RESULT[w.noResult])}</bdi>` : '');
 
 // Action requests: the page records them; the coordinator moves them pending → picked → done/rejected.
@@ -2428,37 +2535,80 @@ const noteFor = (btn, target) => {
 // The card shows a command on one line: a mark stands where each line of it ends.
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
 /* pictures:begin */
-// The pictures a card names: one row each, the file name and a button that copies the command that opens it. No picture is
-// shown or loaded. macOS has `open`; elsewhere the path alone is copied, quoted so that pasting it into a shell runs nothing.
-// Windows: double quotes hold in cmd and PowerShell both, unless the path has one of these. cmd still reads % (and ! under
-// delayed expansion) inside them, PowerShell $ and ` and takes curly double quotes for straight ones; no quoting holds in both.
-const WINDOWS_UNQUOTABLE = /[%!$`"\u201c\u201d\u201e\u0000-\u001f\u007f-\u009f]/;
-// PowerShell takes ' and the curly single quotes alike as the quote of a literal string; each is doubled inside one.
-const powershellLiteral = (text) => `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, (quote) => quote + quote)}'`;
-const powershellOpen = (path) => `Invoke-Item -LiteralPath ${powershellLiteral(path)}`;
-// The encoded form is only letters, digits, + / = and spaces: nothing in it means anything to cmd or PowerShell.
-const encodedPowershell = (script) => {
-  let utf16le = '';
-  for (let i = 0; i < script.length; i += 1) utf16le += String.fromCharCode(script.charCodeAt(i) & 255, script.charCodeAt(i) >> 8);
-  return `powershell -NoProfile -EncodedCommand ${btoa(utf16le)}`;
-};
-const openCommand = (path, platform) => {
-  if (platform === 'win32') return WINDOWS_UNQUOTABLE.test(path) ? encodedPowershell(powershellOpen(path)) : `"${path}"`;
-  const single = `'${path.replace(/'/g, `'\\''`)}'`;
-  if (platform !== 'darwin') return single;
-  // in double quotes these still mean something to the shell: such a path goes in single quotes
-  return /["$`\\!]/.test(path) ? `open ${single}` : `open "${path}"`;
-};
-// The command copied opens the file (macOS, or a Windows path that had to be encoded) or is the path alone; the hover text
-// shows an encoded command as the PowerShell it runs.
-const pictureRows = (pictures, platform) => (pictures || []).map(({ name, path }) => {
-  const raw = openCommand(path, platform);
-  const encoded = raw.startsWith('powershell ');
-  const command = esc(raw);
-  const shown = encoded ? esc(powershellOpen(path)) : command;
-  return `<div class="cmd"><code title="${shown}">${esc(name)}</code><button type="button" class="act copy" data-cmd="${command}">${platform === 'darwin' || encoded ? tx('btn.copyOpen') : tx('btn.copyPath')}</button></div>`;
-}).join('');
+// The pictures a card names: thumbnails on the card, each a button that opens it large in a viewer over the page
+// (decision-335). The server serves only the files a card lists (/api/picture); the card carries their names and addresses.
+const pictureThumbs = (id, pictures) => (pictures?.length ? `<div class="thumbs">${pictures.map(({ name, src }, i) => `<button type="button" class="thumb" data-view-pictures="${esc(id)}" data-n="${i}" data-key="${esc(`picture:${id}:${i}`)}" title="${esc(name)}" aria-label="${esc(tx('pic.open', { name }))}"><img data-picture src="${esc(src)}" alt="" decoding="async"></button>`).join('')}</div>` : '');
 /* pictures:end */
+// The viewer: one picture large over the page, with the card's other pictures under it. Esc or a click beside them closes it.
+// It is a `.dlg`, so the panel behind stays open and the page does not reload under it.
+const cardPictures = (id) => [...(lastState?.decisions || []), ...(lastState?.userActions || [])].find((card) => card.id === id)?.pictures || [];
+let closeViewer = null;
+const openViewer = (id, start) => {
+  const pictures = cardPictures(id);
+  if (!pictures.length || closeViewer) return;
+  const root = document.createElement('div');
+  root.className = 'dlg viewer';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', tx('pic.viewer'));
+  const many = pictures.length > 1;
+  const arrow = (side, step, label) => `<button type="button" class="vnav ${side}" data-step="${step}" title="${esc(label)}" aria-label="${esc(label)}">${ico(side === 'vleft' ? 'vleft' : 'vright')}</button>`;
+  // "next" lies where the reading goes: left in a right-to-left page
+  const nextStep = { left: RTL ? 1 : -1, right: RTL ? -1 : 1 };
+  root.innerHTML = `<div class="vbar"><span class="vname" aria-live="polite"></span><button type="button" class="vclose">${ico('x')}${tx('pic.close')}</button></div>`
+    + `<div class="vstage"><img class="vpic" data-picture alt=""></div>`
+    + (many ? arrow('vleft', nextStep.left, RTL ? tx('pic.next') : tx('pic.prev')) + arrow('vright', nextStep.right, RTL ? tx('pic.prev') : tx('pic.next')) : '')
+    + (many ? `<div class="vstrip">${pictures.map(({ name, src }, i) => `<button type="button" class="thumb" data-go="${i}" title="${esc(name)}" aria-label="${esc(tx('pic.open', { name }))}"><img data-picture src="${esc(src)}" alt=""></button>`).join('')}</div>` : '');
+  let at = 0;
+  const big = root.querySelector('.vpic');
+  const show = (n) => {
+    at = (n + pictures.length) % pictures.length;
+    const { name, src } = pictures[at];
+    delete big.dataset.retried;
+    big.src = src;
+    big.alt = name;
+    root.querySelector('.vname').innerHTML = `${tx('pic.count', { n: at + 1, total: pictures.length })} · <bdi dir="ltr">${esc(name)}</bdi>`;
+    root.querySelectorAll('[data-go]').forEach((b) => b.setAttribute('aria-current', String(Number(b.dataset.go) === at)));
+  };
+  // On the window, before every other key handler: while the viewer is open the keys are its own.
+  const onKey = (e) => {
+    const steps = { ArrowLeft: nextStep.left, ArrowRight: nextStep.right };
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeViewer(); return; }
+    if (e.key in steps) { e.preventDefault(); e.stopPropagation(); show(at + steps[e.key]); return; }
+    if (e.key !== 'Tab') return;
+    const items = [...root.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    e.preventDefault();
+    items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+  };
+  closeViewer = () => {
+    closeViewer = null;
+    removeEventListener('keydown', onKey, true);
+    root.remove();
+    // the card may have been redrawn since: its thumbnail is found by its key
+    document.querySelector(`[data-key="${CSS.escape(`picture:${id}:${start}`)}"]`)?.focus({ preventScroll: true });
+  };
+  root.addEventListener('click', (e) => {
+    const step = e.target.closest('[data-step]'), go = e.target.closest('[data-go]');
+    if (step) show(at + Number(step.dataset.step));
+    else if (go) show(Number(go.dataset.go));
+    else if (e.target.closest('.vclose') || !e.target.closest('button, img, .vname')) closeViewer();
+  });
+  addEventListener('keydown', onKey, true);
+  document.body.appendChild(root);
+  show(start);
+  root.querySelector('.vclose').focus();
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view-pictures]');
+  if (b) openViewer(b.dataset.viewPictures, Number(b.dataset.n));
+});
+// A monitor that restarted has a new token, and the picture is refused until the page has it: asked for once more.
+document.addEventListener('error', async (e) => {
+  const img = e.target;
+  if (!img.matches?.('img[data-picture]') || img.dataset.retried) return;
+  img.dataset.retried = '1';
+  if (await refreshActionToken()) img.src = img.getAttribute('src');
+}, true);
 // Each press restarts its own hold: an earlier press's timer must not restore the label early.
 const copyTimers = new WeakMap();
 document.addEventListener('click', async (e) => {
@@ -2887,9 +3037,42 @@ const drawerButtons = (id) => {
   return '';
 };
 
+/* drawer-log:begin */
+// «The state now» of a task that has a row in the work table: the same number, stage, model and clock the row shows. It is filled
+// with the buttons, on every new state. A task with no row has nothing running to say: the heading above already has its status.
+const drawerNow = (id) => {
+  const r = (lastState?.pipeline?.rows || []).find((row) => row.id === id);
+  if (!r) return '';
+  const labels = !r.local ? (r.state === 'done' && !r.live ? [...STEPS.slice(0, -1), tx('pipe.done')] : STEPS) : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
+  const at = Math.min(r.step, labels.length - 1);
+  const p = r.aside ? agentProgress(r.agent, 'run', lastState.timing, Date.now(), gates, 'task') : taskProgress(r, labels.length, lastState.timing, gates?.lanes, Date.now());
+  const model = r.state === 'run' && r.agent ? MODEL_NAME[modelKey(r.agent.model)] || '' : '';
+  const words = [tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] }), r.state === 'run' && !r.aside ? '' : pipeWhat(r), model].filter(Boolean).map((w) => bdi(esc(w)));
+  if (r.since) words.push(sinceC(r.since)); // its own element, not text
+  const seg = r.state === 'done' ? 'done' : r.state === 'fail' ? 'fail' : 'run';
+  return `<h4>${tx('tlog.now')}</h4><div class="dn"><b class="num">${esc(pctText(p))}</b>${barCell(p, seg)}<span class="dn-say">${words.join(' · ')}</span></div>`;
+};
+const logWords = (e) => {
+  // an Arabic line that starts with TASK-n is still right-to-left (textDir), not the direction of its first letter
+  if (e.kind === 'news') return tx('tlog.news', { text: textDir(e.text) === 'rtl' ? `\u2067${e.text}\u2069` : isolated(e.text) });
+  if (e.kind === 'merge') return tx('tlog.merge');
+  if (e.kind === 'gate') {
+    const result = tx('tlog.results')[e.result];
+    return LANE_AR[e.lane] ? tx('tlog.gateLane', { lane: LANE_AR[e.lane], result }) : tx('tlog.gate', { result });
+  }
+  if (e.kind === 'start') return (e.resumed ? tx('tlog.resume') : tx('tlog.start'))[e.role];
+  const ended = e.status === 'done' ? tx('tlog.end') : e.status === 'failed' ? tx('tlog.fail') : tx('tlog.stop');
+  const words = e.verdict ? tx('tlog.verdict')[e.verdict] : ended[e.role];
+  return e.resumed ? tx('tlog.resumedEnd', { words }) : words; // its duration is the resumed run's alone
+};
+// One line per record, the oldest first: when, what, which model and how long. An empty cell is a record that does not say it.
+const drawerLog = (log) => (log?.length ? `<h4>${tx('tlog.title')}</h4><div class="tlog">${log.map((e) => `<div><span class="num">${esc(untilWords(e.at))}</span><span>${bdi(esc(logWords(e)))}</span><span class="en">${esc(MODEL_NAME[modelKey(e.model)] || '')}</span><span class="num">${Number.isFinite(e.ms) ? fmtClock(e.ms) : ''}</span></div>`).join('')}</div>` : '');
+/* drawer-log:end */
+
 const renderDrawerActions = () => {
   if (!drawerId) return;
   renderDrawerCredit();
+  if ($('drawer-now')) setHtml('drawer-now', drawerNow(drawerId));
   // An older item that used to have this id (opened from an old news line): read-only.
   if (drawerHistoric) { setHtml('drawer-acts', `<span class="sub">${tx('drawer.historic')}</span>`); return; }
   const html = drawerButtons(drawerId);
@@ -2916,6 +3099,7 @@ const renderDrawerBody = (it) => {
     html += `<div class="explain">${section(tx('sec.summary'), ex.summary ? md(ex.summary) : '')}${ex.options.length ? `<h4>${tx('sec.options')}</h4>${ex.options.map((o) => `<div class="opt"><b>${ownText(o.label)}</b>${md(o.effect)}</div>`).join('')}` : ''}${ex.recommendation ? `<div class="rec"><b>${tx('sec.recommend')}</b> ${md(ex.recommendation)}</div>` : ''}</div>`;
   }
   if (it.kind === 'task') {
+    html = `<div id="drawer-now"></div>${drawerLog(it.log)}${html}`; // the state now and the record come first
     html += section(tx('sec.description'), it.description ? md(it.description) : '');
     if (it.acceptanceCriteria?.length) html += section(tx('sec.acCount', { done: it.acceptanceCriteria.filter((c) => c.done).length, total: it.acceptanceCriteria.length }), checklist(it.acceptanceCriteria));
     if (it.definitionOfDone?.length) html += section(tx('sec.dod'), checklist(it.definitionOfDone));
@@ -3153,7 +3337,7 @@ const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
 const TIP_SHOWN_MS = 4000;
 document.documentElement.addEventListener('mouseleave', hideTip);
 window.addEventListener('blur', hideTip);
-const tipTarget = (e) => e.target.closest?.('.topbar .wnet, .topbar .spill, .topbar summary, .topbar button, #sched .sg-chip, #sched .sg-warn');
+const tipTarget = (e) => e.target.closest?.('.topbar .wnet, .topbar .spill, .topbar summary, .topbar button, #sched .sg-chip, #sched .sg-why, #sched .sg-warn, #phase0line .ph0-gate');
 document.addEventListener('mouseover', (e) => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
 document.addEventListener('focusin', (e) => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
 document.addEventListener('click', (e) => { const el = e.target.closest?.('.topbar .wnet, .topbar .spill'); if (el) showTip(el); else hideTip(); });
@@ -3285,7 +3469,13 @@ const markRecommended = () => {
     const text = recommendations.get(row.dataset.item);
     if (!text) continue;
     markPicks(row, text);
-    if (!row.querySelector('.rec-note')) row.querySelector('.grow')?.insertAdjacentHTML('beforeend', `<div class="rec-note"><b>${tx('sec.recommend')}</b><span${lineDir(text)}>${esc(text)}</span></div>`);
+    if (row.querySelector('.rec-note')) continue;
+    // above the thumbnails when the card has them
+    const grow = row.querySelector('.grow');
+    const note = `<div class="rec-note"><b>${tx('sec.recommend')}</b><span${lineDir(text)}>${esc(text)}</span></div>`;
+    const thumbs = grow?.querySelector('.thumbs');
+    if (thumbs) thumbs.insertAdjacentHTML('beforebegin', note);
+    else grow?.insertAdjacentHTML('beforeend', note);
   }
 };
 const loadRecommendations = (decisions) => {
@@ -3309,7 +3499,8 @@ const withOptimistic = (s) => {
   const requests = [...(s.requests || [])];
   const copy = { ...s };
   for (const [target, o] of [...optimistic]) {
-    const real = requests.find((r) => r.target === target && r.type === o.type && Date.parse(r.createdAt || 0) >= o.at - 5000);
+    // a "decide" on a later option comes back as "defer_decision" (server.js asDeferral)
+    const real = requests.find((r) => r.target === target && (r.type === o.type || (o.type === 'decide' && r.type === 'defer_decision')) && Date.parse(r.createdAt || 0) >= o.at - 5000);
     if (real || Date.now() - o.at > 30000) { optimistic.delete(target); continue; }
     if (OPTIMISTIC_DEFER[o.type]) { const key = OPTIMISTIC_DEFER[o.type]; copy[key] = (s[key] || []).map((x) => (x.id === target ? { ...x, deferred: true } : x)); continue; }
     const at = new Date(o.at).toISOString();
@@ -3345,12 +3536,13 @@ const settleUnsure = (raw, now = Date.now()) => {
     }
   }
 };
-const render = (raw) => { rawState = raw; lastState = raw; settleUnsure(raw); pruneDrafts(raw); renderState(withOptimistic(raw)); if (gates && (raw?.deploy?.mainHead || '') !== gatesHead) renderTests(); };
+const render = (raw) => { rawState = raw; lastState = raw; settleUnsure(raw); pruneDrafts(raw); renderState(withOptimistic(raw)); renderSchedRow(); if (gates && (raw?.deploy?.mainHead || '') !== gatesHead) renderTests(); };
 let toastTimer = 0;
-const showToast = (text) => {
+// tone: 'bad' (red, the default), 'ok' (green: something worked) or 'info' (neutral): a success never shows in the colour of an error.
+const showToast = (text, tone = 'bad') => {
   let el = document.getElementById('toast');
   if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
-  el.textContent = text; el.hidden = false;
+  el.textContent = text; el.dataset.tone = tone; el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
 };
 // Which tasks are on Console credit, and which results wait: a change of it changes «Ready now», which is asked for less often.
@@ -3389,23 +3581,38 @@ $('roleline').addEventListener('click', (e) => { if (e.target.closest('#rl-show'
 // The last commit that passed the full gate, and the open tasks, with the cap when one is set (lib/phase0-status.js).
 let phase0Painted = '';
 const phase0Time = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${clockOf(d)}`; };
+// When the pass was: the clock time alone today, else the day before it, so an older pass never reads as today's.
+const phase0When = (iso) => {
+  const d = new Date(iso), now = new Date();
+  const clock = `<bdi class="en" dir="ltr">${esc(clockOf(d))}</bdi>`;
+  if (sameDay(d, now)) return clock;
+  const yesterday = sameDay(d, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  const day = yesterday ? tx('day.yesterday').toLocaleLowerCase(tx('locale')) : d.toLocaleDateString(tx('locale'), { day: 'numeric', month: 'long' });
+  return `${esc(day)} ${clock}`;
+};
 const phase0Html = ({ gate, open, cap }) => {
-  const ltr = (text) => `<bdi class="en" dir="ltr">${esc(text)}</bdi>`;
-  const said = gate ? esc(tx('phase0.gate', { commit: '{commit}', time: '{time}' })).replace('{commit}', ltr(gate.commit.slice(0, 12))).replace('{time}', ltr(phase0Time(gate.at))) : esc(tx('phase0.noGate'));
+  // the day and time in the line; the commit and the full date in its tooltip
+  const tip = gate ? esc(tx('phase0.gateTip', { commit: gate.commit.slice(0, 12), time: phase0Time(gate.at) })) : '';
+  const said = gate ? `<span class="ph0-gate" tabindex="0" title="${tip}">${esc(tx('phase0.gateShort', { time: '{time}' })).replace('{time}', phase0When(gate.at))}</span>` : esc(tx('phase0.noGate'));
   const counted = cap == null ? esc(tx('phase0.tasksNoCap', { n: '{n}' })) : esc(tx('phase0.tasks', { n: '{n}', cap: '{cap}' })).replace('{cap}', num(Number(cap)));
   const tasks = counted.replace('{n}', num(Number(open)));
   return `<div class="rl">${ico('flask')}<span>${said}</span><span aria-hidden="true">·</span><span>${tasks}</span></div>`;
 };
 const renderPhase0 = (line) => {
   const html = line ? phase0Html(line) : '';
-  $('phase0line').hidden = !html;
-  if (html !== phase0Painted) $('phase0line').innerHTML = phase0Painted = html;
+  const box = $('phase0line');
+  box.hidden = !html;
+  if (html === phase0Painted) return;
+  const focused = !!document.activeElement?.classList?.contains('ph0-gate');
+  box.innerHTML = phase0Painted = html;
+  if (focused) box.querySelector('.ph0-gate')?.focus();
 };
 
 const renderState = (s) => {
   followCreditWork(s);
   renderRoleLine(s.roleLine);
   renderPhase0(s.phase0);
+  $('coordline').hidden = $('roleline').hidden && $('phase0line').hidden;
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -3463,10 +3670,10 @@ const renderState = (s) => {
     const source = (now) => agentProgress(w, 'run', lastState?.timing, now, gates);
     teamSources.set(key, source);
     const p = source(Date.now());
-    return `<span class="wk-prog">${pctCell(key, p, WORKER_STATUS.working)}${barCell(p, 'run')}</span>`;
+    return `<span class="wk-prog">${pctCell(key, p, w.handedBack ? HANDED_BACK : WORKER_STATUS.working)}${barCell(p, w.handedBack ? 'ended' : 'run')}</span>`;
   };
   const workerRow = (w) => `<div class="row wk${!w.active && ['silent', 'idle'].includes(w.status) ? ' stale' : ''}" data-key="${esc(w.name + w.status)}">
-    <span class="dot" style="background:${w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
+    <span class="dot" style="background:${w.handedBack ? 'var(--gray)' : w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
     <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(roleName(w))}" role="img" aria-label="${esc(roleName(w))}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
     <div class="grow">
       <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
@@ -3485,7 +3692,6 @@ const renderState = (s) => {
     + (oldFinished.length ? `<details class="wgrp" data-grp="workers-done"${grpOpen('workers-done') ? ' open' : ''}><summary>${emojiIcon(tx('workers.finished', { n: oldFinished.length }))}</summary>${oldFinished.map(workerRow).join('')}</details>` : '');
 
   const archivedTasks = s.archivedTasks || [];
-  $('archive-count').textContent = s.archivedWorkers.length + archivedTasks.length;
   pops.archive = () => `<h2>${tx('archive')} · ${tx('workers.title')}</h2>` + list(s.archivedWorkers, (w) => `<div class="row">
     ${iconTag(ROLE_ICON[w.role] || 'activity', 'var(--line-2)', roleName(w))}
     <div class="grow">
@@ -3502,7 +3708,7 @@ const renderState = (s) => {
 
   const TASK_STATUS = tx('tstatus');
   const allTasks = recent([...s.tasks]);
-  $('all-tasks-count').textContent = allTasks.length;
+  $('all-tasks-count').textContent = allTasks.filter((t) => t.status !== 'Done').length; // the list shows every task, the number the open ones
   pops['all-tasks'] = () => list(allTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
     <span class="tag">${TASK_STATUS[shownTaskStatus(t, busyIds)] || esc(t.status)}</span>
     <div class="grow"><div class="all-title">${bugBefore(t.id, true)}<span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
@@ -3531,7 +3737,7 @@ const renderState = (s) => {
   </div>`;
   const decisionRow = (d) => `<div class="row${d.withCoordinator ? ' with-coord' : ''}" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">${d.withCoordinator ? `<span class="rtag">${tx('decision.withCoordinator')}</span>` : ''}
     <span class="dot"${d.withCoordinator ? '' : ' style="background:var(--red)"'}></span>
-    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div>${pictureRows(d.pictures, s.machine?.platform)}</div>
+    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div>${pictureThumbs(d.id, d.pictures)}</div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable, d.kinds)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable, d.kinds) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
   </div>`;
@@ -3550,7 +3756,7 @@ const renderState = (s) => {
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title" title="${esc(u.detail)}">${ownText(u.title)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
-      ${pictureRows(u.pictures, s.machine?.platform)}
+      ${pictureThumbs(u.id, u.pictures)}
       ${u.detail && !u.isQuestion ? `<div class="sub"><b>${tx('ua.required')}</b></div>` : ''}
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
@@ -3568,7 +3774,7 @@ const renderState = (s) => {
     <div class="grow"><div class="title">${ownText(shortTitle || u.title)}</div>
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
-      ${pictureRows(u.pictures, s.machine?.platform)}
+      ${pictureThumbs(u.id, u.pictures)}
       ${phraseBox(u)}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : delegateButton(u)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
@@ -3790,7 +3996,7 @@ const creditFailure = (run) => {
 };
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
 // The kinds of the server's health list (lib/health.js KINDS), and those drawn as one line for all their tasks, with where that line leads.
-const HEALTH_KINDS = ['watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
+const HEALTH_KINDS = ['codeGone', 'watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
 const HEALTH_LISTS = { undelivered: 'now-sec', ready: 'remaining-sec' };
 const earliest = (a, b) => (!a ? b || '' : !b ? a : Date.parse(b) < Date.parse(a) ? b : a);
 // since: when the problem began, where the data says it (a failed row, a gate's end, the server's health list); the strip shows it.
@@ -3917,14 +4123,14 @@ const taskProgress = (row, count, timing, lanes, now) => {
     over = usual > 0 && elapsed > usual;
     if (reported !== null) { share = reported / 100; estimated = false; } else if (usual > 0) share = Math.min(elapsed / usual, PROGRESS_CAP / 100);
   }
-  return { pct: Math.min(PROGRESS_CAP, Math.round(((done + share * weights[stage]) / total) * 100)), estimated, over, stage: stage + 1, total: count, step: (row.state === 'run' && row.agent?.step) || '' };
+  return { pct: Math.min(PROGRESS_CAP, Math.round(((done + share * weights[stage]) / total) * 100)), estimated, over, stage: stage + 1, total: count, step: (row.state === 'run' && !row.agent?.handedBack && row.agent?.step) || '' };
 };
 // Side work has no stages: what the agent reported, else (silent: true) "no report" and an empty bar; then its last phases
 // (handing over the report, handed over). A background job (gate, deploy) never reports: its clock against the usual run (held at
 // PROGRESS_CAP), or a moving bar with no history. A failed or stopped agent has no number either.
 const isBackgroundJob = (agent) => /^(job-|deploy-)/.test(agent.id || agent.name || '');
 const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
-  const step = agent.step || '';
+  const step = (!agent.handedBack && agent.step) || '';
   if (phase === 'handed') return { pct: 100, estimated: false, over: false, step: '' };
   if (phase === 'report') return { pct: REPORT_PHASE_PCT, estimated: false, over: false, step: '' };
   if (phase !== 'run') return { pct: null, estimated: false, over: false, step: '' };
@@ -3982,7 +4188,9 @@ const DEPLOY_WHO = () => `<span class="lane">${ico('rocket')}</span>`;
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? pickWhereOs(lastState?.machine?.platform) : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local', { machine: describeMachine(lastState?.machine?.platform) })); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
 const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', closing: 'checkCheck', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck', 'k-info': 'info', 'k-warn': 'alert' };
-const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
+const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' || kind === 'back' ? `<span class="dot ${kind}"></span>` : ico(ST_ICON[kind])}</span>`;
+// An agent that handed its report back and only waits on its background command: a gray row that says so.
+const HANDED_BACK = tx('agent.handedBack');
 // The icon of an agent's or a job's row in the lists of the Work tab.
 const agentStIcon = (w, kind) => (isResultUnknown(w) ? stIcon('k-info', NO_RESULT[w.noResult]) : stIcon(kind, WORKER_STATUS[w.status] || w.status));
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
@@ -4048,9 +4256,9 @@ const alsoRow = (r, a) => {
   // the task's id stands where every row has it; an id the note opens with is not said twice
   const said = (a.note || '').replace(new RegExp(`^${r.id}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
-    ${stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
+    ${a.handedBack ? stIcon('back', HANDED_BACK) : stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
     <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
-    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, a.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(a.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
 };
@@ -4157,10 +4365,12 @@ const opsRow = (r) => {
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
   // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
   const doing = p.step || (r.aside || st === 'dep' || saysRecord(r) ? pipeWhat(r) : labels[at]);
+  const isBack = r.state === 'run' && Boolean(a?.handedBack);
+  const states = stageStates(r, labels.length).map((state) => (isBack && state === 'run' ? 'back' : state));
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
-    ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
+    ${taskSign(isBack ? 'back' : st, isBack ? HANDED_BACK : isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
     <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
-    <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, `${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(states, cap)}<span class="sl ${r.state}">${isBack ? bdi(esc(HANDED_BACK)) : `<span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}`}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
 };
@@ -4190,7 +4400,8 @@ const NO_ID = '<span class="ox-id" aria-hidden="true"></span>';
 const idChars = (ids) => Math.max(8, ...ids.map((id) => String(id || '').length));
 const looseRow = (a) => {
   const phase = loosePhase(a);
-  const [icon, seg] = LOOSE_LOOK[phase];
+  const isBack = phase === 'run' && Boolean(a.handedBack);
+  const [icon, seg] = isBack ? ['back', 'ended'] : LOOSE_LOOK[phase];
   const word = workWord(a, WHO_VERB, ROLE[a.role] || a.role || '');
   const role = word === tx('loose.title') ? '' : word; // the row says that already
   const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'side')) : agoC(a.endedAt);
@@ -4201,9 +4412,9 @@ const looseRow = (a) => {
   const phaseText = phase === 'ended' ? NO_RESULT[a.noResult] : LOOSE_TEXT[phase];
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
   return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
-    ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
+    ${stIcon(icon, isBack ? HANDED_BACK : phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
     <span class="ox-t ids">${NO_ID}${phase === 'run' ? stallBadge(a.stall) : ''}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}</span>
-    <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(isBack ? HANDED_BACK : p.step || what)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${time}</span>
   </div>`;
 };
@@ -4229,9 +4440,9 @@ const agentRow = (w) => {
   const asksOwner = Boolean(w.credit) && w.stepKind === 'owner';
   const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
-    ${taskSign(isHeldRun(w) ? 'wait' : 'run', isHeldRun(w) ? verb : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi></span>
-    <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
+    ${taskSign(isHeldRun(w) ? 'wait' : w.handedBack ? 'back' : 'run', isHeldRun(w) ? verb : w.handedBack ? HANDED_BACK : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.task?.title || w.note || verb)}>${esc(w.task?.title || w.note || verb)}</bdi></span>
+    <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, w.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(w.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
 };
@@ -4297,7 +4508,9 @@ const tokenFamilies = (s) => {
 const WIDE_WALL = () => matchMedia('(min-width: 1000px) and (min-height: 520px)').matches;
 const DEPLOYS_SHOWN = 3, DEPLOYS_WALL = 8;
 // The line for a day with no deploy. In a project that never recorded one (it may well publish elsewhere) nothing is said about today.
-const noDeployText = (s) => (s.deploy?.release || s.deploy?.commit || s.today?.deploys || [...(s.workers || []), ...(s.archivedWorkers || [])].some((w) => /^deploy-/.test(w.name || '')) ? tx('shipped.empty') : tx('shipped.none'));
+const noDeployText = (s) => (hasDeploy(s) ? tx('shipped.empty') : tx('shipped.none'));
+// A deploy on record (or one running or tried). Without one there is no Deploys panel, and the header cell shows the latest release.
+const hasDeploy = (s) => Boolean(s.deploy?.release || s.deploy?.commit || s.today?.deploys || [...(s.workers || []), ...(s.archivedWorkers || [])].some((w) => /^deploy-/.test(w.name || '')));
 const DEPLOY_STATUS = { working: 'run', done: 'ok', merged: 'ok', failed: 'fail', stopped: 'stop' };
 const renderToday = (s) => {
   $('today-sec').hidden = !s.today;
@@ -4313,7 +4526,7 @@ const renderToday = (s) => {
   const dep = s.deploy || {};
   const pend = dep.pending || [];
   const runs = [...(s.workers || []), ...(s.archivedWorkers || [])].filter((w) => /^deploy-/.test(w.name)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))).slice(0, WIDE_WALL() ? DEPLOYS_WALL : DEPLOYS_SHOWN);
-  $('shipped-sec').hidden = !dep.release && !runs.length && !s.today;
+  $('shipped-sec').hidden = !hasDeploy(s);
   const titleOf = (id) => (s.tasks.find((t) => t.id === id) || (s.archivedTasks || []).find((t) => t.id === id))?.title || '';
   const ids = s.today?.deployedTasks || [];
   // Old rows were recorded with a note that quoted a shell command; the row says plainly that the deploy finished.
@@ -4328,38 +4541,131 @@ const renderToday = (s) => {
     + (s.today ? (ids.length ? `<div class="ox-kv line"><span class="k">${tx('today.deployed')}</span>${num(ids.length)}${ids.map((id) => `<button type="button" class="feed-ref en" data-ref="${esc(id)}" title="${esc(titleOf(id))}">${esc(id)}</button>`).join('')}</div>` : s.today.deploys ? '' : `<div class="empty line">${noDeployText(s)}</div>`) : ''));
 };
 
-// ---- A report about AgentDesk itself. The monitor sends nothing: the owner reads the text, then a link opens the project's
-// GitHub form with the text in it, and the owner presses Submit there. The errors come from the server already cleaned (state.problems).
+// ---- A report about AgentDesk itself. The monitor sends nothing: the owner reads what will go, then a link opens the project's
+// GitHub form with everything filled in, and the owner presses Create there. The errors come from the server already cleaned (state.problems).
 /* report:begin */
 const REPORT_NEW_ISSUE = 'https://github.com/m-desouki/AgentDesk/issues/new';
 const REPORT_URL_MAX = 6000; // GitHub refuses a longer address; an Arabic letter takes six characters in it
-const REPORT_TITLE_MAX = 120;
-const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored stays quiet this long
+const REPORT_TITLE_MAX = 80;
+const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored, or reported, stays quiet this long
 // The parts the hooks are named by in the log, in the words of a report (English: the form is one page for everyone).
 const problemText = (problem) => [`Hook: ${problem.source}${problem.event ? ` (${problem.event})` : ''}`, `Error: ${problem.message}`, `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in the last 24 hours`].join('\n');
 const cutText = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text; };
-// values: { kind: 'bug' | 'idea', what, steps, idea, why }. The names of the fields are the ids in .github/ISSUE_TEMPLATE.
-//   missing: the first empty field that must be filled; long: the text does not fit in an address, so the form opens without it.
-const buildReport = (values, about, problem = null) => {
-  const clean = (text) => { const s = String(text || ''); return (s.toWellFormed ? s.toWellFormed() : s).trim(); }; // older browsers lack toWellFormed
-  const bug = values.kind !== 'idea';
-  const main = clean(bug ? values.what : values.idea);
-  const missing = !main ? (bug ? 'what' : 'idea') : !bug && !clean(values.why) ? 'why' : '';
-  // Always from the text as it is now: what the owner took out of the box must not come back in the title.
-  const error = bug && problem ? /^Error: (.+)$/m.exec(main) : null;
-  const heading = error ? `${problem.source}: ${error[1]}` : main.split('\n')[0];
-  const base = { template: bug ? 'bug_report.yml' : 'feature_request.yml', title: cutText(heading, REPORT_TITLE_MAX), version: about.version || '' };
-  const fields = bug ? { ...base, system: about.system || '', what: main, steps: clean(values.steps) || 'Not given (reported from the monitor).' } : { ...base, problem: clean(values.why), idea: main };
-  const address = (params) => `${REPORT_NEW_ISSUE}?${Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`;
-  const full = address(fields);
-  const long = full.length > REPORT_URL_MAX;
-  const text = [main, bug ? clean(values.steps) : clean(values.why), `AgentDesk ${about.version || '?'}, ${about.system || '?'}`].filter(Boolean).join('\n\n');
-  return { missing, long, text, url: long ? address({ template: base.template, version: base.version, ...(bug ? { system: fields.system } : {}) }) : full };
+// The marks lib/problem-report.js and lib/redact.js write in place of what they hide, and the kind of thing each one hides.
+const REPORT_MARKS = /<(project|state|plugin|path|user|name|host|url|email|ip|text)>|\*\*\*/g;
+const MARK_KINDS = { project: 'folders', state: 'folders', plugin: 'folders', path: 'paths', user: 'names', name: 'names', host: 'names', url: 'addresses', email: 'addresses', ip: 'addresses', text: 'other' };
+// { folders, paths, names, addresses, keys, other }: how many of each are in the text; a kind with none is left out.
+const markCounts = (text) => {
+  const counts = {};
+  for (const found of String(text || '').matchAll(REPORT_MARKS)) { const kind = found[1] ? MARK_KINDS[found[1]] : 'keys'; counts[kind] = (counts[kind] || 0) + 1; }
+  return counts;
 };
-// The errors the owner has not ignored lately. quiet: { key: when }.
+const escapeReport = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// The text as HTML, with every mark in a <mark>, so the owner sees at a glance what was replaced.
+const markedHtml = (text) => {
+  const all = String(text || '');
+  let out = ''; let last = 0;
+  for (const found of all.matchAll(REPORT_MARKS)) { out += `${escapeReport(all.slice(last, found.index))}<mark>${escapeReport(found[0])}</mark>`; last = found.index + found[0].length; }
+  return out + escapeReport(all.slice(last));
+};
+// What the owner types goes out on a public page too. maskTyped is lib/redact.js's redact() in its prose mode, copied here because the
+// page cannot load it (test/problem-report.test.js runs both on the same texts and checks that this one masks at least what redact
+// masks), plus a few things a typed text holds and a server error does not: a quoted JSON name, `pass:`, an Authorization header
+// with its scheme, and absolute paths, email addresses, links and private network addresses, which get the marks the server uses
+// (lib/problem-report.js). The page does not know the user's names or folders, so a bare name stays; the window says the cleaning
+// can miss something.
+const MASK_WORD = '(?:token|secret|passwd|password|api[-_]?key|access[-_]?key|private[-_]?key|credential)';
+const MASK_LONG_NAME = `(?<![\\w-])(?=[\\w-]*${MASK_WORD})(?=([\\w-]+))\\2`;
+const MASK_SHORT_NAME = '(?:--?|\\b)(?:authorization|auth|key|pwd|pass)';
+const MASK_NAMED = new RegExp(`(${MASK_LONG_NAME}|${MASK_SHORT_NAME})(\\s*[=:]\\s*|\\s+)("[^"]*"|'[^']*'|[^\\s"'&]+)`, 'gi');
+const MASK_JSON = new RegExp(`(["'])((?:[\\w-]*${MASK_WORD}[\\w-]*|auth|authorization|key|pwd|pass))\\1(\\s*:\\s*)("[^"]*"|'[^']*'|[^\\s,}\\]]+)`, 'gi');
+const MASK_AUTH_HEADER = /\b(authorization\s*[:=]\s*)(?:[A-Za-z]+\s+)?[A-Za-z0-9._~+/=-]{8,}/gi;
+const MASK_BEARER = /\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})/gi;
+const MASK_URL_PASSWORD = /([a-z0-9+.-]:\/\/[^\s/:@]+):[^\s/@]+@/gi;
+const MASK_BARE = [/\b(sk-ant-)[A-Za-z0-9_-]{8,}/g, /\b(gh[pousr]_)[A-Za-z0-9]{16,}/g, /\b(github_pat_)[A-Za-z0-9_]{16,}/g, /\b((?:AKIA|ASIA))[0-9A-Z]{16}\b/g, /\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g, /\b(AIza)[0-9A-Za-z_-]{30,}/g, /\b(npm_)[A-Za-z0-9]{30,}/g, /(?<![A-Za-z0-9_-])(eyJ)[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g];
+const MASK_SK = /\b(sk-(?:proj-|svcacct-|admin-)?)([A-Za-z0-9_-]{20,})/g;
+const maskIsKeyBody = (body) => /\d/.test(body) && (/[A-Z]/.test(body) || !body.includes('-') || body.split('-').some((part) => part.length >= 20 && /\d/.test(part)));
+const MASK_USER_PASSWORD = /((?:^|\s)(?:-u|--user)(?:\s+|=))(?!\d+:\d+\b)(["']?)([^\s:"']+):[^\s"']+\2/g;
+const MASK_HEADINGS = /^(auth|key|authorization)$/i;
+const maskLooksSecret = (value) => /^["']/.test(value) || (value.length >= 8 && /\d/.test(value) && /[A-Za-z]/.test(value));
+// An absolute path ends at a space, unless the next word goes on with a slash (a folder name with a space in it). Not after a mark:
+// <project>/a/b stays as the server wrote it.
+const MASK_PATH = /(?<![\p{L}\p{N}_.~/\\<>])(?:~[\\/]|\/(?=[^\s/]+\/)|[A-Za-z]:[\\/]|\\\\(?=[^\s\\]+\\))[^\s'"`\]})]+(?:\s[^\s'"`:<]*[\\/][^\s'"`\]})]*)*/gu;
+// A quoted path keeps its spaces (Windows' Copy as path writes "C:\Users\Jane Doe"), as lib/problem-report.js cleanText does.
+const MASK_QUOTED_PATH = /(['"`])(?:~|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\1(?:[\s,;:.)\]}]|$)).)*\1/g;
+// An Arabic password label (kalimat as-sirr, kalimat al-murur; escaped, the page holds no Arabic outside the dictionary), and a cookie header whose value is name=value.
+const MASK_AR_PASSWORD = /(\u0643\u0644\u0645\u0629\s+(?:\u0627\u0644\u0633\u0631|\u0627\u0644\u0645\u0631\u0648\u0631)\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/g;
+const MASK_COOKIE = /\b((?:set-)?cookie\s*:\s*)(?=[^\s=;]+=)[^\n]+/gi;
+const MASK_PRIVATE_IP = /(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.])/g;
+const maskTyped = (text) => MASK_BARE.reduce((out, pattern) => out.replace(pattern, '$1***'), String(text || ''))
+  .replace(MASK_SK, (match, prefix, body) => (maskIsKeyBody(body) ? `${prefix}***` : match))
+  .replace(MASK_USER_PASSWORD, '$1$2$3:***$2')
+  .replace(MASK_URL_PASSWORD, '$1:***@')
+  .replace(MASK_AUTH_HEADER, '$1***')
+  .replace(MASK_BEARER, (match, scheme, value) => (maskLooksSecret(value) ? `${scheme} ***` : match))
+  .replace(MASK_AR_PASSWORD, '$1***')
+  .replace(MASK_COOKIE, '$1***')
+  .replace(MASK_JSON, (match, quote, name, separator, value) => (value.replace(/^["']|["']$/g, '') === '***' ? match : `${quote}${name}${quote}${separator}${/^["']/.test(value) ? `${value[0]}***${value[0]}` : '***'}`))
+  .replace(MASK_NAMED, (match, name, _word, separator, value) => {
+    if (value === '***' || /^(bearer|basic)$/i.test(value) || value.endsWith('***')) return match;
+    const isFlag = name.startsWith('-');
+    if (!isFlag && !/[=:]/.test(separator)) return match;
+    // as in redact's prose mode: after "name: " only a value shaped like a secret, except a password; a bare "pass:" needs that shape too
+    if (!isFlag && !separator.includes('=') && (MASK_HEADINGS.test(name) || (!/passw|pwd/i.test(name) && !maskLooksSecret(value)))) return match;
+    return `${name}${separator}***`;
+  })
+  .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"`]+/gi, '<url>')
+  .replace(/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b/g, '<email>')
+  .replace(MASK_QUOTED_PATH, '$1<path>$1')
+  .replace(MASK_PATH, '<path>')
+  .replace(MASK_PRIVATE_IP, '<ip>');
+// The title is public and short: for a detected error the hook's name and the first part of the message, never a piece with a mask or a
+// value in it (token=ghp_***); for a report the owner writes, the first line of the text.
+const SECRET_PIECE = /\S*(?:\*\*\*|=)\S*/g;
+const reportTitle = (problem, text) => {
+  const words = (line) => line.replace(SECRET_PIECE, ' ').replace(/\s+/g, ' ').trim().replace(/[\s,;:.-]+$/, '');
+  const error = problem ? /^Error: (.+)$/m.exec(text) : null;
+  const heading = error ? `${problem.source}: ${words(error[1].split(/[,;](?:\s|$)/)[0]) || 'error'}` : words(String(text).split('\n').find((line) => line.trim()) || '');
+  return cutText(heading, REPORT_TITLE_MAX);
+};
+// "macOS (Darwin 25.0.0), Node 22.0.0" -> "AgentDesk 1.8.0 · macOS · Node 22", for the line in the window.
+const shortAbout = (about) => `AgentDesk ${about.version || '?'} · ${String(about.system || '?').replace(/\s*\([^)]*\)/, '').replace(/,\s*Node (\d+)\S*/, ' · Node $1')}`;
+// values: { kind: 'bug' | 'idea', what (the detected error's text), note, idea, why }; problem: the detected error, or null when the owner
+// writes the report (then note is the text). diagnostics: the text to attach, '' for none. The names of the fields are the ids in
+// .github/ISSUE_TEMPLATE: monitor_report.yml for a problem, feature_request.yml for a suggestion.
+//   -> { missing: the first empty field that must be filled, what and details: the two boxes of the form, text: the whole report for the
+//        clipboard, url, trimmed: the diagnostics lost lines to fit in the address, long: even without them it does not fit, so the form
+//        opens with the title only }
+const buildReport = (values, about, problem = null, diagnostics = '') => {
+  const clean = (text) => { const s = String(text || ''); return (s.toWellFormed ? s.toWellFormed() : s).trim(); }; // older browsers lack toWellFormed
+  const address = (params) => `${REPORT_NEW_ISSUE}?${Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`;
+  if (values.kind === 'idea') {
+    const idea = maskTyped(clean(values.idea)); const why = maskTyped(clean(values.why));
+    const fields = { template: 'feature_request.yml', title: cutText(idea.split('\n')[0], REPORT_TITLE_MAX), version: about.version || '', problem: why, idea };
+    const full = address(fields);
+    const long = full.length > REPORT_URL_MAX;
+    const details = `AgentDesk ${about.version || '?'}`;
+    return { idea: true, missing: !idea ? 'idea' : !why ? 'why' : '', what: [idea, why].filter(Boolean).join('\n\n'), details, text: [idea, why, details].filter(Boolean).join('\n\n'), trimmed: false, long, url: long ? address({ template: fields.template, version: fields.version }) : full };
+  }
+  const main = maskTyped(clean(problem ? values.what : values.note));
+  const note = problem ? maskTyped(clean(values.note)) : '';
+  const what = [main, note].filter(Boolean).join('\n\n');
+  const versionLine = `AgentDesk ${about.version || '?'} · ${about.system || '?'}`;
+  const lines = clean(diagnostics) ? clean(diagnostics).split('\n') : [];
+  const detailsOf = (kept) => [versionLine, ...(kept ? ['', ...lines.slice(0, kept)] : []), ...(kept && kept < lines.length ? [`… (${lines.length - kept} more lines left out to fit in the link)`] : [])].join('\n');
+  const base = { template: 'monitor_report.yml', title: reportTitle(problem, main) };
+  let kept = lines.length;
+  let url = address({ ...base, what, details: detailsOf(kept) });
+  while (url.length > REPORT_URL_MAX && kept > 0) { kept -= 1; url = address({ ...base, what, details: detailsOf(kept) }); }
+  const long = url.length > REPORT_URL_MAX;
+  const text = [base.title, what, versionLine, lines.length ? `\`\`\`text\n${lines.join('\n')}\n\`\`\`` : ''].filter(Boolean).join('\n\n');
+  return { missing: main ? '' : problem ? 'what' : 'note', what, details: detailsOf(lines.length), text, trimmed: !long && kept < lines.length, long, url: long ? address({ ...base, details: versionLine }) : url };
+};
+// The errors the owner has not ignored or reported lately. quiet: { key: when }.
 const openProblems = (problems, quiet, now) => (problems || []).filter((problem) => !(now - (quiet[problem.key] || 0) < REPORT_QUIET_MS));
 // The alert line names the newest open error, and both of its buttons act on that one: Review report opens it, Ignore quiets it (the line
-// then names the next one, if any). Open in GitHub quiets nothing: the page cannot know whether the owner pressed Submit there.
+// then names the next one, if any). Opening GitHub quiets nothing: the page cannot know whether the owner pressed Create there, so the
+// window asks, and "I sent it" quiets the error it was opened for.
 //   -> { open: the error to show in the report, or null; quiet: the keys to quiet }
 const problemAct = (act, problems) => {
   const newest = (problems || [])[0];
@@ -4377,8 +4683,6 @@ const pageErrorText = (errors, now) => (errors.length
   ? [`Page errors, last ${errors.length}:`, ...errors.map((error) => `- ${pageErrorAge(now - error.at)} ${error.kind} in ${error.place}${error.count > 1 ? ` x${error.count}` : ''}`)].join('\n')
   : 'Page errors: none');
 const withPageLines = (text, line, errors) => text.replace(/^Page: .*$/m, () => line).replace(/^Page errors: .*$/m, () => errors);
-// One text for the clipboard when it has to hold both: the second copy would wipe the first.
-const withDiagnostics = (text, diagnostics) => (diagnostics.trim() ? `${text}\n\n\`\`\`text\n${diagnostics.trim()}\n\`\`\`` : text);
 /* diagnostics:end */
 const REPORT_QUIET_KEY = 'monitor-report-quiet';
 const reportQuiet = () => { try { const saved = JSON.parse(store.get(REPORT_QUIET_KEY)); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
@@ -4444,7 +4748,7 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'guardOff' ? tx('alert.health.guardOff', { name: tx('alert.health.guards')[alert.name] || alert.name })
   : tx('alert.health.lines')[alert.kind] ? tx('alert.health.lines')[alert.kind]
   : tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock', codeGone: 'alert' };
 // When a problem began, at the end of its line: the clock time and how long ago. One with no time on record (a state file that cannot be
 // read, the load) shows when this page first saw it (alertSeen, kept while the alert lasts).
 const alertKeyOf = (alert) => `alert:${alert.kind}:${alert.id || ''}`;
@@ -4543,9 +4847,14 @@ const renderHealth = () => {
   const pend = dep.pending || [];
   const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
   const relState = deploying ? 'deploying' : pend.length ? 'toDeploy' : 'deployed';
-  const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync) : noDeployText(s);
-  const release = cell('shipped-sec', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
-    deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : `<span class="m">${OPS.notDeployed}</span>`,
+  const latest = hasDeploy(s) ? null : s.releases?.[0]; // no deploy on record: the newest version tag on main
+  const latestAt = latest ? new Date(latest.time) : null;
+  const latestDay = latestAt && !Number.isNaN(latestAt.getTime()) ? latestAt.toLocaleDateString(tx('locale'), { day: 'numeric', month: 'long', ...(latestAt.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }) : '';
+  const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync)
+    : latest ? [tx('shipped.latest', { tag: isolated(latest.name), date: isolated(dayOf(latest.time)) }), noDeployText(s)].join('\n') : noDeployText(s);
+  const release = cell(hasDeploy(s) ? 'shipped-sec' : '', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
+    deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`)
+      : latest ? `<span class="en">${esc(latest.name)}</span>${latestDay ? `<span class="m">· ${esc(latestDay)}</span>` : ''}` : `<span class="m">${OPS.notDeployed}</span>`,
     relTip, '', '', deploying ? 'run' : !dep.commit ? 'off' : pend.length ? 'wait' : 'ok');
   const m = s.machine || {};
   const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
@@ -4644,15 +4953,11 @@ const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
   return inGroup.length ? `<div class="rem-g" role="presentation">${ico(REM_GROUP_ICON[group])}<span>${esc(tx('remaining.group')[group])}</span><span class="num">${inGroup.length}</span></div>${inGroup.map(remRow).join('')}` : '';
 }).join('');
-// The chip is the hand's own number (the server passes it as remaining.owner; the page then takes off the cards this tab just clicked).
-const paintRemWait = (n) => {
-  const wait = $('rem-wait');
-  const count = Number(n) || 0;
-  wait.hidden = !count;
-  wait.innerHTML = count ? txn('remaining.waiting', count, { n: `<b>${count}</b>` }) : '';
-  if (count) wait.setAttribute('title', txn('remaining.waitingTip', count));
-};
-const remainingOpen = () => store.get(REM_OPEN_KEY) !== 'closed';
+// Crowded: the running operations' rows and the open block do not fit the column together. The block is then folded whatever is
+// remembered, and a click opens it for this page only, so the remembered fold is the owner's own.
+let remCrowded = false;
+let remOpenedCrowded = false;
+const remainingOpen = () => (remCrowded ? remOpenedCrowded : store.get(REM_OPEN_KEY) !== 'closed');
 const applyRemainingOpen = () => {
   const open = remainingOpen();
   $('remaining-sec').classList.toggle('folded', !open);
@@ -4665,17 +4970,46 @@ const renderRemaining = (remaining, noBacklog) => {
   sec.hidden = !remaining;
   if (!remaining) return;
   $('rem-cnt').innerHTML = txn('remaining.count', remaining.count, { n: `<span class="num">${remaining.count}</span>` });
-  paintRemWait(remaining.owner);
   setHtml('rem-list', remaining.rows.length ? remGroups(remaining.rows) : noBacklog ? NO_BACKLOG_HTML : `<div class="empty">${ico('circleCheck')}${tx('remaining.empty')}</div>`);
   applyRemainingOpen();
 };
 $('rem-list').setAttribute('role', 'list');
-// The chip is the one pointer to the owner's items: it opens the waiting panel instead of folding the block.
-$('rem-wait').addEventListener('click', () => setDock('inbox'));
-const toggleRemaining = () => { store.set(REM_OPEN_KEY, remainingOpen() ? 'closed' : 'open'); applyRemainingOpen(); };
+const toggleRemaining = () => {
+  if (remCrowded) remOpenedCrowded = !remOpenedCrowded;
+  else store.set(REM_OPEN_KEY, remainingOpen() ? 'closed' : 'open');
+  applyRemainingOpen();
+};
+const setRemCrowded = (crowded) => { if (crowded !== remCrowded) { remCrowded = crowded; applyRemainingOpen(); } };
+// A jump to the block shows its rows: opened for this page only, like a click.
+const showRemaining = () => { if (remCrowded) { remOpenedCrowded = true; applyRemainingOpen(); } };
 $('rem-toggle').addEventListener('click', toggleRemaining);
 $('rem-chev').addEventListener('click', toggleRemaining);
 /* remaining:end */
+/* opsfit:begin */
+// The share of the column the running operations had when they were capped: a shorter table leaves «Remaining» as it was.
+const OPS_SHARE = 0.44;
+const REM_LIST_MAX = 0.55; // of the window: the open list's max-height in the styles above
+const fitRunning = () => {
+  const col = $('dc1');
+  if (!col.clientHeight) return; // another tab is shown
+  const [since, ops, rem] = [$('since-sec'), $('now-sec'), $('remaining-sec')];
+  const list = $('rem-list');
+  const opsHeight = ops.offsetHeight;
+  if (rem.hidden || !matchMedia('(min-width: 1000px) and (min-height: 520px)').matches || opsHeight <= col.clientHeight * OPS_SHARE) return setRemCrowded(false);
+  const folded = list.hidden;
+  list.hidden = false;
+  const open = rem.querySelector('.ph').offsetHeight + Math.min(list.scrollHeight, innerHeight * REM_LIST_MAX);
+  list.hidden = folded;
+  const shown = [since.hidden ? 0 : since.offsetHeight, opsHeight, open].filter(Boolean);
+  setRemCrowded(shown.reduce((sum, height) => sum + height, 0) + (shown.length - 1) * (parseFloat(getComputedStyle(col).rowGap) || 0) > col.clientHeight);
+};
+// In the next frame, as the header does: a size changed inside the observer's own callback is reported as a page error.
+const refitRunning = () => requestAnimationFrame(fitRunning);
+const opsSizes = new ResizeObserver(refitRunning);
+for (const id of ['dc1', 'since-sec', 'now-sec', 'remaining-sec']) opsSizes.observe($(id));
+new MutationObserver(refitRunning).observe($('rem-list'), { childList: true }); // rows that change while it is folded
+window.addEventListener('resize', refitRunning);
+/* opsfit:end */
 
 // ---- "Finished since your last message": one folded line above the operations. "Read" hides what is listed now, in this browser. ----
 const SINCE_READ_KEY = 'monitor-since-read';
@@ -4763,39 +5097,50 @@ const renderNow = (s) => {
   paintIconLegend();
   hasPipelineWork = body.length > 0;
   syncIdleLines();
-  renderRecentAgents(s);
   renderChanges(s);
   tickClocks();
-};
-// Wide window only: the last agents (running first, then the latest finished); the Agents tab has them all.
-const RECENT_AGENTS = 8, RECENT_AGENTS_WALL = 30;
-const AGENTS_HEAD = tx('ops.agentsTh');
-const AGENT_ST = { working: 'run', done: 'ok', merged: 'ok', failed: 'fail', stopped: 'stop', idle: 'wait', silent: 'wait' };
-/* recent-agents:begin */
-// Finished agents leave `workers` for `archivedWorkers` after a few hours, so both lists are read; newest first.
-// What the operations table already lists (running agents, the task rows, side work) is not repeated here.
-const recentAgentRows = (s) => {
-  const listed = new Set([...(s.pipeline?.rows || []).flatMap((r) => [r.id, r.agent?.id]), ...(s.pipeline?.loose || []).map((a) => a.id)].filter(Boolean));
-  return [...(s.workers || []), ...(s.archivedWorkers || [])].filter((w) => !w.active && !listed.has(w.name) && !(w.taskId && listed.has(w.taskId))).sort((x, y) => String(y.startedAt).localeCompare(String(x.startedAt)));
-};
-/* recent-agents:end */
-const renderRecentAgents = (s) => {
-  const all = recentAgentRows(s);
-  $('recent-cnt').textContent = all.length;
-  setHtml('recent', all.length ? `<div class="ox-agents" role="table"><div class="ox-th" role="row"><span></span>${AGENTS_HEAD.map((label, i) => `<span${i > 2 ? ' class="ox-end"' : ''}>${label}</span>`).join('')}</div>${all.slice(0, WIDE_WALL() ? RECENT_AGENTS_WALL : RECENT_AGENTS).map((w) => {
-    const st = w.active ? 'run' : AGENT_ST[w.status] || 'wait';
-    const took = st === 'run' ? `<span class="num tk" data-since="${esc(w.startedAt)}"></span>` : num(fmtClock(Date.parse(w.lastActivity || w.startedAt) - Date.parse(w.startedAt)), 'm');
-    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} title="${esc(w.name)}">${agentStIcon(w, st)}<span class="ox-t"${lineDir(w.note || w.task?.title || w.name)}>${esc(w.note || w.task?.title || w.name)}${isResultUnknown(w) ? `<span class="m">${noResultNote(w)}</span>` : ''}</span><span class="en">${esc(w.taskId || '')}</span><span>${modelBadge(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${took}</span><span class="ox-end m">${num(clock24(w.startedAt) || '—')}</span></div>`;
-  }).join('')}</div>` : `<div class="empty">${tx('ops.recentEmpty')}</div>`);
 };
 // The latest changes: the top of the feed, one line each (the clock, the kind, the text); a click opens the whole text. The Feed tab has all of it.
 const CHANGES_SHOWN = 6, CHANGES_WALL = 40;
 const FEED_KIND_ICON = { info: 'info', done: 'check', warn: 'alert', need: 'hand' };
 const openChanges = new Set();
+/* changes-fold:begin */
+// «Important only»: a run of two or more lines the program wrote by itself (`routine` from the server, news kind only: a result, a warning, a
+// question or a health alert is never folded) is one row. A run is named by its oldest line, so it stays open while new lines join it at the top.
+const isRoutine = (f) => f.routine === true && f.kind === 'info';
+const foldChanges = (feed, fold) => {
+  const rows = [];
+  for (let i = 0; i < feed.length;) {
+    let end = i + 1;
+    if (fold && isRoutine(feed[i])) while (end < feed.length && isRoutine(feed[end])) end++;
+    rows.push(end - i > 1 ? { key: feed[end - 1].id, lines: feed.slice(i, end) } : { line: feed[i] });
+    i = end;
+  }
+  return rows;
+};
+/* changes-fold:end */
+let importantOnly = store.get('monitor-changes-important') !== 'off';
+const openFolds = new Set();
+const changeRow = (f, extra = '') => `<div class="ox-tr${extra}${openChanges.has(f.id) ? ' open' : ''}" data-change="${esc(f.id)}" tabindex="0" role="button" aria-expanded="${openChanges.has(f.id)}" data-key="${esc('change:' + f.id)}" title="${esc(new Date(f.at).toLocaleString('en-GB'))}">${num(clock24(f.at), 'm')}<span class="ox-st k-${esc(f.kind)}" role="img" aria-label="${esc(tx('feed.icon')[f.kind] || '')}">${ico(FEED_KIND_ICON[f.kind] || 'info')}</span><span class="ox-t"${lineDir(f.text)}>${esc(plainFeedText(f.text))}</span><span class="${f.ref === 'scheduler' ? 'ox-ref' : 'en ox-ref'}">${esc(feedRefLabel(f.ref))}</span></div>`;
+const foldRow = ({ key, lines }) => {
+  const isOpen = openFolds.has(key);
+  const head = `<div class="ox-tr ox-fold" data-fold="${esc(key)}" tabindex="0" role="button" aria-expanded="${isOpen}" data-key="${esc('fold:' + key)}">${num(clock24(lines[0].at), 'm')}<span class="ox-st k-info" aria-hidden="true">${ico('info')}</span><span class="ox-t">${ico(isOpen ? 'chevDown' : 'chev')}${esc(txn('ops.autoLines', lines.length))}</span><span class="ox-ref"></span></div>`;
+  return head + (isOpen ? lines.map((f) => changeRow(f, ' ox-sub')).join('') : '');
+};
 const renderChanges = (s) => {
-  const feed = (s.feed || []).slice(0, WIDE_WALL() ? CHANGES_WALL : CHANGES_SHOWN);
+  const rows = foldChanges(s.feed || [], importantOnly).slice(0, WIDE_WALL() ? CHANGES_WALL : CHANGES_SHOWN);
+  $('changes-important').setAttribute('aria-pressed', String(importantOnly));
   $('changes-cnt').textContent = Math.max(s.feedTotal || 0, (s.feed || []).length);
-  setHtml('changes', feed.length ? `<div class="ox-feed">${feed.map((f) => `<div class="ox-tr${openChanges.has(f.id) ? ' open' : ''}" data-change="${esc(f.id)}" tabindex="0" role="button" aria-expanded="${openChanges.has(f.id)}" data-key="${esc('change:' + f.id)}" title="${esc(new Date(f.at).toLocaleString('en-GB'))}">${num(clock24(f.at), 'm')}<span class="ox-st k-${esc(f.kind)}" role="img" aria-label="${esc(tx('feed.icon')[f.kind] || '')}">${ico(FEED_KIND_ICON[f.kind] || 'info')}</span><span class="ox-t"${lineDir(f.text)}>${esc(plainFeedText(f.text))}</span><span class="${f.ref === 'scheduler' ? 'ox-ref' : 'en ox-ref'}">${esc(feedRefLabel(f.ref))}</span></div>`).join('')}</div>` : `<div class="empty">${tx('feed.empty')}</div>`);
+  keepingFocus($('changes'), () => setHtml('changes', rows.length ? `<div class="ox-feed">${rows.map((row) => (row.line ? changeRow(row.line) : foldRow(row))).join('')}</div>` : `<div class="empty">${tx('feed.empty')}</div>`)); // by data-key: the keyboard stays on its row
+};
+const toggleFold = (key) => {
+  if (openFolds.has(key)) openFolds.delete(key); else openFolds.add(key);
+  renderChanges(lastState || {});
+};
+const toggleImportant = () => {
+  importantOnly = !importantOnly;
+  store.set('monitor-changes-important', importantOnly ? 'on' : 'off');
+  renderChanges(lastState || {});
 };
 const toggleChange = (row) => {
   const id = row.dataset.change;
@@ -4804,8 +5149,18 @@ const toggleChange = (row) => {
   row.setAttribute('aria-expanded', String(openChanges.has(id)));
   drawnHtml.delete('changes');
 };
-document.addEventListener('click', (e) => { const row = e.target.closest('[data-change]'); if (row) toggleChange(row); });
-document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-change]')) { e.preventDefault(); toggleChange(e.target); } });
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#changes-important')) { toggleImportant(); return; }
+  const fold = e.target.closest('[data-fold]');
+  if (fold) { toggleFold(fold.dataset.fold); return; }
+  const row = e.target.closest('[data-change]');
+  if (row) toggleChange(row);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.target.matches?.('[data-fold]')) { e.preventDefault(); toggleFold(e.target.dataset.fold); }
+  else if (e.target.matches?.('[data-change]')) { e.preventDefault(); toggleChange(e.target); }
+});
 
 // ---- Gates: /api/gates (the server tails state/logs/<gate>.log by byte offset). One table: running gates on top, then the last runs. ----
 let gates = null;
@@ -5156,6 +5511,7 @@ const renderWork = () => {
   }
   const work = shownWork();
   $('gear-project').hidden = !work;
+  $('takeoverbar').hidden = !lastState?.takeoverPending;
   $('pausebar').hidden = !work?.paused;
   if (!work) return;
   setSwitch('set-parallel', work.parallel);
@@ -5539,6 +5895,7 @@ readCredit();
 const jumpTo = (id) => {
   const zone = $(id);
   if (!zone || zone.hidden) return;
+  if (id === 'remaining-sec' && typeof showRemaining === 'function') showRemaining();
   zone.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   zone.focus({ preventScroll: true });
 };
@@ -5568,7 +5925,7 @@ document.addEventListener('click', (e) => {
 //   workWord: the kind of work of a row in a word. A background job is recorded as an executor and builds nothing: a gate, a deploy, else side work.
 //   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
 //   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
-//   workingAgents: the agents working now; the agents cell shows how many and names each, the "where" pill counts the same ones.
+//   workingAgents: the agents working now (not one that handed its report back and only waits); the agents cell shows how many and names each, the "where" pill counts the same ones.
 //   runsOnModel: a row that is a model at work, so an agent. Not one: a background job (a gate, a deploy, a long command or a
 //     wait; gates and deploys have their own cells) and fresh edits in a worktree no recorded agent owns. They keep their rows.
 /* pane-logic:begin */
@@ -5613,7 +5970,7 @@ const tokenShares = (parts) => {
   return total > 0 ? parts.filter((part) => part.today > 0).map((part) => ({ ...part, share: part.today / total, pct: Math.round((part.today / total) * 100) })) : [];
 };
 const runsOnModel = (worker) => !worker.fromWorktree && worker.kind !== 'job' && !/^(?:deploy|job)-|-wait$/.test(worker.name || '');
-const workingAgents = (workers) => (workers || []).filter((worker) => worker.active && runsOnModel(worker));
+const workingAgents = (workers) => (workers || []).filter((worker) => worker.active && !worker.handedBack && runsOnModel(worker));
 /* pane-logic:end */
 
 // ---- The scheduler («Ready now»): the last line of the health panel, and a drawer with what can start, what waits and the room. ----
@@ -5677,14 +6034,47 @@ const schedStartable = (d, remaining) => new Set(d && d.room
   : ((remaining && remaining.rows) || []).filter((row) => (row.group === 'notStarted' || (row.group === 'stalled' && row.begun)) && row.reason === 'notStarted').map((row) => row.id));
 
 // The line: what can start (up to three marks, the first one lit) and how many. Empty when there is no open work to show, or the scheduler is off.
-const schedRowHtml = (d, now = Date.now()) => {
+// Why nothing started, although a task that needs an agent is ready: '' when there is none. state: the page's state.
+// As the health list (lib/health.js checkReady): a task with a recorded wait, or one that is held, is not the coordinator's to start,
+// and a build also needs a To Do task with its mockup approved. Unlike it, reviews and fixes count too. A pause holds only tasks not
+// yet begun, and a high load holds no start.
+const SCHED_AGENT_STEPS = ['start-build', 'start-fix', 'start-review'];
+const SCHED_HELD_LABELS = ['needs-decision', 'later', 'hold', 'draft', 'mockup'];
+const schedKey = (id) => String(id).toUpperCase().replace(/\b0+(?=\d)/g, '');
+const schedStartsNow = (line, tasks, waits) => {
+  if (waits.has(schedKey(line.item))) return false;
+  const task = tasks.get(schedKey(line.item));
+  const labels = (task?.labels || []).map((label) => String(label).toLowerCase());
+  if (task?.deferred || SCHED_HELD_LABELS.some((label) => labels.includes(label))) return false;
+  return line.action !== 'start-build' || (task?.status === 'To Do' && (!labels.includes('visual') || labels.includes('mockup-ok')));
+};
+const schedIdleWhy = (ready, state, now) => {
+  const work = state?.work;
+  if (!work) return '';
+  const tasks = new Map((state.tasks || []).map((task) => [schedKey(task.id), task]));
+  const waits = new Set(Object.keys(state.taskWaits || {}).map(schedKey));
+  const wanted = ready.filter((line) => SCHED_AGENT_STEPS.includes(line.action) && schedStartsNow(line, tasks, waits));
+  if (!wanted.length) return '';
+  const free = work.paused ? wanted.filter((line) => line.action !== 'start-build') : wanted;
+  if (!free.length) return tx('sched.idle.paused');
+  const limit = work.parallel ? work.agents : 1;
+  const running = work.running || 0;
+  if (running >= limit) return work.parallel ? tx('sched.idle.limit', { running, limit }) : tx('sched.idle.serial');
+  if (state.machine?.level === 'danger') return tx('sched.idle.load');
+  const oldest = free.reduce((a, b) => (Date.parse(b.readyAt) < Date.parse(a.readyAt) ? b : a));
+  const ago = now - Date.parse(oldest.readyAt) >= 60000 ? schedAgo(oldest.readyAt, now) : '';
+  const age = !ago ? '' : free.length > 1 ? tx('sched.idle.oldest', { ago }) : tx('sched.idle.since', { ago });
+  return [work.paused ? tx('sched.idle.paused') : '', tx('sched.idle.free', { free: limit - running, limit }), txn('sched.idle.need', free.length), age, tx('sched.idle.coordinator')].filter(Boolean).join(' · ');
+};
+const schedRowHtml = (d, now = Date.now(), state = null) => {
   const { ready = [], idle = [], waiting = [], room } = d;
   if (!ready.length && !idle.length && !waiting.length) return '';
   const chips = ready.slice(0, SCHED_CHIPS).map((line, i) => `<span class="sg-chip${i ? '' : ' first'}" title="${esc([line.item, schedTitle(line), schedReason(line, now)].filter(Boolean).join(' · '))}">${ico(SCHED_ACTION_ICON[line.action])}${schedIdTag(line.item)}</span>`).join('');
   const calm = [tx('sched.ui.none'), waiting.length ? txn('sched.ui.waitingN', waiting.length) : '', idle.length ? txn('sched.ui.idleN', idle.length) : ''].filter(Boolean).join(' · ');
   const hot = room?.load?.high ? schedLoadText(room.load) : '';
-  const label = [tx('sched.ui.title'), ready.length ? ready.map((line) => line.item).join(tx('list.sep')) : calm, hot, tx('sched.ui.open')].filter(Boolean).join(' · ');
-  return `<button type="button" class="sg${ready.length ? '' : ' calm'}" id="sched-open" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(tx('sched.ui.open'))}"><span class="sg-h">${ico('route')}<span>${tx('sched.ui.title')}</span></span><span class="sg-acts">${chips || `<span class="sg-say">${esc(calm)}</span>`}</span>`
+  const why = schedIdleWhy(ready, state, now);
+  const label = [tx('sched.ui.title'), ready.length ? ready.map((line) => line.item).join(tx('list.sep')) : calm, why, hot, tx('sched.ui.open')].filter(Boolean).join(' · ');
+  return `<button type="button" class="sg${ready.length ? '' : ' calm'}" id="sched-open" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(tx('sched.ui.open'))}"><span class="sg-h">${ico('route')}<span>${tx('sched.ui.title')}</span></span><span class="sg-acts">${chips || `<span class="sg-say">${esc(calm)}</span>`}${why ? `<span class="sg-why" title="${esc(why)}">${esc(why)}</span>` : ''}</span>`
     + `<span class="sg-open">${hot ? `<span class="sg-warn" title="${esc(hot)}">${ico('cpu')}</span>` : ''}${ready.length ? num(ready.length) : ''}${ico('chev')}</span></button>`;
 };
 
@@ -5728,7 +6118,8 @@ let schedData = null;
 let schedOpen = false;
 const renderSchedRow = () => {
   const box = $('sched');
-  const markup = schedData ? schedRowHtml(schedData) : '';
+  const state = lastState ? withOptimistic(lastState) : null;
+  const markup = schedData ? schedRowHtml(schedData, Date.now(), state) : '';
   box.hidden = !markup;
   if (!markup) { setHtml('sched', ''); return; }
   const focused = document.activeElement?.id === 'sched-open';
@@ -5821,61 +6212,99 @@ const quietProblems = (keys) => {
   renderHealth();
 };
 let reportOpen = false;
-let reportProblem = null; // the detected error in the drawer, or null for a report the owner writes from scratch
+let reportProblem = null; // the detected error in the window, or null for a report the owner writes from scratch
 let reportReturnFocus = null;
-const reportValues = () => ({ kind: $('report-drawer').dataset.kind, what: $('report-what').value, steps: $('report-steps').value, idea: $('report-idea').value, why: $('report-why').value });
-const currentReport = () => buildReport(reportValues(), lastState?.about || {}, reportProblem);
+let reportView = 'form'; // 'form', or 'step' once GitHub was opened: the window asks whether the owner sent it
+let reportFullOpen = false;
+let reportEditing = false;
+let reportSent = null; // the report as it went to GitHub, for "Open it again" and the line about a long text
+// The diagnostics go with a problem report unless the owner turns the switch off; they are read from the server at each opening.
+const diag = { on: true, state: 'idle', text: '' }; // state: idle, loading, ready, failed
+let diagRound = 0; // an answer that comes after the window was closed is dropped
+const reportValues = () => ({ kind: $('report-drawer').dataset.kind, what: $('report-what').value, note: $('report-note').value, idea: $('report-idea').value, why: $('report-why').value });
+const chosenDiagnostics = () => (diag.on && diag.state === 'ready' && $('report-drawer').dataset.kind !== 'idea' ? diag.text : '');
+const currentReport = () => buildReport(reportValues(), lastState?.about || {}, reportProblem, chosenDiagnostics());
+const GITHUB_CREATE = 'Create'; // GitHub's own word on its button, the same in every language of this page: GitHub's pages are in English
+const CLEAN_WORDS = { folders: (n) => txn('report.clean.folders', n), paths: (n) => txn('report.clean.paths', n), names: (n) => txn('report.clean.names', n), addresses: (n) => txn('report.clean.addresses', n), keys: (n) => txn('report.clean.keys', n), other: (n) => txn('report.clean.other', n) };
+// The green line: what the cleaning replaced in the error's text, counted by kind.
+const cleanLineHtml = () => {
+  const counts = markCounts(reportProblem ? $('report-what').value : currentReport().what);
+  if (!reportProblem && !Object.keys(counts).length) return esc(tx('report.clean.mine'));
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  if (!total) return esc(tx('report.clean.none'));
+  return `<b>${esc(txn('report.clean.count', total))}</b> ${esc(Object.keys(CLEAN_WORDS).filter((kind) => counts[kind]).map((kind) => CLEAN_WORDS[kind](counts[kind])).join(' · '))}`;
+};
 const drawReport = () => {
   const about = lastState?.about || {};
-  const { kind } = $('report-drawer').dataset;
-  for (const button of document.querySelectorAll('[data-report-kind]')) button.setAttribute('aria-pressed', String(button.dataset.reportKind === kind));
-  $('report-what-label').textContent = reportProblem ? tx('report.whatFound') : tx('report.what');
-  $('report-what').classList.toggle('found', !!reportProblem);
-  $('report-drawer').toggleAttribute('data-found', !!reportProblem);
-  $('report-about').textContent = kind === 'idea' ? `AgentDesk ${about.version || '?'}` : `AgentDesk ${about.version || '?'} · ${about.system || '?'}`;
+  const drawer = $('report-drawer');
+  const bug = drawer.dataset.kind !== 'idea';
+  for (const button of document.querySelectorAll('[data-report-kind]')) button.setAttribute('aria-pressed', String(button.dataset.reportKind === drawer.dataset.kind));
+  drawer.toggleAttribute('data-found', !!reportProblem);
+  $('report-form').hidden = reportView !== 'form'; $('report-foot').hidden = reportView !== 'form'; $('report-step').hidden = reportView !== 'step';
+  const report = currentReport();
+  $('report-found-sub').textContent = reportProblem ? `${problemWords(reportProblem)} · ${txn('report.times', reportProblem.count)}` : '';
+  $('report-note-label').textContent = reportProblem ? tx('report.noteLabel') : tx('report.what');
+  $('report-note').placeholder = reportProblem ? tx('report.noteHint') : tx('report.whatHint');
+  $('report-item-what').textContent = !bug ? tx('report.itemIdea') : reportProblem ? tx('report.itemError') : tx('report.itemMine');
+  $('report-item-what-sub').textContent = reportProblem ? `${reportProblem.source} · ${txn('report.lines', $('report-what').value.split('\n').filter((line) => line.trim()).length)}` : '';
+  $('report-item-about').textContent = bug ? tx('report.itemAbout') : tx('report.itemVersion');
+  $('report-about').textContent = bug ? shortAbout(about) : `AgentDesk ${about.version || '?'}`;
+  $('report-diag').setAttribute('aria-checked', String(diag.on && diag.state !== 'failed'));
+  $('report-diag').disabled = diag.state === 'failed';
+  $('report-diag-sub').textContent = diag.state === 'failed' ? tx('report.diag.fail') : diag.on && diag.state === 'loading' ? tx('report.diag.loading') : tx('report.diag.about');
+  $('report-diag-row').classList.toggle('off', !diag.on || diag.state === 'failed');
+  $('report-clean').innerHTML = cleanLineHtml();
+  const cleanSub = reportProblem || Object.keys(markCounts(report.what)).length;
+  $('report-clean-sub').textContent = cleanSub ? tx('report.clean.sub') : '';
+  $('report-clean-sub').hidden = !cleanSub;
+  $('report-more').setAttribute('aria-expanded', String(reportFullOpen));
+  $('report-more-label').textContent = reportFullOpen ? tx('report.less') : tx('report.more');
+  $('report-full').hidden = !reportFullOpen;
+  $('report-full-what').innerHTML = markedHtml(report.what);
+  $('report-full-what').hidden = reportEditing;
+  $('report-what').hidden = !reportEditing;
+  $('report-full-about').textContent = report.details.split('\n')[0];
+  const diagnostics = chosenDiagnostics();
+  $('report-diag-more').hidden = !diagnostics;
+  $('report-diag-lines').textContent = txn('report.diag.lines', diagnostics ? diagnostics.split('\n').length : 0);
+  $('report-diag-text').innerHTML = markedHtml(diagnostics);
+  $('report-edit').textContent = reportEditing ? tx('report.editDone') : tx('report.edit');
+  $('report-send').href = report.url;
+  $('report-send').setAttribute('aria-disabled', String(bug && diag.on && diag.state === 'loading'));
   $('report-newer').hidden = !about.newer;
   $('report-newer').textContent = about.newer ? tx('report.newer', { newer: about.newer, running: about.version || '?' }) : '';
-  $('report-send').href = currentReport().url;
-  $('diag-toggle').textContent = diagOpen ? tx('report.diag.hide') : tx('report.diag.show');
-  $('diag-toggle').setAttribute('aria-expanded', String(diagOpen));
-  $('diag-body').hidden = !diagOpen;
+  $('report-pic-create').textContent = GITHUB_CREATE;
+  $('report-long').hidden = !(reportSent?.long || reportSent?.trimmed);
+  $('report-step-body').textContent = !reportSent?.long ? tx('report.step.body') : reportSent.copyFailed ? (reportSent.idea ? tx('report.step.bodyNotCopiedIdea') : tx('report.step.bodyNotCopied')) : reportSent.idea ? tx('report.step.bodyLongIdea') : tx('report.step.bodyLong');
+  $('report-long').textContent = reportSent?.copyFailed ? (reportSent.idea ? tx('report.step.notCopiedIdea') : tx('report.step.notCopied')) : reportSent?.long ? (reportSent.idea ? tx('report.step.longIdea') : tx('report.step.long')) : reportSent?.trimmed ? tx('report.step.trimmed') : '';
+  if (reportSent) $('report-again').href = reportSent.url;
 };
-// The diagnostics block: folded at every opening of the window, read from the server at the first "show", never part of the link.
-let diagOpen = false;
-let diagCopied = false;
-let diagRound = 0; // an answer that comes after the window was closed is dropped
-const resetDiagnostics = () => { diagOpen = false; diagCopied = false; diagRound += 1; $('diag-text').value = ''; $('diag-toggle').disabled = false; };
 const loadDiagnostics = async () => {
   const res = await fetch('/api/diagnostics', { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const line = pageLine({ userAgent: navigator.userAgent, width: window.innerWidth, light: getComputedStyle(document.documentElement).colorScheme === 'light', language: LANG });
   return withPageLines(String((await res.json()).text || ''), line, pageErrorText(pageErrors, Date.now()));
 };
-const toggleDiagnostics = async () => {
-  if (!diagOpen && !$('diag-text').value) {
-    const round = diagRound;
-    $('diag-toggle').disabled = true;
-    let text = '';
-    try { text = await loadDiagnostics(); } catch { /* said below */ }
-    if (round !== diagRound) return;
-    $('diag-toggle').disabled = false;
-    if (!text) { showToast(tx('report.diag.fail')); return; }
-    $('diag-text').value = text;
-    $('diag-text').scrollTop = 0;
-  }
-  diagOpen = !diagOpen;
+const resetDiagnostics = () => { diagRound += 1; diag.on = true; diag.state = 'idle'; diag.text = ''; };
+const startDiagnostics = async () => {
+  diagRound += 1;
+  const round = diagRound;
+  diag.state = 'loading';
+  let text = '';
+  try { text = await loadDiagnostics(); } catch { /* said in the window */ }
+  if (round !== diagRound) return;
+  diag.text = text; diag.state = text ? 'ready' : 'failed';
   drawReport();
 };
-// What the owner chose to show or copy, and only in a problem report.
-const chosenDiagnostics = () => ((diagOpen || diagCopied) && $('report-drawer').dataset.kind !== 'idea' ? $('diag-text').value : '');
 const openReport = (problem = null) => {
   setDock(null);
   if (!reportOpen) reportReturnFocus = document.activeElement;
-  // What the owner wrote from scratch stays when the drawer is closed and opened again; a detected error always starts from its own text.
-  if (problem || reportProblem) { $('report-what').value = problem ? problemText(problem) : ''; $('report-steps').value = ''; }
+  // What the owner wrote from scratch stays when the window is closed and opened again; a detected error always starts from its own text.
+  if (problem || reportProblem) { $('report-what').value = problem ? problemText(problem) : ''; $('report-note').value = ''; }
   if (problem) $('report-drawer').dataset.kind = 'bug';
   reportProblem = problem;
-  if (!reportOpen) resetDiagnostics();
+  reportView = 'form'; reportEditing = false; reportSent = null;
+  if (!reportOpen) { resetDiagnostics(); reportFullOpen = false; startDiagnostics(); }
   reportOpen = true;
   drawReport();
   $('report-drawer').classList.add('open'); $('backdrop').classList.add('open');
@@ -5893,36 +6322,44 @@ const closeReport = () => {
 };
 $('report-open').onclick = () => { setGear(false, true); openReport(); }; // the focus comes back to the gear when the report closes
 $('report-close').onclick = closeReport;
-$('report-cancel').onclick = closeReport;
 $('backdrop').addEventListener('click', closeReport);
 $('report-drawer').addEventListener('input', drawReport);
 document.addEventListener('keydown', (e) => { if (reportOpen && e.key === 'Escape') { e.preventDefault(); closeReport(); } });
 document.addEventListener('click', (e) => {
   const kind = e.target.closest('[data-report-kind]');
-  if (kind) { $('report-drawer').dataset.kind = kind.dataset.reportKind; drawReport(); return; }
+  if (kind) { $('report-drawer').dataset.kind = kind.dataset.reportKind; reportEditing = false; drawReport(); return; }
   const act = e.target.closest('[data-problem-act]')?.dataset.problemAct;
   if (!act) return;
   const { open, quiet } = problemAct(act, problemsNow());
   if (open) openReport(open);
   if (quiet.length) quietProblems(quiet);
 });
-const copyReport = async (text, done) => { try { await navigator.clipboard.writeText(text); showToast(done); } catch { showToast(tx('copy.fail')); } };
-$('report-copy').onclick = () => copyReport(withDiagnostics(currentReport().text, chosenDiagnostics()), tx('copy.done'));
-$('diag-toggle').onclick = toggleDiagnostics;
-// A report too long for the link travels by the clipboard too: then this button copies both.
-$('diag-copy').onclick = () => {
-  const report = currentReport();
-  const diagnostics = $('diag-text').value;
-  diagCopied = true;
-  if (report.long) copyReport(withDiagnostics(report.text, diagnostics), tx('report.longBoth')); else copyReport(diagnostics, tx('copy.done'));
-};
+// done: the words when it worked, or null to say nothing (the window already says the text was copied).
+const copyReport = async (text, done) => { try { await navigator.clipboard.writeText(text); if (done) showToast(done, 'ok'); return true; } catch { showToast(tx('copy.fail')); return false; } };
+$('report-diag').onclick = () => { if (diag.state === 'failed') return; diag.on = !diag.on; drawReport(); };
+$('report-more').onclick = () => { reportFullOpen = !reportFullOpen; if (!reportFullOpen) reportEditing = false; drawReport(); };
+$('report-edit').onclick = () => { reportEditing = !reportEditing; drawReport(); (reportEditing ? $('report-what') : $('report-edit')).focus(); };
+$('report-copy').onclick = () => copyReport(currentReport().text, tx('copy.done'));
+$('report-no-account').onclick = () => copyReport(currentReport().text, tx('report.copiedNoAccount'));
 $('report-send').addEventListener('click', (e) => {
   const report = currentReport();
-  if (report.missing) { e.preventDefault(); $(`report-${report.missing}`).focus(); showToast(tx('report.missing')); return; }
+  if ($('report-send').getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
+  if (report.missing === 'what') { reportFullOpen = true; reportEditing = true; drawReport(); }
+  if (report.missing) { e.preventDefault(); $(`report-${report.missing}`).focus(); showToast(tx('report.missing'), 'info'); return; }
   $('report-send').href = report.url;
-  const diagnostics = chosenDiagnostics();
-  if (report.long) copyReport(withDiagnostics(report.text, diagnostics), diagnostics.trim() ? tx('report.longBoth') : tx('report.long'));
+  reportSent = report;
+  if (report.long || report.trimmed) copyReport(report.text, null).then((copied) => { if (reportSent === report) { report.copyFailed = !copied; drawReport(); } });
+  // after the link has opened: the window turns to the one step left on GitHub
+  setTimeout(() => { reportView = 'step'; drawReport(); $('report-step-title').focus(); }, 0);
 });
+$('report-sent-yes').onclick = () => {
+  if (reportProblem) quietProblems([reportProblem.key]);
+  const thanks = reportProblem ? tx('report.thanks') : tx('report.thanksPlain');
+  $('report-note').value = ''; $('report-idea').value = ''; $('report-why').value = '';
+  closeReport();
+  showToast(thanks, 'ok');
+};
+$('report-sent-no').onclick = () => { reportView = 'form'; drawReport(); $('report-send').focus(); };
 
 // The sound. It plays for two things only:
 //   a new card that waits on the owner's own click (a decision or a step), and a gate that failed (any TASK-n, or MAIN).
@@ -5989,7 +6426,6 @@ const renderLayout = (s, c) => {
   const ownIdeas = (s.suggestions || []).filter((x) => !x.deferred && !suggestionSettledNow(x, requestsByTarget.get(x.id), { now: Date.now(), staleAfterMs: staleRequestHours * 3600 * 1000 })).length;
   const counts = ownerCounts(rawState, s, { count: c.decisions + c.steps, ideas: ownIdeas });
   const hot = counts.count > 0;
-  if (typeof paintRemWait === 'function' && !$('remaining-sec').hidden) paintRemWait(counts.count);
   $('dec-cnt').textContent = counts.count;
   $('dec-cnt').classList.toggle('hot', hot);
   $('inbox-sec').classList.toggle('hot', hot);

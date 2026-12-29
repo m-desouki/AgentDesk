@@ -20,6 +20,7 @@ const { readFolderFile } = require('./project-file');
 const { escapeRegExp } = require('./plain-name');
 const { waitsIn, splitWaits, FILE: WAITS_FILE } = require('./task-waits');
 const { isJob } = require('./job-host');
+const { isTakeoverPending } = require('./takeover');
 
 const BEHIND_MS = 2 * 60 * 1000;
 const IDLE_MS = 12 * 3600 * 1000;
@@ -87,7 +88,8 @@ const statusMismatches = (config, sessionId, now = Date.now()) => {
   const deferred = new Set((Array.isArray(deferredIds) ? deferredIds : []).map(taskRefOf));
   const open = [...tasks.values()].filter((task) => !isHeld(task, deferred));
   const behind = open.filter((task) => task.status === 'To Do' && isBehind(task, rows, sessionId, now));
-  let idle = open.filter((task) => task.status === 'In Progress' && isIdle(task, rows, tasks, now));
+  // old tasks are not asked about before the existing work is recorded (lib/takeover.js): nobody has said yet what runs on them
+  let idle = isTakeoverPending(config) ? [] : open.filter((task) => task.status === 'In Progress' && isIdle(task, rows, tasks, now));
   if (idle.length) { // the cards are read only when a task needs them
     const cards = cardsOf(config).filter((card) => card.open);
     idle = idle.filter((task) => !cards.some((card) => mentions(`${card.title}\n${card.text}`, task.id)));

@@ -81,7 +81,7 @@ const rowsOfDay = (name) => {
     const stamp = `${mtimeMs} ${size}`;
     if (readRows.get(name)?.stamp !== stamp) {
       const rows = Object.values(readStateJsonOr(file, {})).filter((row) => row && typeof row === 'object')
-        .map(({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt }) => ({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt }));
+        .map(({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt }) => ({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt }));
       readRows.set(name, { stamp, rows });
     }
     return readRows.get(name).rows;

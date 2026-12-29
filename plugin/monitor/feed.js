@@ -2,6 +2,7 @@
 // Posts a short update to the monitor's news feed: node monitor/feed.js "<message>" [--kind info|done|warn|need] [--ref TASK-n|decision-n] [--truncate]
 // A text over MAX_TEXT characters is refused with how much too long it is; --truncate cuts it instead, ending in "…".
 // Everything after a lone `--` is message text, whatever it looks like: feed.js --kind warn -- "--kind is a flag"
+// --auto marks a line a program writes by itself (the janitor): the page may fold it, and it tells the owner of no result.
 // node monitor/feed.js --tail [N] prints the latest N entries (default 10) and posts nothing.
 // Any other word starting with a dash and a letter is refused: `feed.js --tail 5` once posted "--tail 5" as news.
 const crypto = require('crypto');
@@ -19,12 +20,13 @@ const MAX_TEXT = 300;
 const fail = (msg, code = 2) => { console.error(`feed: ${msg}`); process.exit(code); };
 
 const parseArgs = (argv) => {
-  const out = { kind: 'info', ref: '', truncate: false, tail: 0, words: [] };
+  const out = { kind: 'info', ref: '', truncate: false, auto: false, tail: 0, words: [] };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { out.words.push(...argv.slice(i + 1)); break; }
     if (argv[i] === '--kind') out.kind = argv[++i] || '';
     else if (argv[i] === '--ref') out.ref = argv[++i] || '';
     else if (argv[i] === '--truncate') out.truncate = true;
+    else if (argv[i] === '--auto') out.auto = true;
     else if (argv[i] === '--tail') out.tail = /^\d+$/.test(argv[i + 1] || '') ? Math.max(1, Number(argv[++i])) : 10;
     else if (/^--?[a-z]/i.test(argv[i])) fail(`unknown option ${argv[i]}: nothing was posted. Put the message after a lone -- if it really starts with a dash`);
     else out.words.push(argv[i]);
@@ -32,7 +34,7 @@ const parseArgs = (argv) => {
   return out;
 };
 
-const { kind, ref, truncate, tail, words } = parseArgs(process.argv.slice(2));
+const { kind, ref, truncate, auto, tail, words } = parseArgs(process.argv.slice(2));
 if (tail) {
   if (words.length) fail('--tail reads the feed; it takes no message');
   const path = require('path');
@@ -52,6 +54,6 @@ const text = chars.length > MAX_TEXT ? `${chars.slice(0, MAX_TEXT - 1).join('').
 if (!KINDS.includes(kind)) fail(`kind must be one of ${KINDS.join('|')}`);
 if (ref && !/^[\w.-]{1,64}$/.test(ref)) fail('invalid ref');
 
-const entry = { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text };
+const entry = { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text, ...(auto ? { auto, ...(kind === 'info' ? { routine: true } : {}) } : {}) };
 try { postFeedEntry(entry); } catch (e) { fail(`could not post (${isRefused(e) ? e.message : inQuotes(e.message, 500)})`, 1); }
 console.log(`feed: posted ${entry.id}`);

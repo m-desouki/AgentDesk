@@ -70,6 +70,10 @@ test('start, status, restart and stop: names and paths of the project stand in q
   const refused = cli(project, 'restart');
   assert.equal(refused.status, 1);
   assert.match(onlyQuoted(refused, 'restart during a gate'), /a gate is running \(\?, pid 7 in another/);
+  const kept = cli(project, 'stop');
+  assert.equal(kept.status, 1);
+  assert.match(onlyQuoted(kept, 'stop during a gate'), /not stopped: a gate is running \(\?, pid 7 in another.*If no gate runs there, delete that lock file: ".*id-MAIN\.lock"/);
+  fs.rmSync(path.join(project.stateDir, 'locks', 'id-MAIN.lock'));
   assert.equal(cli(project, 'stop').status, 0);
 });
 

@@ -3,13 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
+const { makeProject, startScript, waitFor, freshPort } = require('./helpers');
 
 const MIN = 60 * 1000;
 const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * MIN).toISOString();
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const run = (task, role, extra = {}) => ({ id: `${role}-${task}`, role, status: 'done', task: `TASK-${task}`, model: 'sonnet', startedAt: iso(30), updatedAt: iso(4), ...extra });
 const reviewed = (task, extra) => [run(task, 'executor', { startedAt: iso(60), updatedAt: iso(40) }), run(task, 'reviewer', extra)];
@@ -39,7 +37,7 @@ const CASES = {
 };
 
 test('a waiting row says a hand-back or a recorded wait for a review, and never one the records do not hold', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const numbers = Object.keys(CASES);
   const project = makeProject({ withGit: true, config: { port }, files: Object.fromEntries(numbers.map((n) => [`backlog/tasks/task-${n} - Work-${n}.md`, taskFile(n)])) });
   fs.mkdirSync(project.stateDir, { recursive: true });

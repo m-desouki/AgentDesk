@@ -2,12 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { pathToFileURL } = require('url');
 const { spawn, spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, MONITOR_DIR, tmpDir, makeProject, runScript, startScript, projectEnv, readJson, waitFor } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, MONITOR_DIR, tmpDir, makeProject, runScript, startScript, projectEnv, readJson, waitFor, freshPort } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const usage = require('../plugin/monitor/lib/usage');
 const { noteClaudeCode, tooOldForTokens } = require('../plugin/monitor/lib/claude-code');
@@ -361,10 +360,9 @@ test('usage: the usage command and the monitor_usage tool print the same numbers
   assert.match(refused.stderr, /turned off/);
 });
 
-const freePort = () => new Promise((resolve) => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 
 test('usage: the server puts what the writer adds in the page state, and says when Claude Code is too old to count', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const s = setup({ port }, { withGit: true }); // the server builds its state from a git repo
   const server = startScript(s.project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });

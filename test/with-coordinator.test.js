@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
+const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir, freshPort } = require('./helpers');
 const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 const { archiveClosedRequests } = require('../plugin/monitor/lib/requests');
 const { isWithCoordinator, ownerWaiting, askedByDecision } = require('../plugin/monitor/lib/owner-wait');
@@ -54,10 +53,9 @@ test('such a card is not counted, and its task says why', () => {
   assert.equal(askedByDecision({ decisions: both, staleAfterMs: HOUR }).get('TASK-1'), 'open', 'another card still asks');
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const decisionFile = `---\nid: decision-1\ntitle: Which mockup for TASK-1\ndate: '2026-11-20 10:00'\nstatus: proposed\n---\n\n## Context\n\nWhich one?\n`;
 const serve = async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port }, files: { [path.join('backlog', 'decisions', 'decision-1 - Mockup.md')]: decisionFile } });
   const server = startScript(project, 'server.js');
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });

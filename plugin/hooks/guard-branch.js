@@ -184,7 +184,10 @@ const main = () => {
     const command = event.tool_input && event.tool_input.command;
     const reason = typeof command === 'string' ? refusal(command, event.cwd || process.cwd()) : '';
     if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
-  } catch (error) { console.error(`guard-branch: ${error && error.message}`); }
+  } catch (error) {
+    console.error(`guard-branch: ${error && error.message}`);
+    if (error && error.code === 'MODULE_NOT_FOUND') process.exitCode = 1; // a file of the plugin is gone: on-bash.sh says so
+  }
 };
 
 if (require.main === module) main();

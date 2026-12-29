@@ -4,9 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeProject, pageCookie, readJson, runScript, startScript, tmpDir, waitFor } = require('./helpers');
+const { PLUGIN_DIR, makeProject, pageCookie, readJson, runScript, startScript, tmpDir, waitFor, freshPort } = require('./helpers');
 const { startOverlap, overlapRefusal } = require('../plugin/monitor/lib/start-overlap');
 
 const isoAgo = (ms = 0) => new Date(Date.now() - ms).toISOString();
@@ -150,9 +149,8 @@ test('a step card about a task behind a running one opens, and says that no buil
   assert.doesNotMatch(card(dead, 'action-open', { id: 'renew-cert', title: 'Renew', task: 'TASK-2' }).stdout, /NOTE/);
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const startServer = async (agents) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = projectOf({ agents, config: { port } });
   const fakeBacklog = tmpDir('agentdesk-fake-backlog-');
   fs.writeFileSync(path.join(fakeBacklog, 'backlog'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, 'support', 'fake-backlog.js')}" "$@"\n`, { mode: 0o755 });

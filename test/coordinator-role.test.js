@@ -244,9 +244,9 @@ test('the session\'s Claude memory folder and the plan files stay open', (t) => 
   assert.equal(edit(project, path.join(claudeDir, 'plans', 'a-plan.md'), { tool: 'Write', env }), '', 'a plan file');
   assert.equal(edit(project, path.join(claudeDir, 'plans-x', 'a-plan.md'), { tool: 'Write', env }), REFUSAL, 'only inside the folder');
   assert.equal(edit(project, path.join(memory, '..', 'memory-x', 'a.md'), { env }), REFUSAL);
-  // without CLAUDE_CONFIG_DIR, the folder in the home folder
+  // without CLAUDE_CONFIG_DIR, the folder in the home folder (Windows takes it from USERPROFILE, not HOME)
   const homeMemory = path.join(home, '.claude', 'projects', projectSlugOf(project.root), 'memory', 'MEMORY.md');
-  assert.equal(edit(project, homeMemory, { env: { HOME: home, CLAUDE_CONFIG_DIR: '' } }), '');
+  assert.equal(edit(project, homeMemory, { env: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: '' } }), '');
 });
 
 // A temp folder of the test's own stands for Claude Code's (CLAUDE_CODE_TMPDIR): the real /tmp/claude-<uid> is never written in.
@@ -361,9 +361,12 @@ test('from a linked worktree, the memory folder of the main checkout is among th
   const { home, claudeDir } = claudeHome(t);
   const { project, worktree } = withWorktree(t);
   const config = loadConfig({ cwd: worktree, env: { CLAUDE_PROJECT_DIR: worktree } });
-  assert.equal(fs.realpathSync(config.root), fs.realpathSync(project.root), 'the worktree finds the main checkout\'s monitor');
+  // The main checkout is named as git wrote it in the worktree's .git file: on Windows with the long names, where the temp
+  // folder has a short one (RUNNER~1). Only realpathSync.native turns a short name into the long one.
+  const mainRoot = fs.realpathSync.native(project.root);
+  assert.equal(fs.realpathSync.native(config.root), mainRoot, 'the worktree finds the main checkout\'s monitor');
   const open = openFolders(config, { cwd: worktree }, { CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: worktree, HOME: home });
-  assert.ok(open.includes(path.join(fs.realpathSync(home), '.claude', 'projects', projectSlugOf(project.root), 'memory')), open.join('\n'));
+  assert.ok(open.includes(path.join(fs.realpathSync(home), '.claude', 'projects', projectSlugOf(mainRoot), 'memory')), open.join('\n'));
 });
 
 test('"editGuard": false or { "enabled": false } lets the edit through; on by default; a wrong value is an error', (t) => {

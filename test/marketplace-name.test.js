@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, projectEnv, readJson } = require('./helpers');
+const { PLUGIN_DIR, makeProject, projectEnv, readJson, freshPort } = require('./helpers');
 const { marketplaceOf, oldNameLines, oldNameNote, otherInstallLine, MOVE_COMMANDS } = require('../plugin/monitor/lib/marketplace-name');
 
 const REPO = path.join(PLUGIN_DIR, '..');
@@ -21,7 +20,6 @@ const installUnder = (project, marketplace) => {
   return { folder, cli: path.join(folder, 'cli', 'agentdesk.js') };
 };
 const run = (project, script, args = [], input = '') => spawnSync(process.execPath, [script, ...args], { cwd: project.root, env: projectEnv(project), encoding: 'utf8', input, timeout: 60000 }).stdout;
-const freePort = () => new Promise((resolve) => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
 
 test('the marketplace is agentdesk, and the name is read from the install folder', () => {
   assert.equal(readJson(path.join(REPO, '.claude-plugin', 'marketplace.json')).name, 'agentdesk');
@@ -59,7 +57,7 @@ test('MIGRATION gives the commands the plugin prints, under the heading it links
 });
 
 test('a real install under the old name, then the move: state kept, the old server noticed and replaced', async (t) => {
-  const project = makeProject({ withGit: true, config: { port: await freePort(), openInBrowser: false, janitor: { enabled: false } } });
+  const project = makeProject({ withGit: true, config: { port: freshPort(), openInBrowser: false, janitor: { enabled: false } } });
   const [old, moved] = [installUnder(project, 'agentdesk-local'), installUnder(project, 'agentdesk')];
   t.after(() => { run(project, moved.cli, ['stop']); fs.rmSync(path.join(project.root, '..', `${path.basename(project.root)}-plugins`), { recursive: true, force: true }); });
   const sessionStart = (install, id) => JSON.parse(run(project, path.join(install.folder, 'hooks', 'record-agent.js'), [], JSON.stringify({ hook_event_name: 'SessionStart', session_id: id, cwd: project.root }))).hookSpecificOutput.additionalContext;

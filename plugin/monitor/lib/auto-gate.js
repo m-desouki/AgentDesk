@@ -167,7 +167,9 @@ const resultOf = (output, code) => {
   const summary = lines.map((line) => SUMMARY.exec(line)).filter(Boolean).pop();
   if (!summary) return { outcome: 'not-run', merged: [], failed: [], left: [], pending: [], why: (lines.pop() || `merge ended with code ${code}`).replace(/^merge: /, '').slice(0, 160) };
   const [, , merged, failed, left, pending, stopped] = summary;
-  const result = { merged: listOf(merged), failed: listOf(failed), left: listOf(left), pending: listOf(pending), why: stopped ? `stopped: ${stopped}` : '' };
+  // why each branch was left out, from its own line ("TASK-n left out: conflict: …"), for the coordinator's wake line (lib/work-events.js)
+  const leftWhy = Object.fromEntries(lines.map((line) => /^merge: (TASK-\d+(?:\.\d+)*) left out: (.*)$/.exec(line)).filter(Boolean).map(([, task, why]) => [task, why.slice(0, 160)]));
+  const result = { merged: listOf(merged), failed: listOf(failed), left: listOf(left), pending: listOf(pending), why: stopped ? `stopped: ${stopped}` : '', leftWhy };
   if (stopped) return { outcome: 'not-run', ...result };
   const outcome = code === 0 && !result.failed.length && !result.left.length && !result.pending.length ? 'merged' : result.merged.length ? 'partly' : 'none';
   return { outcome, ...result };
@@ -204,13 +206,16 @@ const createAutoGate = (deps) => {
         ? deps.translate(deps.language, 'autogate.feed.merged', { tasks: named(result.merged) })
         : deps.translate(deps.language, 'autogate.feed.partly', { merged: named(result.merged), failed: named(result.failed), left: named(result.left), pending: named(result.pending) });
     const state = read();
-    const tried = (state.tried || []).map((entry) => (entry.key === run.key ? { ...entry, outcome: result.outcome, endedAt: new Date(now()).toISOString() } : entry));
+    // the whole result is kept, so the coordinator's wake line (lib/work-events.js) says what ended without reading the feed's words
+    const ended = { outcome: result.outcome, endedAt: new Date(now()).toISOString(), merged: result.merged, failed: result.failed, left: result.left, pending: result.pending, leftWhy: result.leftWhy, ...(result.why ? { why: result.why } : {}) };
+    const tried = (state.tried || []).map((entry) => (entry.key === run.key && entry.at === run.startedAt ? { ...entry, ...ended } : entry));
     write({ ...state, running: null, tried });
     deps.feed(kind, run.tasks.length === 1 ? run.tasks[0] : '', text);
     last = { at: new Date(now()).toISOString(), why: `ended: ${result.outcome}` };
   };
 
-  const start = (pairs, key, retry) => {
+  // skipped: the reviewed tasks pickBatch left out of this batch, with why; kept with the set tried, so a start line can say it
+  const start = (pairs, key, retry, skipped = []) => {
     const tasks = pairs.map(({ task }) => task);
     const state = read();
     const startedAt = new Date(now()).toISOString();
@@ -221,7 +226,8 @@ const createAutoGate = (deps) => {
     try { spawned = deps.spawnMerge([...pairs.map(({ task, branch }) => `${task}:${branch}`), ...pairs.map(({ task, tip }) => `--tip=${task}:${tip}`)], fd); } finally { fs.closeSync(fd); }
     const run = { pid: spawned.pid, procStart: spawned.pid ? deps.startOf(spawned.pid) || '' : '', key, tasks, startedAt };
     // written before anything can end: a set that was started is never started again, whatever becomes of this server
-    write({ ...state, running: run, tried: [...(state.tried || []), { key, tasks, at: startedAt, ...(retry ? { retry: true } : {}) }].slice(-MAX_TRIED) });
+    const lane = deps.remoteGate && deps.remoteGate() ? 'remote' : 'local';
+    write({ ...state, running: run, tried: [...(state.tried || []), { key, tasks, at: startedAt, lane, ...(skipped.length ? { skipped: skipped.slice(0, 20) } : {}), ...(retry ? { retry: true } : {}) }].slice(-MAX_TRIED) });
     child = spawned;
     deps.feed('info', tasks.length === 1 ? tasks[0] : '', deps.translate(deps.language, 'autogate.feed.start', { tasks: tasks.join(', ') }));
     let settled = false;
@@ -244,7 +250,9 @@ const createAutoGate = (deps) => {
     const state = read();
     if (state.running && state.running.pid) {
       if (deps.alive(state.running.pid, state.running.procStart)) return 'a batch of an earlier server runs';
-      write({ ...state, running: null });
+      const endedAt = new Date(now()).toISOString();
+      const tried = (state.tried || []).map((entry) => (entry.key === state.running.key && entry.at === state.running.startedAt && !entry.outcome ? { ...entry, outcome: 'unknown', endedAt } : entry));
+      write({ ...state, running: null, tried });
       deps.feed('warn', '', deps.translate(deps.language, 'autogate.feed.unknown', { tasks: (state.running.tasks || []).join(', ') || '-', log: LOG_FILE }));
     }
     const snapshot = await deps.readState();
@@ -272,7 +280,7 @@ const createAutoGate = (deps) => {
     const retry = before.length === 1 && before[0].outcome === 'not-run' && now() - ms(before[0].endedAt) >= RETRY_AFTER_MS;
     if (before.length && !retry) return `tried already: ${pairs.map(({ task }) => task).join(', ')}`;
     if (!deps.enabled()) return 'off';
-    start(pairs, key, retry);
+    start(pairs, key, retry, skipped);
     return 'started';
   };
 
@@ -319,7 +327,7 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
     readChecks: () => readStateJsonOr(path.join(stateDir, 'checks.json'), {}),
     protectedBranches: () => { try { return protectedBranchesIn(JSON.parse(readPlainFile(configFile))); } catch { return ['main']; } },
     spawnMerge: mergeSpawner({ repo, configFile, env }),
-    feed: (kind, ref, text) => appendFeedLine(path.join(stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text }),
+    feed: (kind, ref, text) => appendFeedLine(path.join(stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text, auto: true, ...(kind === 'info' ? { routine: true } : {}) }),
     translate, language,
     startOf: (pid) => { try { return startOf(pid) || ''; } catch { return ''; } },
     // a pid that now belongs to another process (its start time differs) is no batch of ours

@@ -119,14 +119,28 @@ test('the page draws the line with a cap and without one, and hides it with noth
   const [from, to] = [page.indexOf("let phase0Painted = '';"), page.indexOf('const renderState = (s) => {')];
   assert.ok(from > 0 && to > from, 'the code of the line is in the page');
   // the page's own code, run with stand-ins for what the page gives it
-  const box = { hidden: true, innerHTML: '' };
-  const context = { $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
-  const draw = vm.runInNewContext(`${page.slice(from, to)}\nrenderPhase0;`, context);
+  let focused = 0;
+  const box = { hidden: true, innerHTML: '', querySelector: (selector) => (selector === '.ph0-gate' && box.innerHTML.includes('class="ph0-gate"') ? { focus: () => { focused += 1; } } : null) };
+  const document = { activeElement: null };
+  const context = { document, $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
+  const sameDay = page.split('\n').find((line) => line.startsWith('const sameDay = '));
+  const draw = vm.runInNewContext(`${sameDay}\n${page.slice(from, to)}\nrenderPhase0;`, context);
   const words = () => box.innerHTML.split('<').map((piece, index) => (index ? piece.slice(piece.indexOf('>') + 1) : piece)).join(''); // the text between the tags
   const en = (key, vars) => i18n.translate('en', key, vars);
   draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
   assert.equal(box.hidden, false);
-  assert.equal(words(), `${en('phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${en('phase0.tasks', { n: 5, cap: 12 })}`);
+  assert.equal(words(), `${en('phase0.gateShort', { time: '2 January 03:04' })}·${en('phase0.tasks', { n: 5, cap: 12 })}`);
+  assert.ok(box.innerHTML.includes(`title="${en('phase0.gateTip', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}"`), 'the commit and the full date are in the tooltip');
+  assert.ok(page.includes('#phase0line .ph0-gate'), 'the page shows that tooltip');
+  const now = new Date();
+  const passed = (at) => { draw({ gate: { commit: PASSED, at: at.toISOString() }, open: 5, cap: 12 }); return words().split('·')[0]; };
+  assert.equal(passed(now), en('phase0.gateShort', { time: '03:04' }), 'today: the time alone');
+  assert.equal(passed(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)), en('phase0.gateShort', { time: 'yesterday 03:04' }));
+  assert.equal(focused, 0, 'a redraw does not take the focus');
+  document.activeElement = { classList: { contains: (name) => name === 'ph0-gate' } };
+  draw({ gate: { commit: PASSED, at: now.toISOString() }, open: 6, cap: 12 });
+  assert.equal(focused, 1, 'the focus stays on the gate across a redraw');
+  document.activeElement = null;
   draw({ gate: null, open: 5, cap: null });
   assert.equal(words(), `${en('phase0.noGate')}·${en('phase0.tasksNoCap', { n: 5 })}`);
   draw(undefined);

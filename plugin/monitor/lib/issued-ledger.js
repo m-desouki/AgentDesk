@@ -16,12 +16,27 @@ const ledgerFile = (stateDir) => path.join(stateDir, 'run', 'issued-requests.jso
 // What the server recorded for a request: the fields the watcher prints and compares.
 const issuedCopy = (row) => ({ type: String(row.type || ''), target: String(row.target || ''), choice: row.choice ?? null, note: String(row.note || ''), ...(row.comment ? { comment: String(row.comment) } : {}) });
 
-// null when there is no usable ledger (first start after an upgrade, or a damaged file: then the file is adopted as before)
-const readLedger = (stateDir) => {
+const prevLedgerFile = (stateDir) => `${ledgerFile(stateDir)}.prev`;
+
+// The requests of one ledger file; null when it is not there; {} when it is refused (nothing is vouched for) or undefined when damaged.
+const readOne = (file) => {
   try {
-    const value = readStateJson(ledgerFile(stateDir));
-    return value && value.version === VERSION && value.requests && typeof value.requests === 'object' && !Array.isArray(value.requests) ? value.requests : null;
-  } catch (e) { if (!isRefused(e)) return null; sayRefused(e); return {}; } // refused: nothing is vouched for, and nothing adopted
+    const value = readStateJson(file);
+    return value && value.version === VERSION && value.requests && typeof value.requests === 'object' && !Array.isArray(value.requests) ? value.requests : undefined;
+  } catch (e) {
+    if (isRefused(e)) { sayRefused(e); return {}; }
+    return e.code === 'ENOENT' ? null : undefined;
+  }
+};
+
+// null when there never was a ledger (first start after an upgrade: then the file is adopted as before). A damaged one gives its last
+// good copy, and {} without one: damage never turns the lines of requests.jsonl into the owner's clicks.
+const readLedger = (stateDir) => {
+  const main = readOne(ledgerFile(stateDir));
+  if (main) return main;
+  const previous = readOne(prevLedgerFile(stateDir));
+  if (previous) return previous;
+  return main === null && previous === null ? null : {};
 };
 
 // The issued map for a server start. rows = the requests.jsonl rows, oldest first. Only ids still in the file are kept, so the
@@ -52,7 +67,9 @@ const pruneIssued = (issued, rows) => {
 
 const saveLedger = (stateDir, issued) => {
   fs.mkdirSync(path.dirname(ledgerFile(stateDir)), { recursive: true });
-  writeJsonAtomic(ledgerFile(stateDir), { version: VERSION, requests: Object.fromEntries(issued) });
+  const value = { version: VERSION, requests: Object.fromEntries(issued) };
+  writeJsonAtomic(ledgerFile(stateDir), value);
+  try { writeJsonAtomic(prevLedgerFile(stateDir), value); } catch { /* the copy is a spare: the ledger itself is written */ }
 };
 
 module.exports = { ledgerFile, issuedCopy, readLedger, loadIssued, pruneIssued, saveLedger };

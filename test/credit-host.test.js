@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR } = require('./helpers');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR, freshPort } = require('./helpers');
 const { pidAlive } = require('../plugin/monitor/lib/pid-alive');
 const { makeTools } = require('./support/credit-tools');
 const { KEY, homeEnv, macKey } = require('./support/credit-work');
@@ -24,12 +24,11 @@ const assertNoKey = (text, where) => { for (let i = 0; i + 12 <= KEY.length; i +
 const allText = (dir) => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath || e.path, e.name), 'latin1')).join('\n');
 const taskFile = (n, front = '') => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: Fix it\nstatus: To Do\n${front}---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
 const LABELLED = 'labels:\n  - credit-ok\n';
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const kill = (pid, signal = 'SIGKILL') => { if (pid > 1) try { process.kill(pid, signal); } catch { /* it ended */ } }; // 0 would be the group of the tests themselves
 
 // A project with one task that may run on the credit, a saved key and its monitor. monitor: 'server' starts server.js here, 'control' uses control.js.
 const setUp = async (t, { fakePlan = 'done', tasks = [taskFile(7, LABELLED)], by = 'server', more = {}, dir = MONITOR_DIR, home = homeEnv() } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false, language: 'en', janitor: { enabled: false } }, files: Object.fromEntries(tasks) });
   const tools = makeTools(tmpDir());
   const root = fs.realpathSync(project.root);
@@ -443,7 +442,7 @@ test('P3: a host found at its door ends when no monitor of this project is there
   assert.match(hook.stdout, new RegExp(`A credit host is running \\(pid ${pid}, version [\\d.]+, since [^)]+\\).*No monitor is there`));
   assert.match((await it.control('status')).stdout, new RegExp(`credit: {3}running \\(pid ${pid}`));
   await it.gone(pid, 'the end of the host', 30000);
-  assert.equal(stranger.isOpen(), false);
+  await waitFor(() => !stranger.isOpen(), { what: 'the end of the connection' }); // the close event can come after the pid is gone
 });
 
 test('`stop` ends a host that was left without a monitor, by the record and not by a signal', async (t) => {
