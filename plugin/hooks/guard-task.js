@@ -35,8 +35,11 @@ const main = () => {
     config = require('../monitor/lib/config').loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id });
     if (!config || config.taskCap.open === null || !isGuarded(config, event)) return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusalText() } }));
-  } catch (error) { logFailure(config, error); }
+  } catch (error) {
+    logFailure(config, error);
+    if (error && error.code === 'MODULE_NOT_FOUND') process.exitCode = 1; // a file of the plugin is gone: on-bash.sh says so
+  }
 };
 
 main();
-process.exitCode = 0;
+process.exitCode = process.exitCode || 0;

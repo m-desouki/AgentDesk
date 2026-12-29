@@ -1,0 +1,19 @@
+name: Report from the monitor
+description: Filled in by your AgentDesk monitor
+labels: [bug, from-monitor]
+body:
+  - type: markdown
+    attributes:
+      value: Your AgentDesk monitor filled this in. Read it, then press Create. The report is public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details from the monitor
+      description: "Version, system and diagnostics: numbers and task states, and error messages cleaned by the monitor."
+      render: text

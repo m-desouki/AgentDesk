@@ -208,6 +208,8 @@ const flockMech = (file) => {
   let why = '';
   const stop = () => {
     if (child && child.pid) { try { process.kill(child.pid, 'SIGKILL'); } catch { /* gone */ } }
+    // a helper that already got the lock left it to its `cat`, which ends only when our end of its stdin closes
+    child?.stdin?.destroy();
     child = null;
     if (out) { try { fs.rmSync(path.dirname(out), { recursive: true, force: true }); } catch { /* left in the temp folder */ } out = ''; }
   };
@@ -282,6 +284,76 @@ const orphanWait = (previous, { now, sleep, say, waitMs = ORPHAN_WAIT_MS, kill =
     : `machine lock: waited ${seconds}s for the test group ${previous.pgid} of ${who} to end`;
 };
 
+// A gate that waits for the first level has the next turn (TASK-630): agents' `npm test` runs one after another kept a gate off the
+// machine for over half an hour. While it waits it keeps <home>/locks/heavy.waiting-gate-<pid>.json fresh, and a 'test' run does not
+// try the lock while such a mark of a live gate is fresh. It also tries the system lock more often than the others do, so it gets the
+// next turn ahead of a run from a branch cut before the mark too. A mark that cannot be written (a sandbox) holds nobody back.
+const GATE_POLL_MS = 100;
+const BEAT_MS = 1000;
+const MARK_FRESH_MS = 30000; // a gate that stopped beating (stopped, or its pid is another process now) holds nobody back
+const MARK_NAME = /^heavy\.waiting-gate-\d+\.json$/;
+const markPath = (dir, pid = process.pid) => path.join(dir, `heavy.waiting-gate-${pid}.json`);
+const writeMark = (dir, value) => {
+  const temp = `${markPath(dir)}.tmp`;
+  try { fs.writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); fs.renameSync(temp, markPath(dir)); }
+  catch { try { fs.rmSync(temp, { force: true }); } catch { /* nothing to remove */ } }
+};
+const removeMark = (dir) => { try { fs.rmSync(markPath(dir), { force: true }); } catch { /* left; ignored once this pid ends */ } };
+// The gate that has waited longest, or null.
+const waitingGate = (dir, now = Date.now(), alive = pidAlive) => {
+  let names;
+  try { names = fs.readdirSync(dir).filter((name) => MARK_NAME.test(name)); } catch { return null; }
+  let first = null;
+  for (const name of names) {
+    try {
+      const file = path.join(dir, name);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > MAX_INFO_BYTES) continue;
+      const mark = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!trusted(mark, alive)) { if (Number.isInteger(mark.pid)) fs.rmSync(file, { force: true }); continue; }
+      if (!(now - Date.parse(mark.beatAt) < MARK_FRESH_MS)) continue;
+      if (!first || String(mark.at) < String(first.at)) first = mark;
+    } catch { /* gone meanwhile, or not a mark */ }
+  }
+  return first;
+};
+
+// The same mark for a gate that is not at the lock yet: it still waits for the load, and test runs taking the free lock one after
+// another meanwhile can keep the load up. beat() at least every MARK_FRESH_MS while it waits, drop() when the wait ends.
+const claimTurn = ({ info = {}, env = process.env, now = Date.now } = {}) => {
+  const nothing = { beat() {}, drop() {} };
+  if (env.AGENTDESK_MACHINE_LOCK === 'off') return nothing;
+  let dir;
+  try { dir = locksDir(env); } catch { return nothing; }
+  if (!prepare(dir, lockPath(dir, 0)).ok) return nothing;
+  let at = '';
+  return {
+    beat() {
+      const beatAt = new Date(now()).toISOString();
+      at = at || beatAt;
+      writeMark(dir, { pid: process.pid, project: info.project || '', task: info.task || '', lane: info.lane || '', kind: 'gate', at, beatAt });
+    },
+    drop() { if (at) removeMark(dir); at = ''; },
+  };
+};
+
+// Empties the holder file a dead gate left (lib/dead-gates.js, once its test group is gone). Only under the lock itself, so the
+// file of a run that took the lock meanwhile is never touched. Returns true when it emptied one.
+const clearDeadHolder = ({ pid, pgid }, env = process.env) => {
+  let cleared = false;
+  const dir = locksDir(env);
+  for (let level = 0; level < LEVELS; level += 1) {
+    const theirs = () => { const info = readInfo(dir, level); return Boolean(info) && info.pid === pid && info.pgid === pgid; };
+    if (!theirs()) continue;
+    let mech = makeMech(chooseMech(process.platform, env), { dir, level, file: lockPath(dir, level), info: {}, selfTested: { done: false } });
+    let got = mech.attempt();
+    if (got === 'fallback') { mech = makeMech('file', { dir, level, info: {} }); got = mech.attempt(); }
+    if (got === 'held' && theirs()) cleared = writeInfo(dir, level, {}) || cleared;
+    if (got === 'held') mech.release(); else mech.giveUp();
+  }
+  return cleared;
+};
+
 const selfTests = {};
 
 // One level of the lock: wait, then hold it or give up. Returns { state: 'held' | 'gave-up', ... }.
@@ -295,34 +367,49 @@ const takeLevel = (level, o) => {
   let used = 0;
   let last = started;
   let told = null;
-  for (;;) {
-    const got = mech.attempt();
-    if (got === 'held') break;
-    if (got === 'unusable') return { state: 'none', why: mech.why, waitedMs: o.now() - started, notes, level };
-    if (got === 'fallback') {
-      notes.push(`machine lock: ${mech.why}, so the file lock is used`);
-      mech = makeMech('file', { dir: o.dir, level, file, info: fileInfo });
-      continue;
+  const marks = level === 0 && o.kind === 'gate';
+  let beatAt = null;
+  try {
+    for (;;) {
+      const next = level === 0 && o.kind === 'test' ? waitingGate(o.dir, o.now(), o.alive) : null;
+      // flock's helper stays queued in the kernel and could take the lock while this run stands aside: it is ended
+      if (next) mech.giveUp();
+      const got = next ? 'busy' : mech.attempt();
+      if (got === 'held') break;
+      if (got === 'unusable') return { state: 'none', why: mech.why, waitedMs: o.now() - started, notes, level };
+      if (got === 'fallback') {
+        notes.push(`machine lock: ${mech.why}, so the file lock is used`);
+        mech = makeMech('file', { dir: o.dir, level, file, info: fileInfo });
+        continue;
+      }
+      if (marks && (beatAt === null || o.now() - beatAt >= BEAT_MS)) {
+        beatAt = o.now();
+        writeMark(o.dir, { pid: process.pid, project: fileInfo.project, task: fileInfo.task, lane: o.info.lane || '', kind: o.kind, at: new Date(started).toISOString(), beatAt: new Date(beatAt).toISOString() });
+      }
+      const holder = trusted(readInfo(o.dir, level), o.alive);
+      const key = `${holder ? `${holder.pid}:${holder.token}` : ''}${next ? `>${next.pid}` : ''}`;
+      if (told === null || key !== told) {
+        told = key;
+        if (holder && holder.mech && holder.mech !== mech.name) notes.push(`machine lock: the holder uses the ${holder.mech} lock and this run the ${mech.name} lock: they do not keep each other out`);
+        o.onWait(holderView(holder, o.now()), { level, next: holderView(next, o.now()) });
+      }
+      if (holder && pastCap(holder, o.now())) {
+        mech.giveUp();
+        return { state: 'gave-up', reason: 'past-cap', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
+      }
+      const at = o.now();
+      used += Math.min(at - last, 2 * o.pollMs);
+      last = at;
+      if (used >= o.budgetMs) {
+        mech.giveUp();
+        return { state: 'gave-up', reason: 'budget', holder: holderView(holder || next, o.now()), waitedMs: o.now() - started, notes, level };
+      }
+      // only the system lock is tried more often: a try of the file lock costs much more
+      const pollMs = marks && mech.name !== 'file' && mech.name !== 'flock' ? Math.min(o.pollMs, GATE_POLL_MS) : o.pollMs;
+      o.sleep(Math.min(pollMs, Math.max(1, o.budgetMs - used)));
     }
-    const holder = trusted(readInfo(o.dir, level), o.alive);
-    const key = holder ? `${holder.pid}:${holder.token}` : '';
-    if (told === null || key !== told) {
-      told = key;
-      if (holder && holder.mech && holder.mech !== mech.name) notes.push(`machine lock: the holder uses the ${holder.mech} lock and this run the ${mech.name} lock: they do not keep each other out`);
-      o.onWait(holderView(holder, o.now()), { level });
-    }
-    if (holder && pastCap(holder, o.now())) {
-      mech.giveUp();
-      return { state: 'gave-up', reason: 'past-cap', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
-    }
-    const at = o.now();
-    used += Math.min(at - last, 2 * o.pollMs);
-    last = at;
-    if (used >= o.budgetMs) {
-      mech.giveUp();
-      return { state: 'gave-up', reason: 'budget', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
-    }
-    o.sleep(Math.min(o.pollMs, Math.max(1, o.budgetMs - used)));
+  } finally {
+    if (marks && beatAt !== null) removeMark(o.dir);
   }
   const previous = readInfo(o.dir, level);
   const at = new Date(o.now()).toISOString();
@@ -429,4 +516,4 @@ const take = ({
   };
 };
 
-module.exports = { take, ensureFile, homeNote, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };
+module.exports = { take, claimTurn, ensureFile, homeNote, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, clearDeadHolder, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };

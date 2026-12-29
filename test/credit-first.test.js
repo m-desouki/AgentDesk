@@ -10,6 +10,8 @@ const { makeProject, projectEnv, readJson, tmpDir, PLUGIN_DIR } = require('./hel
 const { subTagOf, isExempt, askCredit, canTakeTask, creditFirstRefusal } = require('../plugin/monitor/lib/credit-first');
 const { changeCredit, creditFile } = require('../plugin/monitor/lib/credit-spend');
 const { isCreditNext } = require('../plugin/monitor/lib/scheduler/credit-share');
+const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
+const { newOn } = require('./support/credit-work');
 
 // What a server of this version says of a credit that takes a task now.
 const READY = Object.freeze({ isReady: true, isPaused: false, service: null, claude: true, source: 'credit', isCreditNext: true, leftUsd: 12, minReserveUsd: 1, atOnce: 2, results: 0, maxResults: 6, runs: [] });
@@ -135,13 +137,15 @@ const fakeServer = async (t, { rootOf, credit, delayMs = 0, status = 200 }) => {
 };
 
 // A project with its own home, credit on with credit first, and the server of `answer` on its port.
-const setup = async (t, { credit = ready(), source = 'credit', enabled = true, delayMs = 0, root: otherRoot = '', status = 200 } = {}) => {
+const setup = async (t, { credit = ready(), source = 'credit', enabled = true, delayMs = 0, root: otherRoot = '', status = 200, started = false } = {}) => {
   const home = path.join(tmpDir('credit-first-home-'), 'desk');
   const env = { AGENTDESK_HOME: home };
   const holder = { root: '' };
   const port = await fakeServer(t, { rootOf: () => otherRoot || holder.root, credit, delayMs, status });
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - Filter.md': '---\nid: TASK-9\ntitle: Filter\nstatus: To Do\nlabels: []\ndependencies: []\n---\n' } });
   holder.root = project.root;
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  if (started) fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n', { mode: 0o600 });
   t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
   // never the owner's record: the file must be in the scratch home
   assert.ok(creditFile(project.root, env).startsWith(`${home}${path.sep}`), 'the credit record is in the test\'s own home');
@@ -182,6 +186,27 @@ test('the hook lets [sub: reason] start; the tag leaves the note and the reason 
   const [row] = Object.values(readJson(path.join(project.stateDir, 'agents.json')));
   assert.equal(row.creditReason, 'needs npm test and a browser', 'kept on the agent\'s row');
   assert.equal(row.note, 'TASK-9 build the filter');
+});
+
+test('what the real service says passes the host filter with every field "credit first" reads', async (t) => {
+  const { service } = await newOn(t, { tasks: [] });
+  const said = JSON.parse(JSON.stringify(await service.state())); // as it comes over the host's socket
+  const clean = fromHost({ worktreesDir: '/wt', reviewsFile: '/state/reviews.json' }).state(said);
+  for (const field of ['isReady', 'isPaused', 'service', 'claude', 'source', 'isCreditNext', 'leftUsd', 'minReserveUsd', 'atOnce', 'results', 'maxResults', 'runs', 'lostAt']) {
+    assert.ok(Object.hasOwn(clean, field), `${field} is left out`);
+    assert.deepEqual(clean[field], said[field], field);
+  }
+  assert.equal(canTakeTask(clean), true);
+});
+
+test('the hook says when a first build starts on a task without credit-ok while the credit is on', async (t) => {
+  const note = /Console credit is on, and TASK-9 has no credit-ok label/;
+  const { start } = await setup(t, { credit: ready({ isReady: false }), started: true }); // not refused, so the note can be seen
+  assert.match(await start({ description: 'TASK-9 build the filter' }), note);
+  assert.doesNotMatch(await start({ description: 'TASK-9 build [sub: needs the tests]' }), note, 'the reason is given');
+  assert.doesNotMatch(await start({ description: 'TASK-9 [review] the diff' }), note, 'not a build');
+  const off = await setup(t, { enabled: false, started: true });
+  assert.doesNotMatch(await off.start({ description: 'TASK-9 build the filter' }), note, 'the credit is off');
 });
 
 test('the hook refuses a bad reason and says why', async (t) => {

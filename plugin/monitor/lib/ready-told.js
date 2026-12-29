@@ -1,9 +1,10 @@
-// What the record of ready tasks (lib/scheduler/ready-watch.js) says to the coordinator and to the page. A task is told once per
-// readiness, by whoever comes first: the button watcher or the prompt hook (<state>/ready-told.json: { "TASK-9": { from, at } }).
+// What the record of ready tasks (lib/scheduler/ready-watch.js) says to the coordinator and to the page. A task is told, and again every
+// IDLE_MS while it stays unstarted, by whoever comes first: the button watcher or the prompt hook
+// (<state>/ready-told.json: { "TASK-9": { from, at } }).
 // No more are named than agents could start, the closest to done first: one told and not yet started keeps its place for IDLE_MS.
 //   told after GRACE_MS  a task that became ready by the end of its last dependency or recorded wait
 //   told after IDLE_MS   any other ready task
-// Both times count only while an agent place is free, the load is not in danger and nobody touched the task. Before anything is said, the server
+// Both times count only while an agent place is free and the load is not in danger. Before anything is said, the server
 // is asked for a pass of its own (askPass), so a pause, a hold or a full house of a moment ago counts. Nothing is told while the owner
 // paused the work, or from a record the server has not written for FRESH_MS.
 const http = require('http');
@@ -16,7 +17,7 @@ const { sameTask } = require('./task-id');
 const FILE = 'ready-tasks.json';
 const TOLD_FILE = 'ready-told.json';
 const GRACE_MS = 3 * 60 * 1000;
-const IDLE_MS = 30 * 60 * 1000;
+const IDLE_MS = 5 * 60 * 1000;
 const PASS_MS = 4000;
 const RETRY_MS = 6000;
 const MAX_RETRY_MS = 60 * 1000;
@@ -42,8 +43,9 @@ const dueReady = (stateDir, now = Date.now()) => {
   const told = readStateJsonOr(path.join(stateDir, TOLD_FILE), {}) || {};
   const entries = Object.entries(ledger.tasks || {}).filter(([id, entry]) => TASK_ID.test(id) && entry && entry.since);
   const isTold = ([id, entry]) => told[id]?.from === entry.from;
-  const taken = entries.filter((one) => isTold(one) && now - Date.parse(told[one[0]].at) < IDLE_MS).length;
-  const due = entries.filter((one) => !isTold(one) && !one[1].quiet && now - Date.parse(one[1].freeSince || '') >= (one[1].line ? GRACE_MS : IDLE_MS));
+  const isFresh = (one) => isTold(one) && now - Date.parse(told[one[0]].at) < IDLE_MS;
+  const taken = entries.filter(isFresh).length;
+  const due = entries.filter((one) => !isFresh(one) && !one[1].quiet && now - Date.parse(one[1].freeSince || '') >= (one[1].line ? GRACE_MS : IDLE_MS));
   return due.sort((a, b) => (a[1].rank ?? 0) - (b[1].rank ?? 0)).slice(0, Math.max(0, (ledger.places ?? 1) - taken));
 };
 
@@ -57,7 +59,7 @@ const askPass = (stateDir, port) => new Promise((resolve) => {
   request.on('error', () => resolve(false));
 });
 
-// [{ id, ended }]: the ready tasks that are due, marked told. ended: its dependency or wait ended (else: ready a long while).
+// [{ id, ended }]: the ready tasks that are due, marked told. ended: its dependency or wait ended, said the first time (else: still unstarted).
 const takeReady = (stateDir, now = Date.now()) => {
   const ledger = readyLedger(stateDir);
   const toldFile = path.join(stateDir, TOLD_FILE);
@@ -70,9 +72,10 @@ const takeReady = (stateDir, now = Date.now()) => {
   updateJson(toldFile, (stored) => {
     for (const id of Object.keys(stored)) if (!(ledger.tasks || {})[id]?.from) delete stored[id];
     for (const [id, entry] of due) {
-      if (stored[id]?.from === entry.from) continue;
+      const before = stored[id]?.from === entry.from ? stored[id] : null;
+      if (before && now - Date.parse(before.at) < IDLE_MS) continue;
       stored[id] = { from: entry.from, at: new Date(now).toISOString() };
-      if (!isStarted(id, entry)) given.push({ id, ended: Boolean(entry.line) });
+      if (!isStarted(id, entry)) given.push({ id, ended: !before && Boolean(entry.line) });
     }
     return stored;
   }, {}, { onCorrupt: 'reset' });

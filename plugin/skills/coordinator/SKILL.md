@@ -33,7 +33,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - Read `next` before dispatching and after each hand-back: ready tasks (closest to done first), what waits on what, the room. It suggests, you decide; when you know better, fix the task's dependencies, labels or priority.
 - Desktop app (`preview_start` exists): open the page once in the browser pane, starting no server, unless the config has `"openInBrowser": false`. Terminal: give the URL.
 - After sleep or a restart, check which agents are alive before dispatching again.
-- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting, or a task becomes ready (`READY`). Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
+- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting, a task becomes ready (`READY`), or the running work changes (`WORK`). Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
 
 ## Starting work
 - Start a recorded task as soon as nothing blocks it and there is room; do not wait to be told, unless CLAUDE.md says to.
@@ -66,7 +66,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
 
 ## Agents
 - Description: `TASK-9 [~40m] fix the filter`: id first, expected minutes. Several tasks: all ids first (`TASK-9, TASK-10 …`); an id in brackets or in passing is not linked. When the first word misleads, tag `[review]`, `[plan]`, `[exec]` or `[research]`.
-- Use `monitor_agent` only for what hooks cannot know: an added task (`addTask`), failed, stopped, wrong task. `monitor_progress` sets `waitingOn` or `expectedMinutes`. A task that waits on something that is no task (a release, checks, a review, a usage limit reset): record why with `monitor_task_wait` (`task`, `on`, a short `why`), not in a note; it ends by itself once the evidence is there.
+- Use `monitor_agent` only for what hooks cannot know: an added task (`addTask`), failed, stopped, wrong task. `monitor_progress` sets `waitingOn` or `expectedMinutes`. A task that waits on something that is no task (a release, checks, a review, a usage limit reset): record why with `monitor_task_wait` (`task`, `on`, a short `why`), not in a note; it ends by itself once the evidence is there. A step of the owner's with no card: `on: owner`, so the task leaves «Ready now»; end it with `clear` once they have done it.
 - Every brief holds:
   - goal, the owner's words, limits, when done;
   - progress at milestones with `monitor_progress` and the appended row key;
@@ -96,7 +96,7 @@ Pass `model` on every launch, chosen before handing out, also by message. Nothin
 
 ## Pipeline
 agent → reviewer → task gate → merge → MAIN gate → deploy.
-- A review covers use: run the changed part as the owner would, compare with the real state, check the docs; UI in a browser.
+- A review covers use: run the changed part as the owner would, compare with the real state, check the docs (where the project writes them at release, check the note that says what they must say); UI in a browser.
 - A gate is heavy. Before starting one, read `room.load` and the steps of the working agents. While the load is high, or an agent runs a full test suite or a browser, the gate waits: record it with `monitor_task_wait` (`on: checks`), unless the owner asked for it now. Every gate on this machine, task or MAIN, also waits by itself while the 1-minute load is above the core count, with no time limit (unless `AGENTDESK_GATE_LOAD_WAIT_S` sets one), and after 30 minutes opens one card asking whether it starts now; a task gate waits out a load in danger whatever the answer.
 - `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once, except the one below. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate: if the stream ends while the last step is `waiting-for-machine-lock` (another project's heavy run holds the machine), start the stream again. No outer `timeout` around a gate or an agent's `npm test`, in your commands or a brief: the gate has `gate.timeoutSeconds` and AgentDesk's `npm test` its own limit, both counted from when the tests start, not from the wait before.
 - A `GATE-FAIL` on a time limit while the load was high (the gate prints `load wait:`) is no result: rerun once when the load is down, and only then hand the failure on.
@@ -111,7 +111,9 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - Before asking the owner to try something, an agent tries it.
 - A choice: `monitor_decision_create` with summary, options and effects (set each option's `kind`: `yes` picks a way to settle it, keeping a thing as it is included; `no` only refuses the whole matter; `later` puts it off), recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.
 - Never offer on a card to start a task that waits on one an agent is working on: record the wait and say so (the card is refused; `startsNothing: true` when no option starts work). A build or fix launch on it is refused too: wait, or on the owner's words take the link the refusal names off first.
-- One matter per card, plain words: what happened, what each option changes, what disappears, your recommendation; different-looking options each get a picture, attached in the card's `pictures` (no separate step card for it). An optional offer is a card titled optional.
+- One matter per card, plain words: what happened, what each option changes, what disappears, your recommendation. An optional offer is a card titled optional.
+- One mockup per card: a decision card holds at most one visual proposal. Several improvements, or several ways to do one change, each get a card of their own, opened one at a time: the next one only after the owner answered the last.
+- A before/after comparison is always one picture: before and after side by side, each half labelled, never two separate files. Every mockup brief asks for it.
 - A rejection ends the matter until the owner asks again in words; `ownerAsked` then holds those words, never yours.
 - Removing something the owner sees or uses is asked as its own question and named in `removes`; the default is to keep. An acceptance covers only what the title and that line say.
 - After a click, do the work; do not ask again in chat unless it needs typed words. To ask again, open a new card.
@@ -131,6 +133,14 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server if it is down ("runs but cannot be reached": a `BLOCKED` line follows). The line comes again with its verdict.
 - `BLOCKED`: the watcher cannot reach the monitor from the sandbox; run the same command again outside the sandbox. BLOCKED outside too: do not rerun it, tell the user.
 - `READY` lines: not a click, nothing to pick or close. Re-arm, then start those tasks or record what holds each one.
+- `WORK` lines: not a click, nothing to pick or close; a change in the running work, also work the server runs (batches, gates) and other sessions' or the credit's agents. Re-arm, read the last line `WORK now` (what runs and what is ready at this moment; trust it over older lines), then act per kind:
+  - `batch-start` / `gate-start`: check it started right (the tasks, tips and lane it names; a reviewed branch named under "not in it" and why). Nothing to start unless something is wrong.
+  - `batch-end`, `gate-end`, `gate-fail`: read the result; start a fix for what failed, close what merged, fill the freed places.
+  - `left-out`: start an agent that merges main into that branch (the line names it; `monitor_status` lists it under `leftOut`), then the branch goes to review and gate again.
+  - `agent-end` (another session or the Console credit): handle its result as for your own agents.
+  - `wait-stale`: look, then clear the wait (`monitor_task_wait` with clear) or record what really holds the task. `on: checks` is refused while no gate or batch holds or queues the task.
+  - `idle`: work is ready and nothing runs: start it, or record what holds each item.
+  - `WORK info …` and `WORK settled …` need nothing; `WORK folded …` says the hourly cap was reached (only urgent kinds wake until it lifts).
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back

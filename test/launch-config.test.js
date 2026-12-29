@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, projectEnv, runScript } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, projectEnv, runScript, freshPort } = require('./helpers');
 const { ensureLaunchEntry, findLaunchEntry } = require('../plugin/monitor/lib/launch-config');
 
 const launchFile = (root) => path.join(root, '.claude', 'launch.json');
@@ -93,11 +92,10 @@ test('launch.json: a file that is not valid, or not the expected shape, is left 
   }
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('init adds the entry; "openInBrowser": false keeps the session note and the entry out', async () => {
   const root = path.join(tmpDir(), 'demo'); // init looks at the neighbour folders: other tests' projects must not be among them
   fs.mkdirSync(root);
-  const port = await freePort();
+  const port = freshPort();
   const made = runScript({ root }, CLI_FILE, ['init', '--name', 'demo', '--port', String(port)]);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stdout, /browser pane: added the "monitor" entry/);
@@ -112,4 +110,20 @@ test('init adds the entry; "openInBrowser": false keeps the session note and the
   const off = makeProject({ config: { port, openInBrowser: false } });
   assert.equal(/browser pane/.test(JSON.stringify(hook(off))), false);
   assert.equal(projectEnv(off).MONITOR_CONFIG, undefined);
+});
+
+test('launch.json: the layout the user wrote is kept: only the entry is put in or changed', () => {
+  const cases = [
+    ['{"version":"0.0.1","configurations":[{"name":"web","port":3000}]}\n', '{"version":"0.0.1","configurations":[{"name":"web","port":3000},{"name":"monitor","url":"http://127.0.0.1:6400","port":6400}]}\n'],
+    ['{\r\n\t"configurations": [\r\n\t\t{ "name": "web", "runtimeArgs": ["a", "b"] }\r\n\t]\r\n}', '{\r\n\t"configurations": [\r\n\t\t{ "name": "web", "runtimeArgs": ["a", "b"] },\r\n\t\t{ "name": "monitor", "url": "http://127.0.0.1:6400", "port": 6400 }\r\n\t]\r\n}'],
+    ['{\n    "configurations": []\n}\n', '{\n    "configurations": [\n        {\n            "name": "monitor",\n            "url": "http://127.0.0.1:6400",\n            "port": 6400\n        }\n    ]\n}\n'],
+  ];
+  for (const [before, after] of cases) {
+    const root = tmpDir();
+    writeLaunch(root, before);
+    ensureLaunchEntry({ root, port: 6400 });
+    assert.equal(fs.readFileSync(launchFile(root), 'utf8'), after);
+    ensureLaunchEntry({ root, port: 6401, usedPort: 6400 });
+    assert.equal(fs.readFileSync(launchFile(root), 'utf8'), after.replaceAll('6400', '6401'));
+  }
 });

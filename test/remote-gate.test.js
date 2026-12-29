@@ -420,7 +420,7 @@ test('start warns when git does not ignore the state folder, which holds the rem
   assert.equal(stateNotIgnored({ ...config, stateDir: path.join(path.dirname(project.root), 'elsewhere') }), '', 'outside the repository');
   const plain = makeProject();
   assert.equal(stateNotIgnored({ repo: plain.root, stateDir: plain.stateDir }), '', 'no repository: git cannot tell');
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'control.js'), 'utf8'), /const notIgnored = stateNotIgnored\(config\);\n\s+if \(notIgnored\) console\.error\(notIgnored\);/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'control.js'), 'utf8'), /const notIgnored = stateNotIgnored\(config\);\n\s+if \(notIgnored\) \{ if \(isFirstWarning\(config\.stateDir\)\) console\.error\(notIgnored\); \}\n\s+else forgetWarning\(config\.stateDir\);/);
 });
 
 test('gate.sh\'s info/attributes line makes a checkout as big as its blobs, whatever the commit\'s own .gitattributes say', () => {

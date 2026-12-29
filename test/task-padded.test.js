@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { CLI_FILE, makeStartedProject, readJson, runScript, startScript, waitFor } = require('./helpers');
+const { CLI_FILE, makeStartedProject, readJson, runScript, startScript, waitFor, freshPort } = require('./helpers');
 const { overlapRefusal, startOverlap } = require('../plugin/monitor/lib/start-overlap');
 const { waitsIn, splitWaits, forgetEnded } = require('../plugin/monitor/lib/task-waits');
 
@@ -96,7 +95,7 @@ test('of two entries for one task, TASK-2 and TASK-002, the one set last is the 
 });
 
 test('the page joins rows and waits to their task however the number is written', async (t) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const now = new Date().toISOString();
   const fresh = { startedAt: now, updatedAt: now, recordedBy: 'hook' };
   const project = projectOf({

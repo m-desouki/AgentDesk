@@ -7,6 +7,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { PLUGIN_DIR, git, makeStartedProject, projectEnv, readJson } = require('./helpers');
 const { claimsIn, mismatchOf, SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
+const { changeCredit } = require('../plugin/monitor/lib/credit-spend');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -65,6 +66,17 @@ test('the snapshot names tasks in progress, agents, the last gate and the credit
   const said = snapshotAt(project);
   assert.match(said, /^AgentDesk record now: In Progress: TASK-5, TASK-6, TASK-10, TASK-11, TASK-12 \+27 more\. Agents working: 12 \(TASK-10, .* \+7 more\)\. Last gate: TASK-6 passed 1[23] min ago\. Console credit: off\.$/);
   assert.ok(said.length < 400, String(said.length));
+});
+
+test('with the credit on, the snapshot tells the free places and the open tasks without credit-ok', () => {
+  const project = makeProject();
+  writeTask(project, 'TASK-7', 'To Do');
+  writeTask(project, 'TASK-8', 'To Do');
+  // the credit record of the test's own home: the same environment the hook gets
+  const { AGENTDESK_HOME } = projectEnv(project);
+  assert.ok(AGENTDESK_HOME, 'never the owner\'s record');
+  changeCredit(project.root, { enabled: true }, { AGENTDESK_HOME });
+  assert.match(snapshotAt(project), /Console credit: on, \$10\.00 left, 3 of 3 places free, 2 open tasks without credit-ok\.$/);
 });
 
 test('no snapshot: nothing under way, a background result, or the reminders turned off', () => {

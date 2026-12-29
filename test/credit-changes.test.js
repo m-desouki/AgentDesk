@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, sleep, PLUGIN_DIR } = require('./helpers');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, sleep, PLUGIN_DIR, freshPort } = require('./helpers');
 const { makeTools } = require('./support/credit-tools');
 const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('../plugin/monitor/lib/credit-changes');
 const spend = require('../plugin/monitor/lib/credit-spend');
@@ -88,9 +87,8 @@ test('a higher limit starts the task that only the limit held, by itself', async
   await waitFor(() => made.started().includes('TASK-1'), { what: 'the task' });
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const startServer = async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port } }); const tools = makeTools(tmpDir());
   const env = { ...homeEnv(), NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${path.join(__dirname, 'support', 'credit-tools.js')}`, CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan: 'done' }) };
   const server = startScript(project, 'server.js', [], { env });

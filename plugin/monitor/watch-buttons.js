@@ -10,6 +10,11 @@
 //
 // A task that became ready ends the wait too, with a READY line (lib/ready-told.js; off with "readyReminder": false).
 //
+// A change in the running work ends it too (TASK-637, lib/work-told.js; off with "workWake": false): a batch the server started or ended,
+// a branch a batch left out, a gate that started or ended, an agent of another session or of the Console credit that ended, a recorded wait
+// that holds no more, ready work while nothing runs. `WORK <kind> …` lines, then `WORK now …` (what is true now). Those that came while no
+// watcher ran are printed at the start, and end the wait at once.
+//
 // A changed setting also ends the wait: a pause that was lifted would otherwise reach an idle session only at the owner's next message.
 // It needs no answer. One made after the last watcher ended and before this one started is printed at the start.
 //
@@ -30,6 +35,7 @@
 //        once no other change of the same setting came for 3 seconds: several quick ones are one line
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
 //   READY <task ids and why> …                                     not a click: tasks that can start and nobody is on; nothing to close
+//   WORK <kind> <text> / WORK info|settled|folded … / WORK now …     not a click: a change in the running work (lib/work-told.js); nothing to close
 //   BLOCKED the watcher cannot reach the monitor server … (why): …   the server runs but this command cannot reach it (a Linux command
 //                                                                  sandbox has its own network): the watcher ends with exit 3 (lib/watch-blocked.js)
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
@@ -51,6 +57,7 @@ const { BLOCKED_EXIT, BLOCKED_AFTER_MS, blockedWhy, blockedLine, explainUnreacha
 const { isBeingWritten } = require('./lib/requests');
 const { dueReady, tellReady, readyText } = require('./lib/ready-told');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
+const { createWorkTail } = require('./lib/work-told');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
 const POLL_MS = Number(process.env.MONITOR_WATCH_POLL_MS) || 2000; // the variable: tests
@@ -59,6 +66,8 @@ const SELF_APPLIED = /^((un)?defer_(decision|user_action|task|suggestion)|dismis
 const ONCE = process.argv.slice(2).includes('--once');
 const BATCH_SETTLE_MS = Number(process.env.MONITOR_WATCH_SETTLE_MS) || 3000; // the variable: tests
 const BLOCKED_MS = Number(process.env.MONITOR_WATCH_BLOCKED_MS) || BLOCKED_AFTER_MS; // the variable: tests
+// a batch end, the branches it left out and the tasks it freed land within seconds: one wake for all of them
+const WORK_SETTLE_MS = Number(process.env.MONITOR_WATCH_WORK_SETTLE_MS) || 20 * 1000; // the variable: tests
 
 // Only the bytes added since the last look are read and parsed. A file that was replaced or shortened (old lines archived)
 // is read again from the start; requests already printed stay printed once (`seen`).
@@ -191,11 +200,13 @@ const isReadyDue = () => config.readyReminder.enabled && dueReady(config.stateDi
 const heartbeat = require('./lib/watcher-heartbeat');
 const startedAt = new Date().toISOString();
 const lastWatchedAt = heartbeat.lastSeenAt(config.stateDir) ?? Infinity; // no watcher before this one: the session reads the settings from monitor_status
+const work = createWorkTail({ stateDir: config.stateDir, port: config.port, enabled: config.workWake.enabled, maxPerHour: config.workWake.maxPerHour, since: lastWatchedAt });
+const lookWork = () => work.look().catch(() => 0);
 let lastBeat = 0;
 const beatNow = () => {
   if (Date.now() - lastBeat < heartbeat.HEARTBEAT_EVERY_MS) return;
   lastBeat = Date.now();
-  try { heartbeat.beat(config.stateDir, { startedAt, sandbox: Boolean(process.env.SANDBOX_RUNTIME) }); } catch { /* the state folder is unwritable for a moment */ }
+  try { heartbeat.beat(config.stateDir, { startedAt, sandbox: Boolean(process.env.SANDBOX_RUNTIME), session: process.env.CLAUDE_CODE_SESSION_ID }); } catch { /* the state folder is unwritable for a moment */ }
 };
 // the heartbeat goes first, then the signal is raised again: the process still ends by that signal, as before
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => { heartbeat.clear(config.stateDir); process.kill(process.pid, signal); });
@@ -204,7 +215,7 @@ process.on('exit', () => heartbeat.markExited(config.stateDir, { blocked: Boolea
 
 const stream = async () => {
   await probeReach().catch(() => {});
-  const tick = (label) => (blocked ? look(label).catch(() => {}) : look(label).then(announceReady).catch(() => {}));
+  const tick = (label) => (blocked ? look(label).catch(() => {}) : look(label).then(announceReady).then(lookWork).catch(() => {}));
   let timer = null;
   const stopIfBlocked = () => { if (!blocked) return; clearInterval(timer); timer = null; sayBlocked(); };
   tick('OPEN').finally(() => {
@@ -219,18 +230,24 @@ const waitForBatch = async () => {
   await probeReach().catch(() => {});
   let clicks = await look('OPEN').catch(() => 0); // when BLOCKED already: its clicks are shown as UNCHECKED first
   if (blocked) return sayBlocked();
+  await lookWork(); // what changed while no watcher ran (the coordinator was in a turn): printed now, and it ends the wait at once
   const timer = setInterval(beatNow, POLL_MS);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let wokeByWork = false;
   for (;;) {
     let hasWaited = false;
-    while (!clicks && !blocked && !isReadyDue()) { await sleep(POLL_MS); clicks = await look('NEW').catch(() => 0); hasWaited = true; }
+    while (!clicks && !blocked && !isReadyDue() && !work.hasAct()) { await sleep(POLL_MS); clicks = await look('NEW').catch(() => 0); await lookWork(); hasWaited = true; }
     if (blocked) { clearInterval(timer); return sayBlocked(); }
-    if (hasWaited) await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
+    // the owner often clicks a few cards in a row, and a batch end comes with what it freed: one wake-up for all of them
+    if (hasWaited) await sleep(work.hasAct() && !clicks ? WORK_SETTLE_MS : BATCH_SETTLE_MS);
     const late = await look('NEW', { isLast: true }).catch(() => 0); // what was still settling too: the next watcher takes everything before this end as said
-    if (await announceReady() + clicks + late) break;
+    await lookWork();
+    wokeByWork = work.hasAct();
+    if (await announceReady() + clicks + late + (wokeByWork ? 1 : 0)) break;
     await sleep(POLL_MS); // what looked due is not, as the server sees it now: keep waiting
   }
   clearInterval(timer);
+  await work.finish({ wokeByWork }).catch(() => {});
   process.exitCode = 0;
 };
 

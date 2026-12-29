@@ -30,11 +30,30 @@ field model; model=$value
 field session_id; session=$value
 case "$1" in start) mark=+ ;; fail) mark=f ;; *) mark=- ;; esac
 
+# an agent with no trail while the existing work is not recorded (<state>/takeover.json, lib/takeover.js) ran before the monitor was set up:
+# node records it. A marker seen on the way is only remembered: a trail may be in a folder looked at later (a bound monitor's). The marker is
+# read with the shell alone
+pending=
+unrecorded() {
+  [ "$mark" = + ] && [ -z "$pending" ] && [ -f "$1/takeover.json" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *'"pending"'*) pending=1 ;; esac
+    line=
+  done < "$1/takeover.json"
+}
+# no trail anywhere: node, once, when a marker was seen (an event with no agent type is no agent's, as for hooks/record-agent.js)
+finish() {
+  field agent_type
+  [ -z "$pending" ] || [ -z "$value" ] || printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js" seen 2>&3
+  exit 0
+}
+
 # a state folder: when the trail is in it, the line is written and the hook is done
 try() {
   trail="$1/run/agents/$id"
   # never through a link: the recorder makes none, so one that is there came with the repository
-  [ -f "$trail.log" ] && [ ! -L "$trail.log" ] || return 0
+  [ ! -L "$trail.log" ] || return 0
+  [ -f "$trail.log" ] || { unrecorded "$1"; return 0; }
   printf '%s %s %s\n' "$mark" "$tool" "$model" >> "$trail.log"
   if [ -f "$trail.wake" ]; then printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js" seen 2>&3
   elif [ "$mark" = + ] && [ -f "$trail.unsure" ]; then
@@ -81,11 +100,11 @@ look "$CLAUDE_PROJECT_DIR"
 [ "$PWD" = "$CLAUDE_PROJECT_DIR" ] || look "$PWD"
 
 # a session bound to another project's monitor (lib/session-binding.js), now or when this agent started
-case "$session" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
+case "$session" in ''|*[!A-Za-z0-9_-]*) finish ;; esac
 binding="${AGENTDESK_HOME:-$HOME/.agentdesk}/sessions/$session.json"
 if [ -f "$binding" ]; then
   while IFS= read -r bound; do
     case "$bound" in *'/.claude/monitor.json"'*) bound=${bound%/.claude/monitor.json\"*}; bound=${bound##*\"}; [ -f "$bound/.claude/monitor.json" ] && project "$bound" ;; esac
   done < "$binding"
 fi
-exit 0
+finish

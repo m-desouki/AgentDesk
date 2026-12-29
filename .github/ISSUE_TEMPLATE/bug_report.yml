@@ -55,5 +55,5 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: "Optional, and it often saves a round of questions. In the monitor's report window press Show under Diagnostics, or run the command that `/agentdesk:status` prints, with `diagnostics` in place of `<command>`. The task rows hold numbers and states only; read the error messages before you paste. When the page and the session both fail, see [Diagnostics in the guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#diagnostics)."
+      description: "Optional, and it often saves a round of questions. A report sent from the monitor's report window has them already. Otherwise run the command that `/agentdesk:status` prints, with `diagnostics` in place of `<command>`. The task rows hold numbers and states only; read the error messages before you paste. When the page and the session both fail, see [Diagnostics in the guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#diagnostics)."
       render: text

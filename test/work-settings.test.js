@@ -2,14 +2,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR, freshPort } = require('./helpers');
 const { pushGuard } = require('../plugin/monitor/push-guard');
+const { fileOf } = require('../plugin/monitor/lib/agent-beat');
 const { DEFAULTS, changeOf, refusalOf, BLOCK_HELD, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const newHome = (t) => { const parent = tmpDir('agentdesk-settings-'); t.after(() => { try { fs.chmodSync(path.join(parent, 'desk'), 0o700); } catch { /* not made */ } fs.rmSync(parent, { recursive: true, force: true }); }); return path.join(parent, 'desk'); };
 const isRoot = Boolean(process.getuid) && process.getuid() === 0;
 
@@ -159,7 +158,7 @@ test('only the listed values are a change', () => {
 
 test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
   const at = (name, extra) => ({ name, active: true, ...extra });
-  const workers = [at('exec-1'), at('rev-1', { role: 'reviewer' }), at('side', { sideOf: 'exec-1' }), at('job-gate-1', { kind: 'job' }), at('deploy-1'), at('gate-wait'), at('task/TASK-3', { fromWorktree: true }), at('exec-2', { active: false })];
+  const workers = [at('exec-1'), at('rev-1', { role: 'reviewer' }), at('side', { sideOf: 'exec-1' }), at('job-gate-1', { kind: 'job' }), at('deploy-1'), at('gate-wait'), at('task/TASK-3', { fromWorktree: true }), at('exec-2', { active: false }), at('exec-3', { handedBack: true })];
   assert.equal(countAgents(workers), 3);
   assert.equal(countAgents(undefined), 0);
   assert.deepEqual(workFacts({ ...DEFAULTS }, 1), { agents: '1 working; parallel work is off, one task after another (the default)' });
@@ -169,7 +168,7 @@ test('what counts: every agent at work, not background jobs, gates or a worktree
 });
 
 const startServer = async (t, { config = {} } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, ...config } });
   const env = { AGENTDESK_HOME: newHome(t) };
   const server = startScript(project, 'server.js', [], { env });
@@ -185,6 +184,24 @@ const startServer = async (t, { config = {} } = {}) => {
   const rows = () => { try { return fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
   return { project, env, server, base, post, get, rows };
 };
+
+test('the server: an agent that handed its report back and only waits on its background command keeps its row and is not counted', async (t) => {
+  const { project, get } = await startServer(t);
+  const at = new Date().toISOString();
+  const row = (id, agentId) => ({ id, role: 'executor', status: 'working', task: '', note: id, startedAt: at, updatedAt: at, agentId, waitingBackground: 1, recordedBy: 'hook' });
+  const trail = (agentId, lines) => { const file = fileOf(project.stateDir, agentId); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${lines}\n`); };
+  trail('agent-done01', 'j bjob1\n+ SubagentHandback m\n- SubagentHandback m\n=');
+  trail('agent-wait01', 'j bjob2\n+ Bash m\n- Bash m\n=');
+  trail('agent-woke01', 'j bjob3\n+ SubagentHandback m\n- SubagentHandback m\n=\n+ Bash m'); // at work again, before the sweep says so
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ handed: row('handed', 'agent-done01'), waits: row('waits', 'agent-wait01'), woke: row('woke', 'agent-woke01') }));
+  await waitFor(async () => (await get('/api/state')).workers.length === 3, { what: 'the two rows', timeoutMs: 15000 });
+  const state = await get('/api/state');
+  const facts = (list, key) => Object.fromEntries(list.map((a) => [a[key], [Boolean(a.handedBack), Boolean(a.active ?? a.live)]]));
+  assert.deepEqual(facts(state.workers, 'name'), { handed: [true, true], waits: [false, true], woke: [false, true] });
+  assert.deepEqual(facts(state.pipeline.loose, 'id'), { handed: [true, true], waits: [false, true], woke: [false, true] });
+  assert.equal(state.work.running, 2);
+});
 
 test('the server: takes the listed values only, with the checks of every click, applies them at once, and tells the page and the coordinator', async (t) => {
   const { env, base, post, get, rows } = await startServer(t);

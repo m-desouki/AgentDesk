@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync, execFile } = require('child_process');
-const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR } = require('./helpers');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR, freshPort } = require('./helpers');
 const { pidAlive } = require('../plugin/monitor/lib/pid-alive');
 const { makeTools } = require('./support/credit-tools');
 const { KEY, homeEnv, macKey, refused, newRun, newService, newOn } = require('./support/credit-work');
@@ -343,12 +343,11 @@ test('the key goes only to the process of the run and to those below it', async 
 // A process with a connection to the port from 127.0.0.1:<from>, as the helper has while the server looks whose it is.
 const holder = (t, port, from) => { const child = spawn(process.execPath, ['-e', `const c = require('net').connect({ host: '127.0.0.1', port: ${port}, localAddress: '127.0.0.1', localPort: ${from} }, () => console.log('on')); c.on('error', () => {}).resume(); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'ignore'] }); t.after(() => child.kill('SIGKILL')); return child; };
 const otherAddress = process.platform === 'linux' ? '127.0.0.2' : Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
-const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('a stranger at another address of this computer, with the port number of the helper, is not taken for the helper', { skip: !otherAddress && 'this computer has one address only' }, async (t) => {
   // the server of the run, with a second way in that says nothing until told: so the helper's connection is there while the stranger asks
   const quiet = net.createServer(() => {}); t.after(() => quiet.close());
   await new Promise((resolve) => { quiet.listen(0, '127.0.0.1', resolve); });
-  const { port } = quiet.address(); const from = await freePort();
+  const { port } = quiet.address(); const from = freshPort();
   const helper = holder(t, port, from);
   await new Promise((resolve) => { helper.stdout.once('data', resolve); });
   const ends = { remoteAddress: '127.0.0.1', remotePort: from, localAddress: '127.0.0.1', localPort: port };
@@ -357,7 +356,7 @@ test('a stranger at another address of this computer, with the port number of th
   // the same against the real port, many times: the helper's connection is open there for the time of one look
   for (let i = 0; i < 5; i += 1) {
     const channel = await openKeyChannel(KEY); t.after(() => channel.close());
-    const same = await freePort();
+    const same = freshPort();
     const real = holder(t, channel.port, same); channel.allow(real.pid);
     await new Promise((resolve) => { real.stdout.once('data', resolve); });
     const got = await new Promise((resolve) => { let text = ''; const c = net.connect({ host: '127.0.0.1', port: channel.port, localAddress: otherAddress, localPort: same }); c.on('data', (d) => { text += d; }).on('error', () => {}).on('close', () => resolve(text)); });
@@ -1356,7 +1355,7 @@ test('a record of a question whose server is gone, and a socket in a folder that
 const runHook = (project, name, event) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'hooks', name)], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), input: JSON.stringify({ cwd: project.root, ...event }), encoding: 'utf8' });
 const taskFile = (n, front = '') => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: Fix it\nstatus: To Do\n${front}---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
 const startCreditServer = async (fakePlan, more = {}) => {
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false, language: 'en' }, files: Object.fromEntries([taskFile(7, 'labels:\n  - credit-ok\n'), taskFile(8)]) });
   const tools = makeTools(tmpDir()); const env = homeEnv();
   await macKey(tools, env, project.root).save(KEY);

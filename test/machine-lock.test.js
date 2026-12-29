@@ -5,8 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
-const { tmpDir, waitFor } = require('./helpers');
+const { spawn, spawnSync } = require('child_process');
+const { tmpDir, waitFor, makeProject, startScript } = require('./helpers');
 
 const MODULE = path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'machine-lock.js');
 const ml = require(MODULE);
@@ -14,7 +14,7 @@ const MAC = process.platform === 'darwin';
 const POSIX = process.platform !== 'win32';
 const SLOW = { timeout: 60000 };
 
-// Takes the lock as the environment says, prints one JSON line, then keeps it until <dir>/go exists. CHILDREN=1 starts children the
+// Takes the lock as the environment says, prints one JSON line, then keeps it until <dir>/go (or the file GO names) exists. CHILDREN=1 starts children the
 // way the gate does first (detached with log descriptors, a shell that leaves a background job, a shell command) and prints their pids.
 const HOLDER = `
 const fs = require('fs');
@@ -22,7 +22,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const ml = require(${JSON.stringify(MODULE)});
 const env = process.env;
-const h = ml.take({ kind: env.KIND || 'gate', info: JSON.parse(env.INFO || '{}'), budgetMs: Number(env.BUDGET || 60000), pollMs: Number(env.POLL || 100), secondLevel: env.SECOND !== '0' });
+const h = ml.take({ kind: env.KIND || 'gate', info: JSON.parse(env.INFO || '{}'), budgetMs: Number(env.BUDGET || 60000), pollMs: Number(env.POLL || 100), secondLevel: env.SECOND !== '0', platform: env.PLATFORM || undefined });
 const out = { state: h.state, mech: h.mech, level: h.level, token: h.token, waitedMs: h.waitedMs, lines: h.lines, pid: process.pid, children: [] };
 if (env.CHILDREN) {
   const log = fs.openSync(path.join(env.DIR, 'child.log'), 'a');
@@ -35,7 +35,7 @@ if (env.CHILDREN) {
 }
 if (env.PGID) h.update({ pgid: Number(env.PGID) });
 console.log(JSON.stringify(out));
-const t = setInterval(() => { if (fs.existsSync(path.join(env.DIR, 'go'))) { clearInterval(t); h.release(); process.exit(0); } }, 30);
+const t = setInterval(() => { if (fs.existsSync(path.join(env.DIR, env.GO || 'go'))) { clearInterval(t); h.release(); process.exit(0); } }, 30);
 `;
 
 const setup = () => {
@@ -97,6 +97,57 @@ for (const [label, mechEnv] of [['system lock', {}], ['fallback file lock', { AG
     await fourth.exited;
   });
 }
+
+test('a test run leaves the free lock to a waiting gate; a gate does not, and a stale mark holds nobody back', { skip: !POSIX }, () => {
+  const ctx = setup();
+  takeHere(ctx).release(); // makes the lock folder
+  const file = path.join(ctx.locks, `heavy.waiting-gate-${process.pid}.json`);
+  const mark = (beatMs) => fs.writeFileSync(file, JSON.stringify({ pid: process.pid, project: 'one', task: 'TASK-1', kind: 'gate', at: new Date(beatMs).toISOString(), beatAt: new Date(beatMs).toISOString() }));
+  const options = { kind: 'test', budgetMs: 500, secondLevel: false };
+
+  mark(Date.now());
+  const seen = [];
+  const yielded = takeHere(ctx, { ...options, onWait: (view, { next }) => seen.push(next && next.task) });
+  assert.equal(yielded.state, 'gave-up', 'it does not take the lock ahead of the gate');
+  assert.deepEqual(seen, ['TASK-1']);
+  yielded.release();
+
+  const gate = takeHere(ctx, { budgetMs: 500 });
+  assert.equal(gate.state, 'held');
+  gate.release();
+
+  mark(Date.now() - 60000);
+  const run = takeHere(ctx, options);
+  assert.equal(run.state, 'held');
+  run.release();
+});
+
+test('a gate that waits for the load claims the next turn before it is at the lock, until it drops it', { skip: !POSIX }, () => {
+  const ctx = setup();
+  takeHere(ctx).release(); // makes the lock folder
+  const file = path.join(ctx.locks, `heavy.waiting-gate-${process.pid}.json`);
+  const turn = ml.claimTurn({ info: { task: 'TASK-1' }, env: ctx.env });
+  turn.beat();
+  const run = takeHere(ctx, { kind: 'test', budgetMs: 500, secondLevel: false });
+  assert.equal(run.state, 'gave-up');
+  run.release();
+  turn.drop();
+  assert.ok(!fs.existsSync(file));
+});
+
+test('a gate marks that it waits and removes the mark once it has the lock', { ...SLOW, skip: !POSIX }, async () => {
+  const ctx = setup();
+  const first = holder(ctx);
+  await first.result();
+  const second = holder(ctx);
+  const file = path.join(ctx.locks, `heavy.waiting-gate-${second.child.pid}.json`);
+  await waitFor(() => fs.existsSync(file), { timeoutMs: 30000, what: 'the mark of the waiting gate' });
+  go(ctx);
+  assert.equal((await second.result()).state, 'held');
+  assert.ok(!fs.existsSync(file));
+  await second.exited;
+  await first.exited;
+});
 
 test('the lock file stays, with the same inode, after take, release and a killed holder; a file made again is taken again', { ...SLOW, skip: !MAC }, async () => {
   const ctx = setup();
@@ -424,4 +475,99 @@ test('the tests of the lock pass when the npm test they run under hands them AGE
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /^# pass 3$/m, out.stdout);
   assert.match(out.stdout, /^# fail 0$/m);
+});
+
+// The Linux lock is a `flock` helper that waits in the kernel and keeps the lock through the `cat` it starts. Linux runs the real
+// `flock`; macOS has none, so this file puts one of its own on PATH that does the same, in perl.
+const FLOCK = `#!/usr/bin/perl
+use Fcntl qw(:flock F_SETFD);
+$^F = 1000;
+shift;
+my $file = shift;
+open(my $lock, '>>', $file) or die;
+flock($lock, LOCK_EX) or die;
+fcntl($lock, F_SETFD, 0);
+system(@ARGV);
+`;
+const flockSetup = () => {
+  const ctx = setup();
+  Object.assign(ctx.env, { PLATFORM: 'linux', AGENTDESK_MACHINE_LOCK_MECH: 'kernel', SECOND: '0', TMPDIR: ctx.dir });
+  if (MAC) {
+    fs.writeFileSync(path.join(ctx.dir, 'flock'), FLOCK, { mode: 0o755 });
+    ctx.env.PATH = `${ctx.dir}${path.delimiter}${process.env.PATH}`;
+  }
+  return ctx;
+};
+// The folder of a run's helper is in its temp folder while it waits or holds.
+const helpers = (ctx) => fs.readdirSync(ctx.dir).filter((name) => name.startsWith('agentdesk-flock-'));
+const CAN_FLOCK = MAC || (process.platform === 'linux' && !spawnSync('flock', ['--help']).error);
+const gateMark = (ctx, pid) => path.join(ctx.locks, `heavy.waiting-gate-${pid}.json`);
+
+for (const [label, poll, isFreedFirst] of [
+  ['its helper, still queued, is ended', '100', false],
+  ['the lock its helper already got is let go', '5000', true],
+]) {
+  test(`flock: a waiting test run stands aside for a gate: ${label}`, { ...SLOW, skip: !CAN_FLOCK }, async () => {
+    const ctx = flockSetup();
+    const first = holder(ctx, { GO: 'go-first' });
+    assert.equal((await first.result()).mech, 'flock');
+    const before = helpers(ctx);
+    const run = holder(ctx, { KIND: 'test', POLL: poll });
+    await waitFor(() => helpers(ctx).length > before.length, { timeoutMs: 30000, what: 'the helper of the test run' });
+    await pause(500); // the helper is queued on the lock
+    const release = () => fs.writeFileSync(path.join(ctx.dir, 'go-first'), '');
+    if (isFreedFirst) {
+      const [name] = helpers(ctx).filter((entry) => !before.includes(entry));
+      release();
+      // the run sleeps its long poll while its helper takes the free lock
+      await waitFor(() => fs.readFileSync(path.join(ctx.dir, name, 'out'), 'utf8').includes('held'), { what: 'the helper to hold the lock' });
+    }
+    const gate = holder(ctx, { BUDGET: '12000', GO: 'go-gate' });
+    if (!isFreedFirst) {
+      await waitFor(() => fs.existsSync(gateMark(ctx, gate.child.pid)), { timeoutMs: 30000, what: 'the mark of the waiting gate' });
+      await pause(500); // several polls of the test run
+      release();
+    }
+    assert.equal((await gate.result()).state, 'held', 'the gate gets the lock');
+    assert.equal(run.output(), '', 'the test run waits behind it');
+    fs.writeFileSync(path.join(ctx.dir, 'go-gate'), '');
+    assert.equal((await run.result()).state, 'held');
+    go(ctx);
+    await Promise.all([first.exited, gate.exited, run.exited]);
+  });
+}
+
+test('a full gate claims the next turn while it waits for the load: not while the load guard holds it, nor after 10 minutes', { ...SLOW, skip: !POSIX }, async (t) => {
+  const ctx = setup();
+  const lane = { command: 'node -e 0', machineLock: true };
+  const project = makeProject({ withGit: true, config: { name: 'claim', gate: { lanes: { full: lane, fast: lane } } } });
+  // the gate's clock is 11 minutes ahead from the moment this file is there
+  const later = path.join(ctx.dir, 'later');
+  const clock = path.join(ctx.dir, 'clock.js');
+  fs.writeFileSync(clock, `const fs = require('fs');\nconst real = Date.now;\nDate.now = () => real() + (fs.existsSync(${JSON.stringify(later)}) ? 11 * 60000 : 0);\n`);
+  const gate = startScript(project, 'verify.js', ['TASK-7'], { env: {
+    ...ctx.env, NODE_OPTIONS: `--require ${JSON.stringify(clock)}`, VERIFY_NO_PREFLIGHT: '1', VERIFY_NO_CAFFEINATE: '1', VERIFY_NO_CACHE: '1',
+    VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '3600', VERIFY_LOAD_POLL_S: '1',
+  } });
+  t.after(async () => { gate.child.kill('SIGKILL'); await gate.exited; });
+  const claimed = () => fs.existsSync(gateMark(ctx, gate.child.pid));
+  const staysUnclaimed = async () => { for (let i = 0; i < 10; i += 1) { await pause(200); assert.equal(claimed(), false, 'still no claim'); } };
+  await waitFor(claimed, { timeoutMs: 30000, what: 'the claim during the load wait' });
+
+  const guard = path.join(project.stateDir, 'load-guard.json');
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const hold = () => fs.writeFileSync(guard, JSON.stringify({ active: true, updatedAt: new Date().toISOString() }));
+  hold();
+  const beat = setInterval(hold, 200);
+  t.after(() => clearInterval(beat));
+  await waitFor(() => !claimed(), { what: 'no claim while the guard holds the gate' });
+  await staysUnclaimed();
+  clearInterval(beat);
+  fs.rmSync(guard);
+  await waitFor(claimed, { what: 'the claim again' });
+
+  fs.writeFileSync(later, '');
+  await waitFor(() => !claimed(), { what: 'no claim after 10 minutes' });
+  await staysUnclaimed();
+  assert.equal(gate.child.exitCode, null, 'the gate still waits for the load');
 });

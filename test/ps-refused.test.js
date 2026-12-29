@@ -3,21 +3,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { execFileSync, spawnSync, spawn } = require('child_process');
-const { MONITOR_DIR, PLUGIN_DIR, makeProject, runScript, startScript, projectEnv, tmpDir, readJson, sleep, waitFor } = require('./helpers');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, runScript, startScript, projectEnv, tmpDir, readJson, sleep, waitFor, quietPort, freshPort } = require('./helpers');
 const { RUN_LIVES_MS } = require('../plugin/monitor/lib/credit-claims');
 const i18n = require('../plugin/monitor/i18n');
 const { pidSpace, pidAlive, inspectPids } = require('../plugin/monitor/lib/file-lock');
 const { makeTools } = require('./support/credit-tools');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 // A project with a gate lock of this very process, so that the server has a pid to ask `ps` about.
 const projectWithGate = async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false } });
   const locks = path.join(project.stateDir, 'locks');
   fs.mkdirSync(locks, { recursive: true });
@@ -232,7 +230,7 @@ for (const [how, { program = [], env = {}, outcome }] of Object.entries({
 const psWorks = inspectPids([process.pid]).size > 0;
 const needsPs = { skip: !psWorks && 'ps is blocked here (sandbox)' };
 const startedMonitor = async (t) => {
-  const project = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+  const project = makeProject({ withGit: true, config: { port: freshPort(), net: false, openInBrowser: false } });
   t.after(() => runScript(project, 'control.js', ['stop']));
   assert.match(runScript(project, 'control.js', ['start']).stdout, /server started[\s\S]*janitor watcher started/);
   const records = () => ['server', 'janitor'].map((name) => readJson(path.join(project.stateDir, 'run', `${name}.json`), null));
@@ -279,7 +277,7 @@ test('a ps that hangs only for the question about the janitor does not make it l
 });
 
 test('where ps says nothing the recorded port decides: a server that listens nowhere is no reason not to start, one that may be there is', needsPs, async (t) => {
-  const project = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+  const project = makeProject({ withGit: true, config: { port: freshPort(), net: false, openInBrowser: false } });
   t.after(() => runScript(project, 'control.js', ['stop']));
   const { pid } = runningProgram(t);
   const file = path.join(project.stateDir, 'run', 'server.json');
@@ -290,7 +288,7 @@ test('where ps says nothing the recorded port decides: a server that listens now
   assert.equal(unknown.status, 1, unknown.stdout);
   assert.match(unknown.stderr, new RegExp(`this project's monitor may still run\\. The recorded pid ${pid} cannot be checked .*Nothing was started`));
   assert.equal(readJson(file).pid, pid);
-  record({ port: await freePort() });
+  record({ port: await quietPort() });
   const stop = runScript(project, 'control.js', ['stop'], { env: { PATH: onPathWith('fails') } });
   assert.match(stop.stdout, /server: not running/);
   assert.equal(readJson(file).pid, pid, 'the process is not proven to be gone: its record stays');
@@ -316,7 +314,7 @@ test('the page says that what runs here is unknown, not that the machine is unus
 test('start with a record that names no port, about a pid ps says nothing of: the refusal names the way out', async (t) => {
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   t.after(() => other.kill('SIGKILL'));
-  const project = makeProject({ config: { port: await freePort() } });
+  const project = makeProject({ config: { port: freshPort() } });
   const file = path.join(project.stateDir, 'run', 'server.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ pid: other.pid, procStart: 'Wed Nov 18 22:00:00 2026', script: 'server.js' }));

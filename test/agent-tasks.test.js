@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson, cpuMs, projectEnv } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson, cpuMs, projectEnv, freshPort } = require('./helpers');
 const { alsoTasksIn, tasksOf, namesTask, liveView } = require('../plugin/monitor/lib/agent-tasks');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
@@ -147,14 +146,13 @@ test('a running agent is given another task: agent.js --add-task and monitor_age
   assert.equal(runScript(project, 'agent.js', ['--agent', 'agent-more0001', '--add-task', 'TASK-4']).status, 1);
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const row = (id, role, task, extra = {}) => {
   const at = new Date(Date.now() - 2 * MIN).toISOString();
   return { id, agentId: id, role, status: 'working', task, note: id, model: 'sonnet', startedAt: new Date(Date.now() - 20 * MIN).toISOString(), updatedAt: at, lastActivity: at, ...extra };
 };
 const boardOf = async (t, statuses, rows, prepare = () => {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: Object.fromEntries(Object.entries(statuses).map(([n, status]) => [`backlog/tasks/task-${n} - Work-${n}.md`, taskFile(n, status)])) });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(rows.map((r) => [r.id, r]))));
@@ -207,7 +205,7 @@ test('an agent\'s name holds a task by its whole number, and an id that is not o
 
 // Every wait has a limit and the server is killed, not asked: a server that hangs fails this test, it does not hold it up.
 test('a task file in a linked worktree with a made-up id: the board still answers, and a real id still ties a worktree to its agent', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-1 - Work-1.md': taskFile(1, 'To Do') } });
   const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: 'pipe' });
   const madeUp = `X-${'('.repeat(8)}[^!]+${')+'.repeat(8)}!`;

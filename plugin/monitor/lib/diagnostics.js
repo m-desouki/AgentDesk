@@ -1,5 +1,6 @@
 // The "diagnostics" text of a problem report: what a maintainer needs to see why the page showed what it showed, in numbers and
-// fixed words. Nobody sends it: the owner reads it in the report window (or prints it with `cli/agentdesk.js diagnostics`) and pastes it.
+// fixed words, plus the last error messages. The report window puts it in the GitHub link unless the owner turns its switch off, and
+// shows it under "Read the full text" first; `cli/agentdesk.js diagnostics` prints it. Nothing sends it without the owner's click.
 //
 // It is meant for a public page, so it is built from what is known to be harmless and not cleaned afterwards: ids are TASK-n only,
 // numbers are numbers, and every state, role, model and code goes through a fixed list; anything else prints `other`. Titles, notes,

@@ -5,14 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor, tmpDir, withCardFp, pageCookie } = require('./helpers');
+const { makeProject, startScript, waitFor, tmpDir, withCardFp, pageCookie, freshPort } = require('./helpers');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const decisionFile = (n) => `---\nid: decision-${n}\ntitle: Pick one ${n}\ndate: '2026-11-19'\nstatus: proposed\n---\n\nbody\n`;
 const modeOf = (file) => fs.statSync(file).mode & 0o777;
 
 const setup = async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: {
     'backlog/decisions/decision-1 - Pick-one-1.md': decisionFile(1),
     'backlog/decisions/decision-2 - Pick-one-2.md': decisionFile(2),

@@ -13,13 +13,14 @@
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
 //                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
 //                     for hours (lib/status-reminder.js).
-//                     Tasks that became ready and that nobody started, once per task (lib/ready-told.js). Off with "readyReminder": false.
+//                     Tasks that are ready and that nobody started, again every 5 minutes (lib/ready-told.js). Off with "readyReminder": false.
 //                     Work on the owner's Console credit that stopped by itself, with the reason: each stop once a session (lib/credit-stop.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
 //                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
 //                     Before all of it, in the coordinator session only, its role lines (lib/coordinator-role.js); at an owner's prompt,
 //                     the record in one short paragraph: tasks in progress, agents at work, the last gate, the credit
-//                     (lib/state-claims.js; off with "coordinatorReminders": false); and when the
+//                     (lib/state-claims.js; off with "coordinatorReminders": false); at every prompt of the coordinator the free agent
+//                     places and what can start now (lib/places-line.js, TASK-633; same switch); and when the
 //                     prompt brings a background agent's result, a reminder to look at it before the owner gets it (off with
 //                     "coordinatorReminders": false; a foreground agent's comes from hooks/record-agent.js).
 //   PreCompact        prints the same role lines as instructions to the summary, so that the session after a compaction keeps them.
@@ -61,8 +62,8 @@
 //                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth (and fewer than 10) of its prose letters, with code, ids,
 //                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
 //                       again in that language. Off with "replyLanguage": false; the same switch drops the language line under the role lines.
-//                     - in the coordinator session, work is ready (a reviewed branch for the gate, or a task to start with a free agent place)
-//                       and nothing of this project runs and no wait can still end: names the items, background waits that can never
+//                     - in the coordinator session, a task can start on a free agent place (also while other work runs), or a reviewed branch is
+//                       ready for the gate while nothing of this project runs and no wait can still end: names the items, background waits that can never
 //                       end (a pgrep -f loop that matches itself or another waiter) and recorded waits in a cycle, and the one next step
 //                       (lib/idle-stop.js; the facts from the server's /api/schedule/stop-facts, the list «Ready now»). Never when paused,
 //                       load in danger, no agent place, the plan's limit reached, the message leaves something with the owner or a card was
@@ -90,7 +91,6 @@
 // exit code is always 0.
 const crypto = require('crypto');
 const fs = require('fs');
-const http = require('http');
 const path = require('path');
 const { appendStateText, isRefused, onRefused, readStateJsonOr, readStateTextOr, sayRefused } = require('../monitor/lib/state-file');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
@@ -106,6 +106,7 @@ const { taskNotifications } = require('../monitor/lib/task-notes');
 const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
 const { noteAsked, readAsked, dropAsked } = require('../monitor/lib/asked-question');
 const { noteRunningAgents, noteMissingAgents, noteSessionEnd } = require('../monitor/lib/ended-agents');
+const { adoptListed } = require('../monitor/lib/adopt-agents');
 const { redact } = require('../monitor/lib/redact');
 const { readCredit } = require('../monitor/lib/credit-spend');
 const { stopOf, stopText, stopKey } = require('../monitor/lib/credit-stop');
@@ -121,13 +122,14 @@ const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { settleResults, resultText } = require('../monitor/lib/result-delivery');
 const { tellReady, readyText } = require('../monitor/lib/ready-told');
 const { olderPluginNote } = require('../monitor/lib/server-version');
+const { deadPageNote } = require('../monitor/lib/page-health');
 const { compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf, offLanguage, offLanguageText } = require('../monitor/lib/reply-language');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
 const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
-const { idleStopOf, idleStopText, patternsIn, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
-const { planLimitFacts } = require('../monitor/lib/plan-limit');
+const { idleStopOf, idleStopText, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
+const { askStopFacts, readOrMissing, isPlanReached, tasksAtWork, placesLine } = require('../monitor/lib/places-line');
 const { isRootOf } = require('../monitor/lib/checkouts');
 const { snapshotOf, falseClaims, claimsText } = require('../monitor/lib/state-claims');
 
@@ -247,7 +249,7 @@ const handbackAsk = (config, sessionId, turnAt) => {
       given.push(one);
     }
   }, {}, { onCorrupt: 'reset' });
-  return given.length ? handbackText(given, cliCommand('wait TASK-n --on task:TASK-m|release|checks|review|time:<ISO>|other --why "..."')) : '';
+  return given.length ? handbackText(given, cliCommand('wait TASK-n --on task:TASK-m|release|checks|review|time:<ISO>|owner|other --why "..."')) : '';
 };
 
 // Results of TASK agents that have not reached the owner (lib/result-delivery.js). Settled at every Stop of the main session, also one
@@ -260,22 +262,8 @@ const resultAsk = (config, sessionId, event, mayAsk) => {
   return asked.length ? resultText(asked) : '';
 };
 
-// Work ready while nothing runs (lib/idle-stop.js, TASK-549): the server's list «Ready now» as fields, from this project's monitor only.
-// Whatever cannot be read (no server, another project's, an old server, a broken file) never blocks.
-const STOP_FACTS_MS = 3000;
-const askStopFacts = (port) => new Promise((resolve) => {
-  const request = http.get({ host: '127.0.0.1', port, path: '/api/schedule/stop-facts', timeout: STOP_FACTS_MS, headers: { Host: `127.0.0.1:${port}` } }, (response) => {
-    let body = '';
-    response.on('data', (chunk) => { body += chunk; });
-    response.on('end', () => { try { resolve(response.statusCode === 200 ? JSON.parse(body) : null); } catch { resolve(null); } });
-  });
-  const deadline = setTimeout(() => { request.destroy(); resolve(null); }, STOP_FACTS_MS); // the socket timeout only measures idle time
-  request.on('close', () => clearTimeout(deadline));
-  request.on('timeout', () => { request.destroy(); resolve(null); });
-  request.on('error', () => resolve(null));
-});
-// A state file that is there but cannot be read: undefined, so that nothing is blocked on a guess.
-const readOrMissing = (file, missing) => (fs.existsSync(file) ? readStateJsonOr(file, undefined) : missing);
+// Work ready at the end of a turn (lib/idle-stop.js, TASK-549, TASK-633): the server's list «Ready now» as fields, from this project's
+// monitor only. Whatever cannot be read (no server, another project's, an old server, a broken file) never blocks.
 // The same situation (the same items, waits and cycles) is refused at most MAX_IDLE_REFUSALS times a session; another one starts afresh.
 const KEEP_IDLE_KEYS = 30;
 const takeIdleNudge = (config, sessionId, key) => {
@@ -300,9 +288,7 @@ const idleAsk = async (config, event, ownerPending) => {
   // a wake-up the session set itself (ScheduleWakeup, CronCreate, /loop) brings the coordinator back: a wait that can still end
   if (Array.isArray(event.session_crons) && event.session_crons.length) return '';
   const running = background.filter((task) => !BUTTON_WATCHER.test(String(task.command || '')));
-  if (running.some((task) => !patternsIn(task.command).length)) return ''; // something runs that is no pgrep wait: no need to ask the server
-  const limits = readOrMissing(path.join(config.stateDir, 'plan-limit.json'), null);
-  if (limits === undefined || ((planLimitFacts(limits) || {}).now || []).length) return '';
+  if (isPlanReached(config.stateDir)) return '';
   const rows = readOrMissing(path.join(config.stateDir, 'agents.json'), {});
   if (!rows || typeof rows !== 'object') return '';
   const facts = await askStopFacts(config.port);
@@ -310,7 +296,7 @@ const idleAsk = async (config, event, ownerPending) => {
   const byName = new Map(Object.entries(rows).map(([key, row]) => [String((row && row.id) || key), row || {}]));
   const result = idleStopOf({
     facts, background: running,
-    agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows), autoGate: Boolean(config.autoGate && config.autoGate.enabled),
+    agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows), onIt: tasksAtWork(rows), autoGate: Boolean(config.autoGate && config.autoGate.enabled),
   });
   if (!result || !takeIdleNudge(config, event.session_id || 'session', idleKeyOf(result))) return '';
   return idleStopText(result, cliCommand);
@@ -479,7 +465,10 @@ const onUserPromptSubmit = async (config, event) => {
   const parts = isCoordinatorSession(config, event) ? [roleWithLanguage(config)] : [];
   if (!guardOn(config)) return;
   // The owner's prompts only, not the ones that bring a background result. Its own failure must not take the reminders with it.
-  try { if (parts.length && config.coordinatorReminders.enabled && !taskNotifications(event.prompt).size) { const snapshot = snapshotOf(config); if (snapshot) parts.push(snapshot); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  let snapshot = '';
+  try { if (parts.length && config.coordinatorReminders.enabled && !taskNotifications(event.prompt).size) { snapshot = snapshotOf(config); if (snapshot) parts.push(snapshot); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  // Free places, with every prompt of the coordinator, a hand-back's too. The credit's places are left out when the record above gives them.
+  try { if (parts.length && config.coordinatorReminders.enabled && !NO_WATCHER_NEEDED.test(command)) { const places = await placesLine(config, { isCreditSaid: /places free/.test(snapshot) }); if (places) parts.push(places); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
@@ -487,11 +476,13 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders with it.
   try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
+  try { const dead = await deadPageNote(config, event.session_id || 'session'); if (dead) parts.push(dead); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  // Its own failure must not take the reminders with it.
   try { const stop = creditStopNote(config, sessionId); if (stop) parts.push(stop); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
-  try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = await tellReady(config.stateDir, config.port); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)} Said once.`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = await tellReady(config.stateDir, config.port); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)}`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
     // Its own failure must not take the reminders below with it.
     try { if (isCoordinatorSession(config, event) && agentResultIn(event.prompt)) parts.push(HANDBACK_REMINDER); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
@@ -519,6 +510,8 @@ const onStop = async (config, event) => {
   // Its own failure must not take the reminders below with it.
   try { noteTurnEnd(config, { beganAt: turn.at, model: event.model }); } catch (error) { logFailure(config, 'Stop', error); }
   settleGoneJobs(config, event);
+  // Its own failure must not take the marks below with it.
+  try { adoptListed(config, event); } catch (error) { logFailure(config, 'Stop', error); }
   for (const monitor of [config, ...othersOf(config, event)]) { noteRunningAgents(monitor, event); noteMissingAgents(monitor, event); }
   const mayBlock = guardOn(config) && !event.stop_hook_active;
   let undelivered = '';

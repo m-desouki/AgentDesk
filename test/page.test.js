@@ -703,18 +703,6 @@ test('side work progress: the report, else the clock against agents of the same 
   assert.match(script, /tx\('pipe\.cap', \{ n: at \+ 1, total: labels\.length, name: labels\[at\] \}\)/, 'the tooltip says "stage n of 7"');
 });
 
-test('the recent-agents list reads the archived agents too, newest first, and leaves out what the operations table shows', () => {
-  const recentAgentRows = vm.runInNewContext(`${between('/* recent-agents:begin */', '/* recent-agents:end */')}; recentAgentRows`);
-  const s = {
-    workers: [{ name: 'live', active: true, startedAt: '2026-11-20T08:00:00Z' }, { name: 'fresh', active: false, startedAt: '2026-11-20T07:00:00Z' }],
-    archivedWorkers: [{ name: 'old-1', active: false, startedAt: '2026-11-19T23:30:00Z' }, { name: 'old-2', active: false, startedAt: '2026-11-19T22:00:00Z' }, { name: 'in-ops', active: false, startedAt: '2026-11-19T21:00:00Z' }],
-    pipeline: { rows: [{ id: 'TASK-1', agent: { id: 'in-ops' } }], loose: [] },
-  };
-  assert.deepEqual(Array.from(recentAgentRows(s), (w) => w.name), ['fresh', 'old-1', 'old-2']);
-  assert.deepEqual(Array.from(recentAgentRows({ workers: [], archivedWorkers: [] })), []);
-  assert.ok(i18n.strings.ar['ops.recentEmpty'] && !/يعمل/.test(i18n.strings.ar['ops.recentEmpty']), 'the empty text says there are no recent agents');
-});
-
 test('duration bars: neutral up to the usual tick, amber for any run longer than usual, with the part past the tick in its own segment', () => {
   const { bulletFill } = vm.runInNewContext(`${between('/* bullet-fill:begin */', '/* bullet-fill:end */')}; ({ bulletFill })`);
   const at = (ms) => bulletFill(ms, 100);
@@ -1029,7 +1017,7 @@ test('agents are named in words, running ones show a percentage and a bar, and t
   const script = scriptOf(html);
   assert.doesNotMatch(script, / · <span class="en">\$\{esc\(w\.name\)\}<\/span>/, 'the raw id is no longer a line of the row');
   assert.match(script, /<span class="wname" title="\$\{esc\(w\.name\)\}">/, 'it stays as the tooltip');
-  assert.match(script, /return `<span class="wk-prog">\$\{pctCell\(key, p, WORKER_STATUS\.working\)\}\$\{barCell\(p, 'run'\)\}<\/span>`;/);
+  assert.match(script, /return `<span class="wk-prog">\$\{pctCell\(key, p, w\.handedBack \? HANDED_BACK : WORKER_STATUS\.working\)\}\$\{barCell\(p, w\.handedBack \? 'ended' : 'run'\)\}<\/span>`;/, 'a gray bar and the same words for one that handed its report back');
   assert.match(script, /querySelectorAll\('#now \[data-prog\], #workers \[data-prog\]'\)/, 'the 1s timer moves them too');
   assert.match(script, /pops\.archive = \(\) => `<h2>\$\{tx\('archive'\)\} · \$\{tx\('workers\.title'\)\}<\/h2>`/, 'the archive says it is the archive');
   assert.match(script, /const FOLDS_CLOSED_AT_FIRST = \['usage'\];/, '«اكتملت مؤخرا» opens at first, so the tab has no empty half');
@@ -1068,6 +1056,7 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.equal(pane.workingAgents(Array.from({ length: 12 }, (_, i) => worker(`w${i}`, true, 'haiku'))).length, 12, 'no cap: every one is counted');
   assert.equal(pane.workingAgents(undefined).length, 0, 'no state yet: zero');
   assert.equal(pane.workingAgents([worker('a', false, 'opus')]).length, 0, 'nobody working: zero');
+  assert.equal(names(pane.workingAgents([worker('a', true, 'opus'), { ...worker('b', true, 'opus'), handedBack: true }])), 'a', 'one that handed its report back and only waits is not working');
   // a running deploy and edits in a worktree nobody is recorded on are not a model at work
   const mixed = pane.workingAgents([worker('exec-task-1-abc', true, 'opus'), { name: 'changelog', active: true, fromWorktree: true }, { name: 'deploy-7a8b9c0d', active: true }, worker('exec-x', true, '')]);
   assert.equal(names(mixed), 'exec-task-1-abc,exec-x', 'a recorded agent counts even with no model');
@@ -1303,7 +1292,7 @@ test('tickClocks: a yes that a stop took does not set it and renderHealth callin
 
 test('the count of merged-but-not-deployed commits lives only in the deploy cell, not also in a header chip', () => {
   assert.ok(!html.includes('id="pending-box"') && !html.includes('pending-count') && !html.includes('pending-chip'), 'no second pending counter in the header');
-  assert.match(html, /const release = cell\('shipped-sec', 'rocket'[\s\S]*?pend\.length/, 'the deploy cell shows the pending count');
+  assert.match(html, /const release = cell\(hasDeploy\(s\) \? 'shipped-sec' : '', 'rocket'[\s\S]*?pend\.length/, 'the deploy cell shows the pending count');
 });
 
 test('header row 2 order (DOM): list, archive, search, ideas — so search sits between ideas and archive', () => {
@@ -1385,7 +1374,7 @@ test('tabs: in the header the three names show from 760px; under it the inactive
   assert.match(block('max-width: 399px'), /\.tabs button:not\(\.on\) > span \{ display: none; \}/);
   assert.match(block('max-width: 759px'), /\.hrow\.one \.tabs button:not\(\.on\) > span \{ display: none; \}/, 'the one-row header needs the room sooner');
   assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 3, 'these two places only, not at 480px');
-  assert.match(css, /#all-tasks-box \.num, #archive-box \.num \{ display: none; \}/, 'the rest of the narrow layout is unchanged');
+  assert.match(css, /#all-tasks-box \.num \{ display: none; \}/, 'the rest of the narrow layout is unchanged');
 });
 
 test('top area: side agents raise no over-time banner, the tasks over time are ONE calm line, the header still counts each', () => {
@@ -2000,13 +1989,12 @@ for (const language of ['en', 'ar']) {
       const SINCE_ICON = ${between('const SINCE_ICON = ', 'const paintSinceFold')}
       const DEPLOY_STATUS = ${between('const DEPLOY_STATUS = ', '\n')}
       const deployRow = (w) => ${between('const run = (w) => ', "setHtml('shipped'")}
-      const AGENT_ST = ${between('const AGENT_ST = ', '// The latest changes:')}
       const archiveRow = ${between('list(s.archivedWorkers, ', ", tx('archive.agentsEmpty')")};
       const isBackgroundJob = ${between('const isBackgroundJob = ', '\n')}
       const isLiveLoose = ${between('const isLiveLoose = ', '/* other-agents:begin */').replace(/\nconst WHO_VERB[^\n]*/, '')}
-      const workerRow = ${between('const workerRow = ', '// Live first, then')}; ({ looseRow, loosePhase, workerRow, sinceRow, deployRow, archiveRow, recentRows: (s) => { renderRecentAgents(s); return drawn.recent; } })`, {
+      const workerRow = ${between('const workerRow = ', '// Live first, then')}; ({ looseRow, loosePhase, workerRow, sinceRow, deployRow, archiveRow })`, {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
-      iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, 
+      iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), WIDE_WALL: () => true, OPS: {}, 
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
       stIcon: (kind, label) => `<icon ${kind} ${label}>`, taskSign: (kind, label) => `<icon ${kind} ${label}>`, bugBefore: () => '', idCell: () => '', barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
@@ -2021,11 +2009,11 @@ for (const language of ['en', 'ar']) {
       assert.ok(!/fail|<icon stop|done/.test(row), row);
       const worker = page.workerRow(ended);
       assert.ok(worker.includes(`<tag info var(--muted) ${words[whose]}>`) && worker.includes(` · <bdi>${words[whose]}</bdi></div>`) && !/--red|--green/.test(worker), worker);
-      // the lists it moves to later: Recent agents, Deploys, the archive, Finished since your last message
+      // the lists it moves to later: Deploys, the archive, Finished since your last message
       const archived = page.archiveRow(ended);
       assert.ok(archived.includes(`<tag info var(--muted) ${words[whose]}>`) && archived.includes(`<bdi>${words[whose]}</bdi>`) && !/--red|--green/.test(archived), archived);
       const since = page.sinceRow({ kind: 'agent', id: 'job-gate-1', role: 'job', note: 'x', result: 'stopped', noResult: whose, ms: 60000 }, new Map());
-      for (const [place, text] of [['recent', page.recentRows({ workers: [ended] })], ['deploys', page.deployRow({ ...ended, name: 'deploy-abc1234' })], ['since', since]]) {
+      for (const [place, text] of [['deploys', page.deployRow({ ...ended, name: 'deploy-abc1234' })], ['since', since]]) {
         assert.ok(text.includes(`<icon k-info ${words[whose]}>`) && text.split(words[whose]).length === 3 && !/<icon (?:stop|fail|ok)/.test(text), `${place}: ${text}`);
       }
     }
@@ -2035,7 +2023,6 @@ for (const language of ['en', 'ar']) {
       const word = i18n.translate(language, 'wstatus')[status];
       const tag = `<tag ${status === 'failed' ? 'x' : 'circleStop'} var(--red) ${word}>`;
       assert.ok(page.workerRow(job(status)).includes(tag) && page.archiveRow(job(status)).includes(tag));
-      assert.ok(page.recentRows({ workers: [job(status)] }).includes(`<icon ${icon} ${word}>`));
       assert.ok(page.deployRow({ ...job(status), name: 'deploy-abc1234' }).includes(`<icon ${icon} ${word}>`));
       assert.ok(page.sinceRow({ kind: 'agent', id: 'job-gate-1', role: 'job', note: 'x', result: status, ms: null }, new Map()).includes(`<icon ${icon} ${i18n.translate(language, 'since.words').job[status]}>`));
     }

@@ -2,9 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, tmpDir, waitFor } = require('./helpers');
+const { makeProject, startScript, tmpDir, waitFor, freshPort } = require('./helpers');
 const { prefixOf, STAND_INS, standIn, removeLeftovers: remove } = require('../plugin/monitor/lib/credit-leftovers');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -97,7 +96,7 @@ test('only the folders of the same state folder are removed: not another server\
 
 test('the server removes its own at its start, and no other server\'s', { skip }, async (t) => {
   const tmp = tmpDir('agentdesk-tmp-');
-  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, net: false } });
   const { stateDir } = project;
   fs.mkdirSync(stateDir, { recursive: true });

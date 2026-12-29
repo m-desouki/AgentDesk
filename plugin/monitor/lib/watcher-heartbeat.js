@@ -18,11 +18,16 @@ const heartbeatFile = (stateDir) => path.join(stateDir, 'run', 'button-watcher.j
 const readRecord = (stateDir) => readStateJsonOr(heartbeatFile(stateDir), null);
 
 // sandbox: whether the watcher runs with SANDBOX_RUNTIME set (for the diagnostics text only).
-const beat = (stateDir, { pid = process.pid, startedAt, sandbox, now = Date.now() } = {}) => {
+// session: the Claude Code session the watcher runs in (CLAUDE_CODE_SESSION_ID), the coordinator's: the server's work watch takes it when the
+// role line is off (lib/work-events.js: that session's own agents wake it by themselves).
+const SESSION = /^[\w-]{1,80}$/;
+const beat = (stateDir, { pid = process.pid, startedAt, sandbox, session, now = Date.now() } = {}) => {
   const file = heartbeatFile(stateDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeJsonAtomic(file, { pid, at: new Date(now).toISOString(), ...(startedAt ? { startedAt } : {}), ...(typeof sandbox === 'boolean' ? { sandbox } : {}) });
+  writeJsonAtomic(file, { pid, at: new Date(now).toISOString(), ...(startedAt ? { startedAt } : {}), ...(typeof sandbox === 'boolean' ? { sandbox } : {}), ...(SESSION.test(String(session || '')) ? { session } : {}) });
 };
+// The session of the last watcher, or ''.
+const watcherSession = (stateDir) => { const session = String(readRecord(stateDir)?.session || ''); return SESSION.test(session) ? session : ''; };
 
 // Removes the file only when it is this watcher's own (another watcher may have taken over meanwhile).
 const clear = (stateDir, pid = process.pid) => {
@@ -60,4 +65,4 @@ const lastSeenAt = (stateDir) => {
 // Should the coordinator be told to arm a watcher? Not while one runs, nor in the grace after one ended normally.
 const watcherMissing = (status) => !status.alive && !(status.graceLeftMs > 0);
 
-module.exports = { heartbeatFile, beat, clear, markExited, watcherStatus, watcherMissing, lastSeenAt, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };
+module.exports = { heartbeatFile, beat, watcherSession, clear, markExited, watcherStatus, watcherMissing, lastSeenAt, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };

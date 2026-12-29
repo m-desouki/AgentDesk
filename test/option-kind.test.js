@@ -4,10 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor } = require('./helpers');
+const { PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, freshPort } = require('./helpers');
 
 const card = (project, input) => runScript(project, 'card.js', ['details', JSON.stringify({ id: 'decision-1', summary: 's', ...input })]);
 const stored = (project) => readJson(path.join(project.stateDir, 'details.json'))['decision-1'];
@@ -44,10 +43,9 @@ test('the decision tools offer kind on an option, and do not require it', () => 
   }
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 test('the state gives the page the kinds by label, only where a card has them, and a changed kind is a changed card', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = newProject({ port });
   const details = path.join(project.stateDir, 'details.json');
   const write = (kind) => fs.writeFileSync(details, JSON.stringify({ 'decision-1': { summary: 's', options: [{ label: ' Wait ', effect: '', ...(kind ? { kind } : {}) }, { label: 'Go', effect: '' }] } }));

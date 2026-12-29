@@ -8,6 +8,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const { lastActivityMs, isSilent, givesNoSign } = require('./agent-activity');
+const { isJob } = require('./job-host');
 const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 
@@ -34,6 +35,12 @@ const isPresumedGone = (agent, now = Date.now(), agents = {}, depth = 0) => {
   if (!agent.inTool || !agent.agentId || depth >= MAX_DEPTH) return true;
   return !Object.values(agents).some((child) => child && child.parentAgentId === agent.agentId && child.status === 'working' && !isPresumedGone(child, now, agents, depth + 1));
 };
+
+// A row recorded by hand has no hook and no trail to say it still runs: after a restart of the server, one that nobody has updated
+// since (nor just before) is unconfirmed. Its next update takes that back; nothing is written.
+const RESTART_GRACE_MS = 5 * MINUTE_MS;
+const isUnconfirmed = (agent, startedMs) => Boolean(agent) && agent.status === 'working' && !agent.recordedBy && !agent.agentId && !agent.lastActivity
+  && !agent.credit && !isJob(agent) && lastActivityMs(agent) < startedMs - RESTART_GRACE_MS;
 
 // The quiet spell an agent is in, named by the time it started from: new activity then another silence is a new spell.
 const spellOf = (agent) => new Date(lastActivityMs(agent)).toISOString();
@@ -76,4 +83,4 @@ const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutM
   return announced;
 };
 
-module.exports = { stallOf, stallNoticesDue, announceStalls, isPresumedGone, spellOf, STALL_TIMEOUT_MS };
+module.exports = { stallOf, stallNoticesDue, announceStalls, isPresumedGone, isUnconfirmed, spellOf, STALL_TIMEOUT_MS };

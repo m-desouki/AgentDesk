@@ -83,15 +83,20 @@ const aloneDir = (prefix) => { const dir = path.join(tmpDir(prefix), 'project');
 // A project's folder lies in a folder of its own: what a test or a script puts beside it (a worktree, a clone) is removed with it.
 const projectDir = () => fs.mkdtempSync(path.join(tmpDir('agentdesk-project-'), 'agentdesk-project-'));
 
-// A port nothing listens on, for a test that needs "no server here" and cannot wait for one. A child looks for it, because listening
-// is asynchronous. Below the range the system hands out by itself, so no other connection takes it later. One per test file.
-let unusedPort = 0;
-const quietPort = () => {
-  if (unusedPort) return unusedPort;
+// A port below the range the system hands out by itself (20000-30000), so no other connection takes it between the look here and
+// its use: nothing listens on it now, and this process is never given it again. A child looks, because listening is asynchronous.
+const handedOut = new Set();
+const freshPort = () => {
   const script = "const net = require('net'); const look = () => { const port = 20000 + Math.floor(Math.random() * 10000); const s = net.createServer(); s.on('error', look); s.listen(port, '127.0.0.1', () => s.close(() => console.log(port))); }; look();";
-  unusedPort = Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 20000 }));
-  return unusedPort;
+  let port;
+  do { port = Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 20000 })); } while (handedOut.has(port));
+  handedOut.add(port);
+  return port;
 };
+
+// The port for "no server here": one per test file, for a test that starts nothing on it. A server takes a freshPort().
+let unusedPort = 0;
+const quietPort = () => { unusedPort ||= freshPort(); return unusedPort; };
 
 // A project folder with .claude/monitor.json, in Arabic unless the config says otherwise (many tests read the Arabic lines;
 // `language: undefined` leaves the key out). options.withGit: also make it a git repo with one commit.
@@ -126,6 +131,14 @@ const makeStartedProject = (options = {}) => {
 // A test that fails before it stops what it started (a server that did not answer in time) would leave the file waiting on it
 // for ever: whatever still runs once the file's tests are over is ended, and the failure is reported.
 const running = new Set();
+// What startScript started, kept after it ended until its test is over: a server that could not boot has exited by the time the wait
+// for it gives up, and its own words are what tells why. One the test stopped itself says nothing about a later wait.
+const started = new Set();
+const startedErrors = () => [...started].filter(({ child }) => !child.killed || running.has(child)).map(({ child, name, errors }) => {
+  const ended = child.exitCode ? ` exited ${child.exitCode}` : '';
+  return errors() || ended ? `\n${name}${ended}: ${errors().slice(-2000)}` : '';
+}).join('');
+require('node:test').afterEach(() => { for (const entry of started) if (!running.has(entry.child)) started.delete(entry); });
 require('node:test').after(() => { for (const child of running) child.kill('SIGKILL'); });
 
 // wait-for-flag.js, a gate command that stays until `.monitor/go` appears in its checkout. It ends with an error once the test
@@ -177,6 +190,7 @@ const startScript = (project, script, args = [], { env = {}, cwd = project.root,
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr })));
   running.add(child);
+  started.add({ child, name: path.basename(file), errors: () => stderr });
   exited.then(() => running.delete(child));
   return { child, exited, output: () => stdout, errors: () => stderr };
 };
@@ -197,7 +211,7 @@ const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'conditi
       const now = progress();
       if (now !== seen) { seen = now; deadline = Math.min(end, Date.now() + timeoutMs); }
     }
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}${thrown ? `: ${thrown.message}` : ''}`);
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}${thrown ? `: ${thrown.message}` : ''}${startedErrors()}`);
     await sleep(everyMs);
   }
 };
@@ -260,4 +274,4 @@ const outputWithoutRole = (output) => {
   return rest ? { ...output, hookSpecificOutput: { ...output.hookSpecificOutput, additionalContext: rest } } : null;
 };
 
-module.exports = { FLAG_GATE, endsWithTest, withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
+module.exports = { FLAG_GATE, endsWithTest, withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, freshPort, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };

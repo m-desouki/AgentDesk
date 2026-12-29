@@ -3,14 +3,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, withCardFp, readJson } = require('./helpers');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, withCardFp, readJson, freshPort } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
 const { ideaOf, ideaDecisions, inDecisionOf } = require('../plugin/monitor/lib/idea-decision');
 const { settledByOwner, ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const draft = (n) => `---\nid: DRAFT-${n}\ntitle: Idea ${n}\nstatus: Draft\ncreated_date: '2026-11-19T10:00:00Z'\nlabels:\n  - suggestion\npriority: medium\n---\n\nsummary ${n}\n`;
 const DRAFTS = { 'backlog/drafts/draft-1 - Idea-1.md': draft(1), 'backlog/drafts/draft-2 - Idea-2.md': draft(2) };
 const HOUR = 3600 * 1000;
@@ -43,7 +41,7 @@ test('the click settles the idea while it is open; a rejected or done click brin
 });
 
 const boot = async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: DRAFTS });
   const stand = tmpDir('agentdesk-fake-backlog-');
   fs.writeFileSync(path.join(stand, 'backlog'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, 'support', 'fake-backlog.js')}" "$@"\n`, { mode: 0o755 });
@@ -75,7 +73,7 @@ test('«To decisions»: a request for the coordinator with the draft\'s title, o
   const [status, pending, request] = await s.click({ type: 'suggestion_to_decision', target: 'DRAFT-1' });
   assert.deepEqual([status, pending, request.note], [200, 'pending', 'Idea 1']);
   assert.deepEqual((await s.click({ type: 'suggestion_to_decision', target: 'DRAFT-1' })).slice(0, 2), [400, 'a request for this target is already pending']);
-  await waitFor(() => new RegExp(`^NEW ${request.id} suggestion_to_decision DRAFT-1 {2}"Idea 1"$`, 'm').test(watcher.output()), { what: `the NEW line in ${watcher.output()}` });
+  await waitFor(() => new RegExp(`^(NEW|OPEN) ${request.id} suggestion_to_decision DRAFT-1 {2}"Idea 1"$`, 'm').test(watcher.output()), { what: `the NEW line in ${watcher.output()}` });
 
   let now = await s.state();
   assert.equal(now.suggestions.find((sg) => sg.id === 'DRAFT-1').ownerSettled, true);

@@ -7,6 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 
+// A start time as `ps` prints it follows the caller's language and time zone: what another process must compare is read in these.
+const stableEnv = () => ({ ...process.env, LC_ALL: 'C', TZ: 'UTC0' });
+
 const dirOf = (stateDir) => path.join(stateDir, 'run', 'tests');
 const pausedMark = (file) => `${file}.paused`;
 const isPaused = (file) => { try { return Boolean(file) && fs.existsSync(pausedMark(file)); } catch { return false; } };
@@ -54,4 +57,4 @@ const pausedClock = (file, now = Date.now, counts = () => true) => {
   return () => { const at = now(); const ms = isPaused(file) && counts() ? at - last : 0; last = at; return ms; };
 };
 
-module.exports = { dirOf, pausedMark, isPaused, register, unregister, setPaused, list, pausedClock };
+module.exports = { stableEnv, dirOf, pausedMark, isPaused, register, unregister, setPaused, list, pausedClock };

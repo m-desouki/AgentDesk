@@ -3,22 +3,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { makeProject, runScript, tmpDir, readJson, projectEnv, PLUGIN_DIR } = require('./helpers');
+const { makeProject, runScript, tmpDir, readJson, projectEnv, PLUGIN_DIR, freshPort } = require('./helpers');
 const { inspectPids, pidSpace } = require('../plugin/monitor/lib/file-lock');
 
 const psWorks = inspectPids([process.pid]).has(process.pid);
 const skip = !psWorks && 'ps is blocked here (sandbox)';
 const CONTROL = path.join(PLUGIN_DIR, 'monitor', 'control.js');
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 // A project whose server runs already, and a preload for `control.js` that starts the stand-in in place of the janitor. Before it
 // does, it waits (at most 3 s) for `expected` starts to get there, so that starts which can both get there do. `lockWaitMs` shortens the
 // wait for the janitor's lock. The preload's text is fixed: the paths and numbers reach it by the environment.
 const setUp = async (t, expected, { lockWaitMs = '' } = {}) => {
-  const project = makeProject({ config: { port: await freePort(), net: false, openInBrowser: false, janitor: { enabled: false } } });
+  const project = makeProject({ config: { port: freshPort(), net: false, openInBrowser: false, janitor: { enabled: false } } });
   const dir = tmpDir('agentdesk-race-');
   const standIn = path.join(dir, 'janitor.js');
   const begun = path.join(dir, 'begun');

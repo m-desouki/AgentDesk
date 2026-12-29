@@ -108,9 +108,9 @@ const changeWorkSettings = (root, change, env = process.env) => {
 };
 
 // The agents that count: every one at work for this project, reviewers and side jobs too. Not background jobs and gates, not a run on
-// the owner's Console credit, which has places of its own, and not a
+// the owner's Console credit, which has places of its own, not one that handed its report back and only waits, and not a
 // worktree that only shows changes (the rule of the page's Agents cell). workers: the state's list.
-const countAgents = (workers) => (workers || []).filter((w) => w && w.active && !w.fromWorktree && !w.credit && !isJob({ kind: w.kind, id: w.name }) && !/-wait$/.test(w.name || '')).length;
+const countAgents = (workers) => (workers || []).filter((w) => w && w.active && !w.handedBack && !w.fromWorktree && !w.credit && !isJob({ kind: w.kind, id: w.name }) && !/-wait$/.test(w.name || '')).length;
 
 // The same as short facts for the coordinator (monitor_status, next.room).
 const workFacts = (settings, running) => {

@@ -1,6 +1,6 @@
 // Why a task waits, when no agent works on it: <state>/task-waits.json, one wait for each task
 //   { "TASK-9": { on, target, why, at, until, status, tags? } }
-//   on      task, release, checks, review, time or other
+//   on      task, release, checks, review, time, owner or other (owner: a step of theirs with no card; the list «Ready now» leaves it out)
 //   target  the awaited task for "task", else null; until: the moment for "time", else null
 //   status  the task's status in the main checkout when the wait was set; tags: for "release", the release tags there were then.
 //           Both are only evidence for the end of the wait: a file's date changes with any edit, and a tag may carry its commit's date.
@@ -21,7 +21,7 @@ const { taskIdOfFile } = require('./task-bases');
 const { keyOf, sameTask } = require('./task-id');
 
 const FILE = 'task-waits.json';
-const KINDS = ['task', 'release', 'checks', 'review', 'time', 'other'];
+const KINDS = ['task', 'release', 'checks', 'review', 'time', 'owner', 'other'];
 const MAX_WHY = 200;
 const SERVER_LOCK_WAIT_MS = 100; // the server tries again at its next build
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d{1,6}){0,4}$/;
@@ -50,7 +50,7 @@ const parseOn = (value, id, now = Date.now()) => {
   const colon = text.indexOf(':');
   const on = colon < 0 ? text : text.slice(0, colon);
   const rest = colon < 0 ? '' : text.slice(colon + 1);
-  if (!KINDS.includes(on)) refuse(`it can wait on task:TASK-n, release, checks, review, time:<ISO> or other, got ${shown(text)}`);
+  if (!KINDS.includes(on)) refuse(`it can wait on task:TASK-n, release, checks, review, time:<ISO>, owner or other, got ${shown(text)}`);
   if (on === 'time') return { on, target: null, until: momentOf(rest, now) };
   if (on !== 'task') return colon < 0 ? { on, target: null, until: null } : refuse(`nothing can follow "${on}", got ${shown(text)}`);
   const target = taskIdOf(rest);

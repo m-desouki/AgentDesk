@@ -1,5 +1,6 @@
 // A kill or checkout guard that could not run (node missing or crashed, a file of the plugin gone): on-bash.sh refuses the command while a
-// gate of the project runs, and lets it through as before when none does.
+// gate of the project runs, and lets it through as before when none does. The push guard refuses when it is set to block, else warns, and
+// the branch, task and edit guards warn.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -37,8 +38,10 @@ const fire = (shell, project, guard, command, { env = {}, cwd = project.root, pl
   return { status, stdout, stderr };
 };
 const isRefusal = ({ status, stdout, stderr }, guard, why) => {
-  assert.deepEqual([status, stdout], [2, ''], stderr);
-  assert.match(stderr, new RegExp(`^Refused by the AgentDesk ${guard} guard: it could not check this command \\(${why}.*\\), and a gate of this project is running\\. Wait until the gate has ended, .*\\n$`), 'one line');
+  assert.deepEqual([status, stderr], [0, ''], stdout);
+  const { permissionDecision, permissionDecisionReason } = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(permissionDecision, 'deny');
+  assert.match(permissionDecisionReason, new RegExp(`^Refused by the AgentDesk ${guard} guard: it could not check this command \\(${why}.*\\), and a gate of this project is running\\. Wait until the gate has ended, .*$`), 'one line');
 };
 
 for (const shell of SHELLS) for (const [guard, command, setting] of GUARDS) {
@@ -64,7 +67,8 @@ for (const shell of SHELLS) for (const [guard, command, setting] of GUARDS) {
     const named = path.join(project.root, 'skills-merge');
     fs.mkdirSync(named);
     assert.equal(fire(shell, project, guard, 'npm test', { ...incomplete, cwd: named }).status, 1, 'the word is only in the folder name');
-    assert.deepEqual(fire(shell, project, guard, command, { PATH: toolsWith(t, 'echo no >&2; exit 2') }), { status: 2, stdout: '', stderr: 'no\n' });
+    // the hook's command ends with 0 whatever the script says, so a status of 2 is a failure like any other; quotes and line breaks stay out of the JSON
+    isRefusal(fire(shell, project, guard, command, { PATH: toolsWith(t, `printf '%s\\n' 'Error: a "b" \\c' >&2; exit 2`) }), guard, 'node ended with code 2: a b c');
     assert.deepEqual(fire(shell, project, guard, command, { PATH: toolsWith(t, 'printf "{}"; echo note >&2') }), { status: 0, stdout: '{}', stderr: 'note\n' });
     const works = fire(shell, project, guard, command);
     assert.equal(works.status, 0);
@@ -111,14 +115,90 @@ for (const shell of SHELLS) test(`${shell}: a failed guard finds the gate from a
   assert.equal(fire(shell, project, 'kill', 'pkill node', incomplete).status, 1);
 });
 
-// node can abort before it runs anything (a library replaced under it: SIGABRT). With no gate, each PreToolUse guard passes that code on:
-// a notice, never a refusal. The stand-in only exits with that status: a real abort would leave a crash report on macOS.
-for (const shell of SHELLS) test(`${shell}: the status of an aborted node (SIGABRT, 134) is passed on by each Bash guard`, (t) => {
-  const project = makeProject({ withGit: true });
+// node can abort before it runs anything (a library replaced under it: SIGABRT). With no gate, the gate guards and the reminder pass that
+// code on: a notice, never a refusal. The branch, task and push guards say in the session that nothing was checked. The stand-in only exits
+// with that status: a real abort would leave a crash report on macOS.
+for (const shell of SHELLS) test(`${shell}: the status of an aborted node (SIGABRT, 134) is passed on or said by each Bash guard`, (t) => {
+  const project = makeProject({ withGit: true, config: { taskCap: { open: 5 } } });
   const PATH = toolsWith(t, 'exit 134');
   const command = 'ls /tmp/x; pkill z; git checkout main; backlog task create q; gh pr merge 1'; // a word for every guard
-  for (const guard of ['kill', 'checkout', 'branch', 'task', 'temp', 'push']) {
+  for (const guard of ['kill', 'checkout', 'temp']) {
     const out = fire(shell, project, guard, command, { PATH });
     assert.deepEqual([out.status, out.stdout], [134, ''], `${guard}: ${out.stderr}`);
   }
+  for (const guard of ['branch', 'task', 'push']) isWarning(fire(shell, project, guard, command, { PATH }), guard, 134);
+});
+
+const isWarning = ({ status, stdout, stderr }, guard, code) => {
+  assert.deepEqual([status, stderr], [0, ''], stdout);
+  const { permissionDecision, additionalContext } = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(permissionDecision, undefined);
+  assert.match(additionalContext, new RegExp(`^Warning from the AgentDesk ${guard} guard: it could not check this command \\(node ended with code ${code}\\), so it was not checked`));
+};
+const setPushGuard = (home, project, pushGuard) => writeOwn(path.join(home, 'settings', 'x.json'), { project: fs.realpathSync(project.root), pushGuard, at: new Date().toISOString() });
+const PUBLISHING = [['branch', 'git merge x'], ['task', 'backlog task create q'], ['push', 'git push origin main']];
+
+for (const shell of SHELLS) test(`${shell}: a branch, task or push guard that cannot run warns, without node or without a file of the plugin`, (t) => {
+  const project = makeProject({ withGit: true, config: { taskCap: { open: 5 } } });
+  for (const [how, code] of [[{ PATH: toolsWith(t, '') }, 127], [{ plugin: filterOnlyRoot(t) }, 1]]) {
+    for (const [guard, command] of PUBLISHING) isWarning(fire(shell, project, guard, command, how), guard, code);
+  }
+  const none = { PATH: toolsWith(t, '') };
+  // the word filter alone, and a project without a monitor: not a word
+  assert.equal(fire(shell, project, 'push', 'echo pushed', none).stdout, '');
+  const plain = { root: removed(t, tmpDir('guard-plain-')), stateDir: project.stateDir, configFile: project.configFile };
+  for (const [guard, command] of PUBLISHING) assert.equal(fire(shell, plain, guard, command, none).stdout, '', guard);
+  const uncapped = makeProject({ withGit: true });
+  assert.equal(fire(shell, uncapped, 'task', 'backlog task create q', none).stdout, '', 'no cap, nothing to skip');
+});
+
+// a plugin whose guard script is there and a file it loads is not
+const withoutLib = (t, name) => {
+  const root = removed(t, tmpDir('guard-nolib-'));
+  fs.cpSync(PLUGIN_DIR, root, { recursive: true });
+  fs.rmSync(path.join(root, 'monitor', 'lib', name));
+  return root;
+};
+
+for (const shell of SHELLS) test(`${shell}: a file the branch, task or push guard loads is gone: it says so`, (t) => {
+  const project = makeProject({ withGit: true, config: { taskCap: { open: 5 } } });
+  for (const [guard, command] of PUBLISHING) isWarning(fire(shell, project, guard, command, { plugin: withoutLib(t, 'config.js') }), guard, 1);
+});
+
+for (const shell of SHELLS) test(`${shell}: a push guard that cannot run refuses a publishing command when set to block, and says nothing when off`, (t) => {
+  const project = makeProject({ withGit: true });
+  const home = removed(t, tmpDir('guard-home-'));
+  const how = { PATH: toolsWith(t, ''), env: { AGENTDESK_HOME: home } };
+  setPushGuard(home, project, 'block');
+  for (const command of ['git push origin main', 'git -C . push', 'gh pr create', 'gh release create v1', 'pnpm publish']) {
+    const out = fire(shell, project, 'push', command, how);
+    assert.deepEqual([out.status, out.stderr], [0, ''], command);
+    const { permissionDecision, permissionDecisionReason } = JSON.parse(out.stdout).hookSpecificOutput;
+    assert.equal(permissionDecision, 'deny', command);
+    assert.match(permissionDecisionReason, /^Refused by the AgentDesk push guard: it could not check this command \(node ended with code 127\), and it is set to block\./);
+  }
+  assert.equal(fire(shell, project, 'push', 'echo pushed', how).stdout, '', 'no publishing command');
+  const other = makeProject({ withGit: true });
+  isWarning(fire(shell, other, 'push', 'git push', how), 'push', 127);
+  setPushGuard(home, project, 'off');
+  assert.equal(fire(shell, project, 'push', 'git push', how).stdout, '');
+});
+
+for (const shell of SHELLS) test(`${shell}: an edit guard that cannot run warns before an edit of the main session in a monitored project`, (t) => {
+  const project = makeProject({ withGit: true });
+  const shellPath = execFileSync('sh', ['-c', `command -v ${shell}`], { encoding: 'utf8' }).trim();
+  const edit = (at, { event = 'PreToolUse', PATH = toolsWith(t, ''), plugin = PLUGIN_DIR } = {}) => {
+    const input = JSON.stringify({ session_id: 's1', cwd: at.root, hook_event_name: event, tool_name: 'Edit', tool_input: { file_path: path.join(at.root, 'a.txt') } });
+    const { status, stdout, stderr } = spawnSync(shellPath, [path.join(plugin, 'hooks', 'on-edit.sh')], { cwd: at.root, encoding: 'utf8', timeout: 30000, input, env: projectEnv(project, { CLAUDE_PROJECT_DIR: at.root, CLAUDE_PLUGIN_ROOT: plugin, PATH }) });
+    return { status, stdout, stderr };
+  };
+  for (const [how, code] of [[{}, 127], [{ PATH: toolsWith(t, 'exit 1') }, 1]]) {
+    const out = edit(project, how);
+    assert.equal(out.status, 0);
+    const { permissionDecision, additionalContext } = JSON.parse(out.stdout).hookSpecificOutput;
+    assert.equal(permissionDecision, undefined);
+    assert.match(additionalContext, new RegExp(`^Warning from the AgentDesk edit guard: it could not check this edit \\(node ended with code ${code}\\)`));
+  }
+  assert.equal(edit(project, { event: 'PostToolUse' }).stdout, '', 'said before the edit only');
+  assert.equal(edit(makeProject({ config: { editGuard: false } })).stdout, '', 'the guard is turned off');
 });

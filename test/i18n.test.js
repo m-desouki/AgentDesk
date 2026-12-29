@@ -4,10 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
-const { MONITOR_DIR, PLUGIN_DIR, makeProject, startScript, runScript, waitFor } = require('./helpers');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, startScript, runScript, waitFor, freshPort } = require('./helpers');
 const i18n = require('../plugin/monitor/i18n');
 
 const { ar, en } = i18n.strings;
@@ -73,8 +72,8 @@ const NO_ZERO_YET = {
   ar: [
     'more', 'notify.waitingMany', 'gear.parallelSub', 'gear.limit', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
     'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts', 'ops.creditWorking',
-    'ops.creditLimit', 'remaining.count', 'remaining.waiting', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
-    'remaining.actions', 'remaining.approvals', 'remaining.waitingTip', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
+    'ops.creditLimit', 'remaining.count', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
+    'remaining.actions', 'remaining.approvals', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
     'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
     'server.janitor.removed', 'sched.dependents', 'sched.ui.idleN', 'sched.ui.cores',
   ],
@@ -187,10 +186,9 @@ test('the dictionary can sit inside the page script, and the page reads it', () 
   assert.match(script, /try \{ localStorage\.setItem\(LANG_KEY, code\); \} catch \{\}/);
 });
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('the server sends the page in the project language, with the dictionary inside; stored feed lines use that language too', async (t) => {
   for (const [language, dir] of [[undefined, 'ltr'], ['ar', 'rtl'], ['en', 'ltr']]) {
-    const port = await freePort();
+    const port = freshPort();
     const project = makeProject({ withGit: true, config: { port, language } });
     const server = startScript(project, 'server.js');
     t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
@@ -227,14 +225,12 @@ test('Arabic plurals say the number once and agree with it', () => {
   assert.equal(p('usual.runs', 20), '(آخر 20 فحصا)');
   assert.equal(p('usual.runs', 5), '(آخر 5 فحوص)');
   assert.equal(p('ops.agentsWorking', 2), 'مساعدان يعملان');
-  assert.match(p('remaining.waitingTip', 3), /^بانتظارك: 3 بنود/);
   assert.equal(p('stale.sec', 45), '45 ثانية');
 });
 
 test('one name for the waiting panel, and no English words for the lanes, the gate or the main branch', () => {
   const ar = i18n.strings.ar;
   assert.equal(ar['wait.zone'], 'بانتظارك');
-  for (const form of Object.values(ar['remaining.waiting'])) assert.match(form, / بانتظارك$/);
   assert.deepEqual(ar.lane, { fast: 'سريع', full: 'كامل' });
   assert.equal(ar['btn.delegate'], 'ينفذها المنسق');
   for (const [key, value] of Object.entries(ar)) {

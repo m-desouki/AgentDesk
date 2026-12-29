@@ -1,8 +1,7 @@
 // The page in a real browser: headless Chrome over the DevTools protocol. SKIP says why not: no Chrome here.
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor, tmpDir } = require('../helpers');
+const { makeProject, startScript, waitFor, tmpDir, freshPort } = require('../helpers');
 const { CHROME, startChrome, stopChrome, removeDir } = require('./chrome');
 
 const SKIP = !CHROME && 'no Chrome here';
@@ -13,7 +12,6 @@ const connect = (url) => new Promise((resolve, reject) => {
   ws.onerror = reject;
   ws.onopen = () => resolve({ send: (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); }), close: () => ws.close() });
 });
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 // For a test that puts its own state in the page's `credit`: run this first. The page reads /api/credit on a timer while its panel is open or
 // the work is on, and an answer already on its way would put the server's state back over the test's. From here on such an answer is old to
@@ -28,7 +26,7 @@ const TEST_MS = 5 * WAIT_MS;
 
 // The built page in Chrome, against a server of its own. config, files: of the project. moreEnv(dir), preload: for the server.
 const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload = [] } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, language: 'en', ...config }, ...(files ? { files } : {}) });
   const dir = tmpDir('agentdesk-gear-');
   const env = { AGENTDESK_HOME: path.join(dir, 'desk'), NODE_OPTIONS: ['calm-load.js', ...preload].map((file) => `--require ${path.join(__dirname, file)}`).join(' ') };

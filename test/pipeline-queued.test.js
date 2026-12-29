@@ -3,18 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { git, makeProject, startScript, waitFor } = require('./helpers');
+const { git, makeProject, startScript, waitFor, freshPort } = require('./helpers');
 const i18n = require('../plugin/monitor/i18n');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
 
 // The row of TASK-7 once the server is up; checks.json is written then, so a record a few seconds old still counts as running.
 const rowFor = async (t, checksOf, { merged } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-7 - Work-7.md': taskFile(7) } });
   if (merged) {
     git(project.root, 'checkout', '-q', '-b', 'task-7');

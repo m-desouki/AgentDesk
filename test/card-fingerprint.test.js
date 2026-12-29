@@ -3,17 +3,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, runScript, startScript, waitFor, tmpDir, pageCookie } = require('./helpers');
+const { makeProject, runScript, startScript, waitFor, tmpDir, pageCookie, freshPort } = require('./helpers');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const decisionFile = (n, title = `Pick one ${n}`) => `---\nid: decision-${n}\ntitle: ${title}\ndate: '2026-11-19'\nstatus: proposed\n---\n\nbody\n`;
 const draftFile = (n, summary) => `---\nid: DRAFT-${n}\ntitle: Idea ${n}\nstatus: To Do\nlabels:\n  - suggestion\ncreated_date: '2026-11-19 10:00'\npriority: medium\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${summary}\n<!-- SECTION:DESCRIPTION:END -->\n`;
 const step = (id, detail) => ({ id, title: `Step ${id}`, detail, status: 'open', createdAt: new Date(Date.now() - 60000).toISOString() });
 
 const boot = async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files: {
     'backlog/decisions/decision-1 - Pick-one-1.md': decisionFile(1),
     'backlog/decisions/decision-2 - Pick-one-2.md': decisionFile(2),
@@ -30,7 +28,7 @@ const boot = async (t) => {
   const server = startScript(project, 'server.js', [], { env: { PATH: `${fakeBacklog}${path.delimiter}${process.env.PATH}`, FAKE_BACKLOG_DIR: fakeBacklog } });
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const base = `http://127.0.0.1:${port}`;
-  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
+  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 }).catch((error) => { throw new Error(`${error.message}; the server said: ${server.errors()}`); });
   const state = async () => (await fetch(`${base}/api/state`)).json();
   const fpOf = async (id) => { const s = await state(); return [...s.decisions, ...s.userActions, ...s.suggestions].find((c) => c.id === id)?.fp; };
   const click = async (body) => {

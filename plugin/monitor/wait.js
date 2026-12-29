@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Records why a task waits, where the page can read it (lib/task-waits.js), or takes that back.
-// usage: wait.js TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|other --why "text"
+// usage: wait.js TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|owner|other --why "text"
 //        wait.js TASK-9 --clear
 const path = require('path');
+const http = require('http');
 const { execFileSync } = require('child_process');
 require('./lib/state-file').endOnRefusal('wait');
 const { cliCommand } = require('./lib/cli-command');
 const config = require('./lib/config').loadConfigOrExit('wait');
 const { storedIdOf } = require('./lib/task-id');
+const { isRootOf } = require('./lib/checkouts');
 const { WaitError, taskIdOf, parseOn, parseWhy, setWait, clearWait, statusInFolder, releaseTagArgs, tagsOf } = require('./lib/task-waits');
 
-const USAGE = `usage: ${cliCommand('wait TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|other --why "text"')}\n       ${cliCommand('wait TASK-9 --clear')}`;
+const USAGE = `usage: ${cliCommand('wait TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|owner|other --why "text"')}\n       ${cliCommand('wait TASK-9 --clear')}`;
 // 2: the arguments are wrong, nothing was tried
 const fail = (message, code = 2) => { console.error(`wait: ${message}${code === 2 ? `\n${USAGE}` : ''}`); process.exit(code); };
 
@@ -28,12 +30,30 @@ const parseArgs = (argv) => {
   return out;
 };
 
+// A repository with no commit yet has no main branch to list tags of: say that, not only that git failed (TASK-639).
+const hasCommits = () => { try { execFileSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: config.repo, timeout: 10000, stdio: 'ignore' }); return true; } catch { return false; } };
 const releaseTags = () => {
   try { return tagsOf(execFileSync('git', releaseTagArgs(config.mainBranch), { cwd: config.repo, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] })); }
-  catch { return fail(`git could not list the release tags of ${config.mainBranch}, so the end of this wait could not be seen: nothing was written`, 1); }
+  catch {
+    if (!hasCommits()) return fail(`the repository has no commits yet, so ${config.mainBranch} has no release tags and the end of this wait could not be seen: nothing was written`, 1);
+    return fail(`git could not list the release tags of ${config.mainBranch}, so the end of this wait could not be seen: nothing was written`, 1);
+  }
 };
 
-const run = () => {
+// `--on checks` says a gate or a batch holds the task. The server is asked whether one runs, or is queued, that holds it (TASK-637: on
+// 2026-12-29 a task was recorded as "waits inside the running batch" when no batch ran, and it left the ready list for three hours).
+// No answer (the server is down, another project's on the port): the wait is written, with a note.
+const askHolds = (task) => new Promise((resolve) => {
+  const request = http.get({ host: '127.0.0.1', port: config.port, path: `/api/work/holds?task=${encodeURIComponent(task)}`, timeout: 15000 }, (response) => {
+    let body = '';
+    response.on('data', (chunk) => { body += chunk; });
+    response.on('end', () => { try { const answer = JSON.parse(body); resolve(response.statusCode === 200 && typeof answer.holds === 'boolean' && isRootOf(answer.root, config.root) ? answer : null); } catch { resolve(null); } });
+  });
+  request.on('timeout', () => request.destroy(new Error('timeout')));
+  request.on('error', () => resolve(null));
+});
+
+const run = async () => {
   const { words, clear, on, why } = parseArgs(process.argv.slice(2));
   const stored = (task) => storedIdOf(config.backlogDir, task);
   const id = stored(taskIdOf(words[0]));
@@ -48,13 +68,17 @@ const run = () => {
     || (['completed', path.join('archive', 'tasks')].some((folder) => statusInFolder(path.join(config.backlogDir, folder), task)) ? 'Done' : '');
   const status = statusOf(id);
   for (const [task, itsStatus] of [[id, status], ...(wait.target ? [[wait.target, statusOf(wait.target)]] : [])]) if (itsStatus === 'Done') fail(`${task} is Done, so there is nothing to wait for: nothing was written`, 1);
+  if (wait.on === 'checks') {
+    const answer = await askHolds(id);
+    if (answer && !answer.holds) fail(`no gate or batch holds ${id} now (${answer.why}): nothing was written. Record what really holds it, or start its gate.`, 1);
+    if (!answer) console.error(`wait: the monitor server did not say whether a gate or batch holds ${id}; written all the same`);
+  }
   setWait(config.stateDir, id, { ...wait, status, ...(wait.on === 'release' ? { tags: releaseTags() } : {}) });
   return console.log(`wait: ${id} waits on ${wait.target || wait.until || wait.on}`);
 };
 
-try { run(); }
-catch (e) {
+run().catch((e) => {
   if (e instanceof WaitError) fail(e.message);
   if (e.code === 'CORRUPT_STATE') fail(e.message, 1);
-  throw e;
-}
+  process.nextTick(() => { throw e; }); // an error nobody expected ends the command as before
+});

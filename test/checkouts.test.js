@@ -2,13 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { git, makeProject, runScript, startScript, tmpDir, waitFor, cpuMs } = require('./helpers');
+const { git, makeProject, runScript, startScript, tmpDir, waitFor, cpuMs, freshPort } = require('./helpers');
 const { ownCheckouts, parseWorktreeList, gitTrouble, otherBacklog, isRootOf } = require('../plugin/monitor/lib/checkouts');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const item = (id, title, extra = '') => `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\ncreated_date: '2026-11-19 10:00'\n${extra}---\n\nbody\n`;
 const BACKLOG = {
   'tasks/task-1 - One.md': item('TASK-1', 'One'),
@@ -22,7 +20,7 @@ const write = (root, name, text) => { fs.mkdirSync(path.dirname(path.join(root, 
 const commitAll = (dir) => { git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'first'); };
 
 const serve = async (t, { config = {}, files = backlogIn('backlog'), prepare = () => {}, env = () => ({}) } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ config: { port, net: false, ...config }, files });
   prepare(project.root);
   const server = startScript(project, 'server.js', [], { env: env(project) });
@@ -63,7 +61,7 @@ const NEWER = item('TASK-2', 'Two, newer', "updated_date: '2026-11-20 10:00'\n")
 test('a project kept in a subfolder of a repository: its tasks and its worktrees\' copies are read', async (t) => {
   const repo = tmpDir('agentdesk-repo-');
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  const port = await freePort();
+  const port = freshPort();
   for (const [name, text] of Object.entries(backlogIn('app/backlog'))) write(repo, name, text);
   write(repo, 'app/.claude/monitor.json', JSON.stringify({ name: 'sub', port, net: false }));
   write(repo, '.gitignore', '.monitor/\nworktrees/\n');

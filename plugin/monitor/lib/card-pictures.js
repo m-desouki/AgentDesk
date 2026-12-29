@@ -1,16 +1,15 @@
-// The pictures a card names (card.js "pictures"): project-relative paths of image files under backlog/docs. The page shows no
-// picture: it has one button per file that copies the command that opens it.
+// The pictures a card names (card.js "pictures"): project-relative paths of image files under backlog/docs. The page draws them
+// as thumbnails on the card and a viewer (decision-335); the server hands out only the files a card lists (/api/picture).
 const fs = require('fs');
 const path = require('path');
 const { isInside } = require('./path-rules');
 
 const PICTURES = { items: 6, length: 300 };
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
-// A newline or another control character in a pasted command would run what follows it.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-// The path is pasted into a shell, and no one quoting holds in all of them (cmd, PowerShell, sh): these are not taken in a
-// picture's name or folders. The project's own folder is not ours to name; the page quotes the whole path.
+// Signs a shell could read as a command, and control characters (a newline among them), are not taken in a picture's name or
+// folders.
 const SHELL_SIGNS = /[$`%&"'\u201c\u201d\u201e\u2018\u2019\u201a\u201b!^;|<>()]/;
 const hasShellSign = (text) => SHELL_SIGNS.test(text) || CONTROL.test(text);
 const docsDir = (config) => path.join(config.backlogDir, 'docs');
@@ -21,7 +20,7 @@ const locate = (config, said) => {
   return isInside(docsDir(config), full) ? full : '';
 };
 
-// What opening the file would really open: the end of its links, which has to be an image file under backlog/docs itself
+// What reading the file would really read: the end of its links, which has to be an image file under backlog/docs itself
 // ("shot.png" may be a link to a script). '' when it is not, or there is no such file.
 const realImage = (config, full) => {
   try {
@@ -47,11 +46,24 @@ const checkPictures = (config, given) => {
   return { pictures };
 };
 
-// The stored list -> [{ name, path }] for the page, the path being the real one. Checked again: details.json is a file anyone
-// can edit, and a link may point elsewhere since.
+// The stored list -> [{ name, said, path }]: the name, the stored path and the real file. Checked again: details.json is a file
+// anyone can edit, and a link may point elsewhere since.
 const shownPictures = (config, stored) => (Array.isArray(stored) ? stored.slice(0, PICTURES.items) : [])
-  .map((said) => locate(config, said)).filter(Boolean)
-  .map((full) => ({ name: path.basename(full), path: realImage(config, full) }))
+  .map((said) => ({ said, full: locate(config, said) })).filter(({ full }) => full)
+  .map(({ said, full }) => ({ name: path.basename(full), said, path: realImage(config, full) }))
   .filter((picture) => picture.path);
 
-module.exports = { checkPictures, shownPictures };
+// The real file of the picture `said`, when a card of `details` lists exactly that text; '' for anything else. The text asked
+// for is only compared, never resolved: what is opened is what the card stored.
+const listedPicture = (config, details, said) => {
+  const lists = Object.values(details || {}).map((entry) => entry?.pictures).filter(Array.isArray);
+  const found = lists.map((list) => shownPictures(config, list).find((picture) => picture.said === said)).find(Boolean);
+  return found ? found.path : '';
+};
+
+// The content type comes from the real file's extension, from this list alone.
+const PICTURE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const pictureType = (file) => PICTURE_TYPES[path.extname(file).toLowerCase()];
+const PICTURE_MAX_BYTES = 20 * 1024 * 1024;
+
+module.exports = { checkPictures, shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES };

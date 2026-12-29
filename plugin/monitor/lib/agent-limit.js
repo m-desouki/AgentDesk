@@ -15,6 +15,8 @@ const { TASK_ID, tasksOf } = require('./agent-tasks');
 const { timeOf } = require('./backlog-time');
 const { isJob } = require('./job-host');
 const { readWorkSettings, agentLimitOf, countAgents } = require('./work-settings');
+const { isTakeoverPending } = require('./takeover');
+const { refIn, roleTagOf } = require('./launch-text');
 
 // From a launch to its row. Short on purpose: a launch that the permission check refused, or that was cancelled, stays on record, and no
 // event says so. Launches of one answer come within moments; an agent that may start has its row a moment later.
@@ -90,12 +92,20 @@ const listed = (names, separator) => `${names.slice(0, MAX_NAMED).join(separator
 const nameOf = (row) => listed(tasksOf(row).filter((id) => id.length <= 40 && TASK_ID.test(id)), ', ') || 'no task';
 const idOf = (word, id) => (/^[\w.:-]{1,64}$/.test(id) ? `${word} ${id}` : `${word === 'agent' ? 'an' : 'a'} ${word}`);
 
+// The one launch that records the work from before the setup (the coordinator skill, "Taking over existing work": a [research] run with no
+// task): the agents that were running then take no place against it, or with parallel work off it could never start.
+const isTakeoverSurvey = (config, event) => {
+  const description = event.tool_input?.description;
+  return roleTagOf(String(description || '')).role === 'researcher' && !refIn(description) && isTakeoverPending(config);
+};
+
 // Why this launch must not start, or ''. agents: agents.json; launches: the launches on record.
 const limitRefusal = ({ config, event, agents, launches, env = process.env, now = Date.now() }) => {
   if (event.agent_id) return ''; // a subagent's own launch
   const limit = agentLimitOf(config.root, env);
   if (!limit) return '';
-  const rows = rowsAtWork(config, agents, event.session_id, now);
+  const isSurvey = isTakeoverSurvey(config, event);
+  const rows = rowsAtWork(config, agents, event.session_id, now).filter((row) => !(isSurvey && row.adopted));
   const starting = startingLaunches(launches, agents, event, now);
   const asWorker = (row) => ({ active: true, name: row.id, kind: isJob(row) ? 'job' : undefined, credit: row.credit === true });
   const counted = rows.filter((row) => countAgents([asWorker(row)]));

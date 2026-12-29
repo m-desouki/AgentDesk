@@ -162,4 +162,4 @@ const rememberReopened = (stateDir, request) => {
   updateJson(path.join(stateDir, APPLIED_FILE), (saved) => { saved[reopenedKey(request.target)] = request.id; }, {}, { onCorrupt: 'reset' });
 };
 
-module.exports = { decisionTitle, markedDecision, CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };
+module.exports = { decisionTitle, markedDecision, CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, listedLabels, answerArgs, isRefusedStatus, plainAnswerArgs };

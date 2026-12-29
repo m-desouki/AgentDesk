@@ -3,19 +3,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor, runScript, withCardFp, pageCookie } = require('./helpers');
+const { makeProject, startScript, waitFor, runScript, withCardFp, pageCookie, freshPort } = require('./helpers');
 const { ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 const i18n = require('../plugin/monitor/i18n');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-12-01 10:00'\nlabels: []\n---\n\nbody\n`;
 const DAY = 24 * 3600 * 1000;
 const card = (id, extra = {}) => ({ id, title: `Step ${id}`, detail: 'do it', status: 'open', createdAt: new Date(Date.now() - 60000).toISOString(), ...extra });
 
 const boot = async (t, actions, files = {}, requests = []) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port }, files });
   fs.mkdirSync(project.stateDir, { recursive: true });
   const file = path.join(project.stateDir, 'user-actions.json');

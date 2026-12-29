@@ -78,7 +78,7 @@ decision(7, pick('Which chart library for the reports page?', 'أي مكتبة �
 decision(8, pick('Ship the new sign-up flow to everyone?', 'هل ننشر مسار التسجيل الجديد للجميع؟'), 3 * HOUR);
 
 decision(9, pick('What should the new dashboard show?', 'ماذا تعرض لوحة المتابعة الجديدة؟'), 100 * MIN);
-// two made-up pictures a card can name: the page has a button per file that copies the command that opens it
+// two made-up pictures a card can name: the page shows them as thumbnails that open large
 const shot = (name, color) => write(`backlog/docs/shots/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="${color}"/><rect x="60" y="60" width="520" height="60" rx="8" fill="#fff"/><rect x="60" y="150" width="520" height="150" rx="8" fill="#fff" opacity=".7"/></svg>\n`);
 shot('checkout-before', '#8a94a6'); shot('checkout-after', '#3b6fd4');
 

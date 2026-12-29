@@ -21,11 +21,10 @@
 //               merged: its merge is on the main branch and nobody updated its status (`mergedUnclosed`, server.js)
 //   deferred    deferred by the owner, or labelled later, or its decision card was deferred; `byClick`: the owner's own click did it, on the
 //               task or on its decision card (a label alone is no click)
-// `count` is the listed tasks (the sum of the groups). `owner` is the waiting cards, the hand's own number when the server passes it
-// (`ownerCount`, state.ownerWaiting.count): one card can name two tasks, two cards one task, and a card can name none.
+// `count` is the listed tasks (the sum of the groups). The waiting cards are counted by the hand alone (state.ownerWaiting).
 // A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A decision whose card
 // has a `task` field asks about those tasks only (askedTasksOf, lib/waiting-on.js). A waiting card that
-// names no task is never guessed onto one; it only adds to the owner count.
+// names no task is never guessed onto one.
 // "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by the owner's click.
 const { settledByOwner } = require('./owner-wait');
 const { tasksOf } = require('./agent-tasks');
@@ -44,9 +43,7 @@ const shownStatus = (task) => (task.deferred || (task.labels || []).includes('la
 // The cards still waiting on the owner. byTask: TASK id -> how many of each kind name it, { decision: 1, action: 2 }; total: all of them.
 const ownerCards = ({ decisions, userActions, waits }) => {
   const byTask = new Map();
-  let total = 0;
   const add = (ids, kind) => {
-    total += 1;
     for (const id of new Set(ids)) {
       const cards = byTask.get(id) || {};
       byTask.set(id, { ...cards, [kind]: (cards[kind] || 0) + 1 });
@@ -54,7 +51,7 @@ const ownerCards = ({ decisions, userActions, waits }) => {
   };
   for (const d of decisions) if (d.open !== false && waits(d)) add(askedTasksOf(d), 'decision');
   for (const a of userActions) if (a.status !== 'done' && waits(a)) add([normalId(a.task), ...taskRefs(a.title)].filter(Boolean), a.isQuestion ? 'question' : 'action');
-  return { byTask, total };
+  return byTask;
 };
 
 const dependenciesOf = (task) => (Array.isArray(task.dependencies) ? task.dependencies : String(task.dependencies || '').split(',')).map(taskRefOf).filter(Boolean);
@@ -104,10 +101,9 @@ const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, cr
 // project's own status that holds it.
 // waits(card): the card still waits on the owner.
 const waitContext = ({ tasks, decisions = [], userActions = [], liveTaskIds = new Set(), saidByTask = new Map(), waits }) => {
-  const { byTask, total } = ownerCards({ decisions, userActions, waits });
+  const byTask = ownerCards({ decisions, userActions, waits });
   return {
     cardsByTask: byTask,
-    cardTotal: total,
     // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
     awaitsApproval: (task) => task.status === 'To Do' && needsDecision(task) && !task.asked && !liveTaskIds.has(task.id) && waits(task),
     tasksById: new Map(tasks.filter(Boolean).map((t) => [taskRefOf(t.id), t])),
@@ -168,12 +164,11 @@ const groupOf = (task, { kind, reason, begun }) => {
 // agent; pipelineRows) is left out. liveTaskIds, the tasks somebody works on (fresh edits in a worktree count), is the hand's rule for
 // approvals and hides nothing: such a task was once in neither list.
 // saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none'); lastRunByTask: TASK id -> how its last run ended.
-const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), putAway = [], now = Date.now(), staleAfterMs = Infinity }) => {
+const remainingTasks = ({ tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), putAway = [], now = Date.now(), staleAfterMs = Infinity }) => {
   const waits = (item) => !item.deferred && !item.withCoordinator && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
   const putOffByCard = new Set(decisions.filter((d) => d.deferred && d.open !== false).flatMap(askedTasksOf));
   const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults, putOffByCard };
   const work = { lastRunByTask, finishedParts: partsDone([...tasks, ...putAway]) };
-  const { cardTotal, awaitsApproval } = context;
   const shownId = (id) => normalId(id) || String(id || '');
   const live = new Set([...shownTaskIds, ...pipelineRows.map((row) => row.id)].map(shownId));
   const open = tasks.filter((t) => t && t.status !== 'Done' && shownId(t.id));
@@ -196,7 +191,7 @@ const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = 
       return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why) };
     })
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNumber(a.id, b.id));
-  return { count: rows.length, owner: Number.isFinite(ownerCount) ? ownerCount : cardTotal + open.filter(awaitsApproval).length, rows };
+  return { count: rows.length, rows };
 };
 
 // The tasks of the live agents the page draws in «Live operations» (otherLiveAgents in index.html), whatever their role. Fresh edits in a

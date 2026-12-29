@@ -14,6 +14,7 @@ const { tasksOf } = require('./agent-tasks');
 const { isJob } = require('./job-host');
 const { readChecks, isQueued } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
+const { hasLabel, LABEL } = require('./scheduler/rules');
 const { escapeRegExp } = require('./plain-name');
 const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
@@ -54,7 +55,17 @@ const creditLine = (config) => {
   if (record.problem) return '';
   if (record.stopped && record.stopped !== 'owner') return `Console credit: stopped (${String(record.stopped).slice(0, 30)}).`;
   if (!record.enabled) return 'Console credit: off.';
-  return `Console credit: on${Number.isFinite(record.leftUsd) ? `, $${record.leftUsd.toFixed(2)} left` : ''}.`;
+  return `Console credit: on${[Number.isFinite(record.leftUsd) ? `$${record.leftUsd.toFixed(2)} left` : '', placesText(record), unlabelledText(config)].filter(Boolean).map((part) => `, ${part}`).join('')}.`;
+};
+// From the record alone: a run with no outcome is at work. What the server alone knows (results that wait for a review) is not counted.
+const placesText = (record) => `${Math.max(0, record.atOnce - record.runs.filter((run) => run && !run.outcome).length)} of ${record.atOnce} places free`;
+// Every open To Do task, also one that an area or a dependency holds back. '' when the tasks cannot be read or all have the label.
+const unlabelledText = (config) => {
+  try {
+    const count = [...readTasks(path.join(config.backlogDir, 'tasks')).values()]
+      .filter((task) => task.status === 'To Do' && !hasLabel(task, LABEL.creditOk)).length;
+    return count ? `${count} open ${count === 1 ? 'task' : 'tasks'} without ${LABEL.creditOk}` : '';
+  } catch { return ''; }
 };
 // '' when the record has nothing under way and nothing from a gate. A part that cannot be read is left out.
 const snapshotOf = (config, now = Date.now()) => {

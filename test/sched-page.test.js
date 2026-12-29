@@ -53,7 +53,7 @@ test('the line is calm when nothing is fresh and free, hidden when there is no o
   assert.equal(textOf(PAGES.en.schedRowHtml(calm, NOW)), '|Ready now|Nothing is ready now · 1 waiting on other work · 1 not moving|');
   assert.equal(PAGES.en.schedRowHtml(scheduleOf([]), NOW), '');
   assert.equal(PAGES.en.schedRowHtml({ status: 'off', ready: [], idle: [], waiting: [] }, NOW), '');
-  assert.match(html, /const markup = schedData \? schedRowHtml\(schedData\) : '';\s+box\.hidden = !markup;/, 'no gap or border when it is empty');
+  assert.match(html, /const markup = schedData \? schedRowHtml\(schedData, Date\.now\(\), state\) : '';\s+box\.hidden = !markup;/, 'no gap or border when it is empty');
 });
 
 test('the drawer in Arabic and in English: ready in order, the fold, what waits and for what, the room', () => {
@@ -101,6 +101,34 @@ test('a high load is a warning on the line and in the room; the list stays, and 
   assert.match(drawer, /&lt;b&gt;&quot;x&quot;&lt;\/b&gt;/);
   assert.equal(drawer.includes('<b>"x"'), false);
   assert.match(textOf(PAGES.en.schedBodyHtml({ ...high, room: { ...high.room, load: { one: 1, limit: 4, cores: 10, high: false } } }, NOW)), /\|1\|\/ 4\|$/, 'a set limit is not called cores');
+});
+
+test('a free place and a ready task that nobody started: the line says why in one short sentence', () => {
+  const list = scheduleOf([item('TASK-1', 'start-build', { readyAt: NOW - 25 * MIN }), item('TASK-2', 'start-review'), item('TASK-3', 'merge')]);
+  const work = { paused: false, parallel: true, agents: 3, running: 1 };
+  const toDo = (id, extra = {}) => ({ id, status: 'To Do', labels: [], ...extra });
+  const tasks = [toDo('TASK-1'), toDo('TASK-2', { status: 'In Progress' })];
+  const stateOf = (changed = {}, level = 'safe', extra = {}) => ({ work: { ...work, ...changed }, machine: { level }, tasks, taskWaits: {}, ...extra });
+  const why = (language, changed, level, d = list, extra = {}) => PAGES[language].schedRowHtml(d, NOW, stateOf(changed, level, extra)).match(/<span class="sg-why" title="([^"]*)">/)?.[1] || '';
+  assert.equal(why('ar'), 'الأماكن الفارغة: 2 من 3 · اثنتان تنتظران مساعدا · أقدمها منذ 25 د · لم يبدأها المنسق بعد', 'a merge needs no agent and is not counted');
+  assert.equal(why('en'), 'Free places: 2 of 3 · 2 need an agent · the oldest ready 25m ago · the coordinator has not started them yet');
+  assert.equal(why('en', {}, 'high'), why('en'), 'a high load holds no start');
+  assert.match(why('en', {}, 'danger'), /load is very high/);
+  assert.match(why('en', { running: 3 }, 'danger'), /limit is reached: 3 of 3/);
+  assert.match(why('en', { parallel: false }), /Parallel work is off/);
+  assert.match(why('en', { parallel: false, running: 0 }), /^Free places: 1 of 1 /);
+  assert.match(why('en', { paused: true }), /^New tasks are paused · .*· 1 needs an agent · ready 6m ago ·/, 'a pause holds only the tasks not yet begun');
+  const build = scheduleOf([item('TASK-1', 'start-build')]);
+  assert.equal(why('en', { paused: true }, 'safe', build), 'New tasks are paused');
+  assert.equal(why('en', {}, 'safe', scheduleOf([item('TASK-3', 'merge')])), '', 'nothing that needs an agent');
+  assert.equal(why('en', {}, 'safe', scheduleOf([item('TASK-1', 'start-build', { blocked: { code: 'owner' } })])), '');
+  assert.match(why('en', {}, 'safe', list, { taskWaits: { 'TASK-001': { on: 'owner' } } }), /· 1 needs an agent ·/, 'a task with a recorded wait is not blamed');
+  assert.equal(why('en', {}, 'safe', build, { taskWaits: { 'TASK-1': { on: 'owner' } } }), '');
+  for (const held of [{ labels: ['hold'] }, { labels: ['draft'] }, { deferred: true }, { labels: ['visual'] }, { status: 'In Progress' }]) assert.equal(why('en', {}, 'safe', build, { tasks: [toDo('TASK-1', held)] }), '', JSON.stringify(held));
+  assert.match(why('en', {}, 'safe', build, { tasks: [toDo('TASK-1', { labels: ['visual', 'mockup-ok'] })] }), /1 needs an agent/);
+  assert.doesNotMatch(why('en', {}, 'safe', scheduleOf([item('TASK-1', 'start-build', { readyAt: NOW })])), /ago|now ·/);
+  assert.equal(PAGES.en.schedRowHtml(list, NOW).includes('sg-why'), false, 'no state yet: no reason');
+  assert.match(PAGES.en.schedRowHtml(list, NOW, stateOf()), /aria-label="[^"]*Free places: 2 of 3/);
 });
 
 test('ids in a hold are marked whole: TASK-3 beside TASK-31', () => {

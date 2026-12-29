@@ -92,4 +92,4 @@ const rejectedCard = (config, tasks, requests) => {
   return null;
 };
 
-module.exports = { rejectedCard };
+module.exports = { rejectedCard, isPostponed };

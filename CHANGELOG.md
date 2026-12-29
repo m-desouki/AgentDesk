@@ -2,6 +2,60 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.8.2 (2026-12-29)
+
+**Update: a new project gets a port no other project holds, the server says when a plugin update left it broken, the report window is one step, and the page is shorter and clearer.** The push guard also takes plain Arabic words for a merge and a release.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### The page
+
+- **The report window is one step.** It opens prepared: "We found the error and prepared the report", one optional note (from the gear: one question, "What happened?"), and a short list of what will be sent, with a green line that counts what the cleaning replaced. **Read the full text** shows the whole text with the marks highlighted, with **Edit text** and **Copy text**. The diagnostics are a switch, on by default, and go into the link. One button, **Open GitHub and send**, opens a new short form (`monitor_report.yml`: two boxes, labels `bug` and `from-monitor`) with everything filled in; the window then asks **I sent it** (hides the alert) or **I did not**. **No GitHub account? Copy the report** copies it all. The title no longer carries the whole error line or a masked value. A report too long for a link first drops the last diagnostics lines and is copied; the window says so in a neutral line, and a success never shows in red. Gone: the Cancel button (× stays), the editable diagnostics box with its copy button, and the "Added automatically" line.
+- **A decision card shows its pictures as thumbnails.** A click opens one large inside the monitor, instead of a button that copies a command to open it.
+- **"Ready now" says why a ready task has not started:** new tasks are paused, parallel work is off, the agent limit is reached, the machine load is very high, or places are free and the coordinator has not started it yet.
+- **A task's details start with where it stands.** **State now** and **Task record** (build, review, gate and merge, with times and models) come before the description.
+- **Running operations get the room.** When the rows do not fit, **Remaining** folds to its title and opens on a click.
+- **Recent changes folds the lines the program writes by itself** (a gate or job started in the background, a task ready and not started, the cleanup's notes) into one grey line that opens on a click. **Important only** turns the folding off and on. Lines written before this update are not folded.
+- **"Later" on a decision card now defers it.** The card stays in the deferred list, where **Restore** brings it back. A note typed with it reaches the coordinator.
+- **The count on All tasks counts open tasks only,** and the archive button has no number.
+- **The deploy box shows the latest release and its date** when no deploy is recorded, and a project with no deploy has no empty Deploys panel.
+- **An agent's row shows the task's title** from the backlog; the agent's description is in the tooltip.
+- **The agent count counts only agents at work.** One that delivered its report and only waits on a background command is greyed, says so and is not counted.
+- The coordinator's role line and the last full gate share one line; the commit and date are in a tooltip.
+- **Removed:** the **Recent agents** block (the Agents tab lists them) and the chip in **Remaining** that counted cards waiting for you (the button at the top counts them).
+- The task id in the header's gate box is no longer bold.
+
+### The coordinator
+
+- **It hears about free places and ready tasks while work runs,** not only when everything has stopped: with each of your messages and each agent's report. A ready task that nobody started is named again every 5 minutes, and a task that waits for you can be recorded so (`--on owner`) and leaves "Ready now".
+- **It is woken when the running work changes, not only by your clicks and ready tasks:** a batch or a gate starting or ending, a branch a batch left out (with what to do about it), an agent of another session or of the Console credit ending, a recorded wait that no longer holds, and ready work while nothing runs. This covers work the server starts by itself, which woke nobody before. A wait "on checks" is now refused while no gate or batch holds or queues the task. New setting `workWake`: a gate or batch start wakes too unless `wakeOnStart` is `false`, and `maxPerHour` (12) limits the less urgent wakes. A wait "on release" in a repository with no commits now says so.
+- **Agents already running when the monitor was set up show as working,** and old In Progress tasks are not asked about until the existing work is recorded.
+- It puts at most one mockup on a decision card, and a before/after comparison is one labelled picture.
+
+### Setup, the server and gates
+
+- **A new project no longer gets a port that another project holds.** `init` and `start` record each project's port in `~/.agentdesk/ports.json`; `init` picks a free one and refuses a held one.
+- **`init` adds `.monitor/` to the project's `.gitignore`** and says so; `start` in an older project that does not ignore it warns once.
+- **A server left broken by a plugin update is now said, and `/agentdesk:start` restarts it** when no gate or deploy runs.
+- **`stop` refuses while a gate runs,** and a restart that fails no longer leaves the project without its janitor. `status` says when the janitor is not running.
+- **A gate that waits for the machine gets the next turn.** New test runs of AgentDesk's own `npm test` now wait behind it, so runs one after another can no longer keep a gate waiting.
+- A gate whose process was killed no longer leaves its tests running: the janitor closes them, frees its locks and records the run as interrupted.
+
+### Guards
+
+- **The push guard takes plain words for a merge and a release,** such as «ادمج طلب 12», «أطلق v1.2.0» or "push the work", and counts two actions joined in one message. A negation, a question or pasted text still approves nothing.
+- The hook commands of the shell scripts are now plain `sh "<script>"; exit 0`. A guard that cannot run no longer fails with an exit code: the kill, checkout, push, branch, task and edit guards refuse or warn by their kind, and the temp-folder and background hooks let the call through without a warning.
+
+### Fixed
+
+- Work on your Console credit: with the runs on a credit host, a first build is now refused while the next turn is the credit's. The coordinator is also told how many credit places are free and how many open tasks lack the `credit-ok` label.
+- Small clean-ups for a project with work under way: `survey` names an In Progress task with no branch and no commit; a damaged ledger of clicks is read from its copy; the reminder of waiting clicks no longer counts unverified lines; your own `.claude/launch.json` keeps its layout; a hand-recorded agent row not updated since a restart shows as unconfirmed.
+
+### For people who work on AgentDesk
+
+- A change no longer edits the user docs; they are updated once, at release, in both languages.
+- The plugin's README names the remote gate under Network, and `ssh` and `ssh-keygen` among the programs it runs.
+
 ## 1.8.1 (2026-12-29)
 
 **Update: an idea goes to a decision card before any work starts, the button watcher says so when a sandbox cuts it off from the monitor, a high load no longer holds new work, and the report button sees and hides more.** A gate's tests can no longer reach your running monitor, and the push guard keeps a release named after a merge. Everyone should update.

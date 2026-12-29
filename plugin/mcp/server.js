@@ -113,7 +113,7 @@ const explanationProperties = {
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
   removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
-  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows them on the card as thumbnails that open large inside the monitor', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
@@ -213,8 +213,8 @@ const TOOLS = [
     name: 'monitor_task_wait',
     title: 'Record why a task waits',
     annotations: CHANGES,
-    description: 'Records why a task waits while no agent works on it: on another task, the release, the checks, a review, a moment or something else, with a short reason. A task has one wait, and a new one replaces it. The wait ends by itself once an agent starts on the task, its status changes (not to In Progress) or it is Done, the awaited task is Done, a new v* tag is on the main branch (release), or the moment has passed (time); clear ends it by hand.',
-    inputSchema: { type: 'object', properties: { task: text('TASK-n that waits'), on: text('What it waits on: task:TASK-n, release, checks, review, time:<ISO time with its zone> or other'), why: text('The reason, at most 200 characters on one line, in the project language'), clear: { type: 'boolean', description: 'true ends the wait; on and why are then left out' } }, required: ['task'] },
+    description: 'Records why a task waits while no agent works on it: on another task, the release, the checks, a review, a moment, the owner (a step of theirs that has no card: the task then leaves «Ready now») or something else, with a short reason. A task has one wait, and a new one replaces it. The wait ends by itself once an agent starts on the task, its status changes (not to In Progress) or it is Done, the awaited task is Done, a new v* tag is on the main branch (release), or the moment has passed (time); clear ends it by hand.',
+    inputSchema: { type: 'object', properties: { task: text('TASK-n that waits'), on: text('What it waits on: task:TASK-n, release, checks, review, time:<ISO time with its zone>, owner or other'), why: text('The reason, at most 200 characters on one line, in the project language'), clear: { type: 'boolean', description: 'true ends the wait; on and why are then left out' } }, required: ['task'] },
     run: ({ task, on, why, clear }) => runScript('wait.js', [task, ...(clear ? ['--clear'] : []), ...(on != null ? ['--on', on] : []), ...(why != null ? ['--why', why] : [])]),
   },
   {

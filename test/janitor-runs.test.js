@@ -3,10 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { makeProject, needsBacklogCli, runScript, startScript, tmpDir, readJson, sleep, waitFor, MONITOR_DIR } = require('./helpers');
+const { makeProject, needsBacklogCli, runScript, startScript, tmpDir, readJson, sleep, waitFor, MONITOR_DIR, freshPort } = require('./helpers');
 const { forScript } = require('./support/for-script');
 const { createJanitorRuns, resultOf } = require('../plugin/monitor/lib/janitor-runs');
 const { decisionFacts } = require('../plugin/monitor/lib/decisions');
@@ -16,7 +15,6 @@ const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 
 const psWorks = inspectPids([process.pid]).has(process.pid);
 const skip = !psWorks && 'ps is blocked here (sandbox)';
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 const runLines = (stateDir) => lines(path.join(stateDir, 'janitor.jsonl')).map((line) => JSON.parse(line)).filter((row) => row.run);
 const configOf = (project) => loadConfig({ cwd: project.root, env: {} });
@@ -136,7 +134,7 @@ test('one --apply round at a time: with the lock held a run closes nothing and s
 });
 
 test('the server runs the janitor when a row ends and says the result in /api/state', { skip }, async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const { project, isThere } = withLeftover({ port, net: false, openInBrowser: false });
   const agents = path.join(project.stateDir, 'agents.json');
   const startedAt = new Date().toISOString();

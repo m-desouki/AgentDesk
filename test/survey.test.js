@@ -99,7 +99,8 @@ test('survey: a task In Progress is matched to a merged branch it names in its t
   ];
   for (const [id, status, body] of rows) write(root, `backlog/tasks/${id.toLowerCase()} - x.md`, task(id, 'x', status, body));
   const said = surveyOf(project).contradictions;
-  assert.deepEqual(said.map((row) => row.id), ['TASK-1']);
+  assert.deepEqual(said.map((row) => row.id), ['TASK-1', 'TASK-5']);
+  assert.match(said[1].git, /^no branch and no commit/);
   assert.match(said[0].git, /^merged into the main branch on /);
 });
 
@@ -136,9 +137,10 @@ test('survey: a branch only on the remote is listed when it is this user\'s, els
   assert.deepEqual([mine.recent.map((b) => [b.name, b.onlyOnRemote]), mine.othersOnRemote], [[['mine/a', true]], 0]);
 });
 
-// Each in a folder of its own: init also reads the configs beside the project, and two of these use the same port.
+// Each in a folder of its own, with a port of its own: init refuses one that a config beside it or a listed project holds.
+let inits = 0;
 const freshFolder = (t) => { const own = tmpDir('takeover-'); const root = path.join(own, 'shop'); fs.mkdirSync(root); t.after(() => fs.rmSync(own, { recursive: true, force: true })); return { root }; };
-const init = (project) => { const out = spawnSync(process.execPath, [CLI_FILE, 'init', '--name', 'shop', '--port', String(quietPort())], { cwd: project.root, encoding: 'utf8', env: projectEnv(project) }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+const init = (project) => { const out = spawnSync(process.execPath, [CLI_FILE, 'init', '--name', 'shop', '--port', String(quietPort() + inits++)], { cwd: project.root, encoding: 'utf8', env: projectEnv(project) }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
 const MISSING = /nobody has recorded it yet/;
 
 test('init in a project with history: the session is asked to record it until `survey --done`', (t) => {
@@ -243,4 +245,36 @@ test('survey: no filter that the files of a credit run choose is started, and a 
   assert.equal(fs.existsSync(ran), false);
   write(root, `${folder}/.git`, 'gitdir: /somewhere/else\n');
   assert.deepEqual(surveyOf(project).problems, [`git status gave no answer in worktree ${folder}`]);
+});
+
+test('survey: a task In Progress with no branch and no commit is named; a commit or a branch of its own is enough', (t) => {
+  const project = makeProject({ withGit: true });
+  const { root } = project;
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  write(root, 'src/b.js', 'b');
+  commitAt(root, 'TASK-2: first half');
+  git(root, 'branch', 'task-3-short-words');
+  for (const [id, status] of [['TASK-1', 'In Progress'], ['TASK-2', 'In Progress'], ['TASK-3', 'In Progress'], ['TASK-4', 'To Do'], ['TASK-12', 'In Progress']]) write(root, `backlog/tasks/${id.toLowerCase()} - x.md`, task(id, 'x', status));
+  commitAt(root, 'backlog: create TASK-1'); // a commit of the backlog tool alone is no work
+  assert.deepEqual(surveyOf(project).contradictions.map((row) => row.id), ['TASK-1', 'TASK-12']);
+});
+
+test('survey: the .monitor/ line the setup adds to .gitignore is not work, any other change to that file is', (t) => {
+  const project = makeProject({ withGit: true });
+  const { root } = project;
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  write(root, '.gitignore', 'node_modules/');
+  commitAt(root, 'own ignore list');
+  write(root, '.gitignore', 'node_modules/\n.monitor/\n'); // the file had no newline at its end
+  assert.equal(surveyOf(project).uncommitted, null);
+  write(root, '.gitignore', 'node_modules/\n.monitor/\ndist/\n');
+  assert.deepEqual(surveyOf(project).uncommitted.names, ['.gitignore']);
+});
+
+test('survey: once the .monitor/ line is committed, any later edit of .gitignore shows, blank lines too', (t) => {
+  const project = makeProject({ withGit: true }); // its first commit holds the line
+  const { root } = project;
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  write(root, '.gitignore', '.monitor/\n\n');
+  assert.deepEqual(surveyOf(project).uncommitted.names, ['.gitignore']);
 });

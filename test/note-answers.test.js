@@ -3,9 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
-const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
+const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir, freshPort } = require('./helpers');
 const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 const { latestNotes, CLOSED_CARD_MS } = require('../plugin/monitor/lib/note-answers');
 
@@ -142,7 +141,7 @@ test('after the card was opened again, an earlier click is not the owner\'s choi
 
 test('the server notes that a decision is open again after a click was applied', async (t) => {
   const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: '', createdAt: minutesAgo(8), status: 'done' };
-  const project = projectWith([note(), click], { config: { port: await freePort() }, files: { [decisionPath(1)]: decision(1) } });
+  const project = projectWith([note(), click], { config: { port: freshPort() }, files: { [decisionPath(1)]: decision(1) } });
   const file = path.join(project.stateDir, 'applied-decisions.json');
   fs.writeFileSync(file, JSON.stringify({ 'decision-1': CLICK }));
   const { state } = await serve(t, project);
@@ -204,10 +203,9 @@ const serve = async (t, project) => {
   const noteOf = async (target) => (await state()).notes.find((n) => n.target === target);
   return { base, state, post, noteOf, act: async (body) => post(await withCardFp(base, body)) };
 };
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 test('"Read" is a click with the same proof as the others, names the answer it was pressed on, and is kept by the server', async (t) => {
-  const project = projectWith([note()], { config: { port: await freePort() } });
+  const project = projectWith([note()], { config: { port: freshPort() } });
   const { state, post, act, noteOf } = await serve(t, project);
   assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'The first is lighter.' }).status, 0);
   const shown = await waitFor(async () => { const n = await noteOf('decision-1'); return n?.answer ? n : null; }, { what: 'the answer' });
@@ -238,7 +236,7 @@ test('"Read" is a click with the same proof as the others, names the answer it w
 });
 
 test('"Read" only marks the answer as read: no decision changes and no request is written, on an open or a closed card', async (t) => {
-  const project = projectWith([note(), note({ id: CLICK, target: 'decision-2' })], { config: { port: await freePort() } });
+  const project = projectWith([note(), note({ id: CLICK, target: 'decision-2' })], { config: { port: freshPort() } });
   const { state, post, noteOf } = await serve(t, project);
   for (const id of [NOTE, CLICK]) assert.equal(closing(project)({ id, status: 'done', message: 'The first is lighter.' }).status, 0);
   fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'accepted'));
@@ -254,7 +252,7 @@ test('"Read" only marks the answer as read: no decision changes and no request i
 
 test('after the update: an old answer is no news, on an open or a closed card, until the coordinator corrects it', async (t) => {
   const old = (id, target) => [note({ id, target }), { id, status: 'done', at: minutesAgo(5), message: 'Answered in the chat.', by: 'session' }];
-  const project = projectWith([...old(NOTE, 'decision-1'), ...old(CLICK, 'decision-2')], { config: { port: await freePort() }, files: { [decisionPath(1)]: decision(1), [decisionPath(2)]: decision(2, 'superseded') } });
+  const project = projectWith([...old(NOTE, 'decision-1'), ...old(CLICK, 'decision-2')], { config: { port: freshPort() }, files: { [decisionPath(1)]: decision(1), [decisionPath(2)]: decision(2, 'superseded') } });
   const { state, noteOf } = await serve(t, project);
   assert.deepEqual((await state()).notes.map((n) => [n.target, n.answer, n.isNew]), [['decision-1', 'Answered in the chat.', false]]);
   assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'The first is lighter.' }).status, 0);
@@ -285,7 +283,7 @@ const openPage = async (t, base) => {
 };
 
 test('in a browser: the waiting line, the new answer first with a dot, the full text, "Read", and a card closed before it was read', { skip: SKIP, timeout: 120000 }, async (t) => {
-  const project = projectWith([note({ target: 'decision-2' })], { config: { port: await freePort(), language: 'en' } });
+  const project = projectWith([note({ target: 'decision-2' })], { config: { port: freshPort(), language: 'en' } });
   const { base } = await serve(t, project);
   const { run, eventually } = await openPage(t, base);
   const row = (n) => `document.querySelector('#decisions .row[data-item="decision-${n}"]')`;

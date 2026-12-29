@@ -25,6 +25,7 @@ const LABELS = [
     'janitor run failed', 'janitor card failed',
     'load guard: feed line not written', 'load guard failed', 'load cards: sweep failed',
     'auto gate failed',
+    'work watch: the facts could not be read', 'work events failed', 'work holds failed', 'work events not written', 'work pass failed',
   ].map((label) => [new RegExp(`^${escapeRegExp(label)}(?![\\w-])`), label]),
   [/^page guard: index\.html or i18n\.js does not compile/, 'page does not compile'],
   [/^could not close the user-action card(?: \S+)?/, 'could not close the user-action card'],

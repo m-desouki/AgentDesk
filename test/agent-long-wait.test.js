@@ -4,8 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const net = require('net');
-const { MONITOR_DIR, makeStartedProject, readJson, runScript, startScript, waitFor } = require('./helpers');
+const { MONITOR_DIR, makeStartedProject, readJson, runScript, startScript, waitFor, freshPort } = require('./helpers');
 const { session, agentsOf, rowOf, age } = require('./support/hook-events');
 const { refreshActivity } = require('../plugin/monitor/lib/agent-activity');
 const { isPresumedGone } = require('../plugin/monitor/lib/agent-stall');
@@ -63,10 +62,9 @@ test('when the child is gone too, both are', () => {
   assert.deepEqual([gone(a), gone(b)], [true, true]);
 });
 
-const freePort = () => new Promise((resolve) => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
 
 test('the page shows the waiting agent and its child as working', async (t) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-1 - Work.md': '---\nid: TASK-1\ntitle: Work\nstatus: In Progress\nlabels: []\n---\n' } });
   const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
   const row = (id, extra) => ({ id, agentId: id, role: 'executor', status: 'working', task: 'TASK-1', note: id, startedAt: at(60), updatedAt: at(50), recordedBy: 'hook', ...extra });

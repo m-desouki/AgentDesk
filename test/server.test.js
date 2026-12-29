@@ -4,10 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir, withCardFp, pageCookie, readsAttrSource } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir, withCardFp, pageCookie, readsAttrSource, quietPort, freshPort } = require('./helpers');
 const { MAX_LINE } = require('../plugin/monitor/lib/safe-write');
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const HOUR = 3600 * 1000;
 
 const decisionFile = (n) => `---\nid: decision-${n}\ntitle: Pick one ${n}\ndate: '2026-11-19'\nstatus: proposed\n---\n\nbody\n`;
@@ -15,7 +14,7 @@ const decisionFile = (n) => `---\nid: decision-${n}\ntitle: Pick one ${n}\ndate:
 // to a second, has no card for it. So this waits until the card is there.
 const cardIn = (url, id) => waitFor(async () => (await (await fetch(url)).json()).decisions.find((d) => d.id === id), { what: `${id} in the state` });
 const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = () => {} } = {}) => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port, pages: { map: 'map.html' }, ...extraConfig }, files: {
     'backlog/decisions/decision-1 - Pick-one-1.md': decisionFile(1),
     'backlog/decisions/decision-2 - Pick-one-2.md': decisionFile(2),
@@ -217,7 +216,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
 });
 
 test('a server that cannot build its state says why in the 503 answer and on whoami', async () => {
-  const port = await freePort();
+  const port = freshPort();
   const project = makeProject({ withGit: true, config: { port } });
   // as inside a sandbox: no child process can be started, so no state can ever be built
   const server = startScript(project, 'server.js', [], { env: { NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'spawn-eperm.js')}` } });
@@ -418,7 +417,7 @@ test('every draft is a suggestion, with or without a label; "later" puts it asid
 });
 
 test('the button watcher stays up: no exit when idle, and a requests file it cannot read is only a failed look', async () => {
-  const project = makeProject({ config: { port: await freePort() } }); // no server on that port
+  const project = makeProject({ config: { port: await quietPort() } }); // no server on that port
   const requestsFile = path.join(project.stateDir, 'requests.jsonl');
   fs.mkdirSync(requestsFile, { recursive: true }); // a folder where the file should be: reading it throws
   const watcher = startScript(project, 'watch-buttons.js');
@@ -815,6 +814,46 @@ test('0.2.1: a restarted server vouches only for the requests it wrote: a line a
   await waitFor(async () => { try { return (await fetch(`${s.base}/api/state`)).ok; } catch { return false; } }, { what: 'the restarted server', timeoutMs: 15000 });
   assert.deepEqual(await issued(s.base, [old.id, clicked, forged.id]), [old.id, clicked].sort());
   assert.match(again.errors(), /1 request line\(s\) in requests\.jsonl were not written by this server/);
+});
+
+test('a damaged ledger of issued clicks is answered from its copy, and without one nothing is adopted', async (t) => {
+  const s = await startServer();
+  const res = await s.click({ type: 'decide', target: 'decision-2', choice: 'rejected' });
+  const clicked = (await res.json()).id;
+  await s.stop();
+  const ledger = path.join(s.project.stateDir, 'run', 'issued-requests.json');
+  const forged = { id: 'bbbbbbbbbbbbbb02', type: 'decide', target: 'decision-3', choice: 'accepted', note: '', createdAt: new Date().toISOString(), status: 'pending' };
+  fs.appendFileSync(path.join(s.project.stateDir, 'requests.jsonl'), `${JSON.stringify(forged)}\n`);
+  const issuedAfterStart = async () => {
+    const again = startScript(s.project, 'server.js', [], { env: s.env });
+    try {
+      await waitFor(async () => { try { return (await fetch(`${s.base}/api/state`)).ok; } catch { return false; } }, { what: 'the restarted server', timeoutMs: 15000 });
+      return (await (await fetch(`${s.base}/api/requests/issued?ids=${clicked},${forged.id}`)).json()).known;
+    } finally { again.child.kill('SIGTERM'); await again.exited; }
+  };
+  fs.writeFileSync(ledger, '{"version":1,"requ');
+  assert.deepEqual(await issuedAfterStart(), [clicked]);
+  fs.writeFileSync(ledger, '{"version":1,"requ');
+  fs.writeFileSync(`${ledger}.prev`, '');
+  assert.deepEqual(await issuedAfterStart(), []);
+  t.diagnostic('ledger restored from its copy, then nothing vouched for');
+});
+
+test('a row recorded by hand shows as unconfirmed after a restart until it is updated again', async (t) => {
+  const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const row = (id, extra) => ({ id, role: 'executor', status: 'working', task: '', note: id, startedAt: old, updatedAt: old, ...extra });
+  const s = await startServer({}, { beforeStart: (project) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ hand: row('hand'), hooked: row('hooked', { recordedBy: 'hook', agentId: 'a1' }) }));
+  } });
+  t.after(s.stop);
+  const workers = async () => Object.fromEntries((await (await fetch(`${s.base}/api/state`)).json()).workers.map((w) => [w.name, [w.status, Boolean(w.active), Boolean(w.unconfirmed)]]));
+  assert.deepEqual(await workers(), { hand: ['silent', false, true], hooked: ['working', true, false] });
+  const file = path.join(s.project.stateDir, 'agents.json');
+  const agents = readJson(file);
+  agents.hand.updatedAt = new Date().toISOString();
+  fs.writeFileSync(file, JSON.stringify(agents));
+  await waitFor(async () => (await workers()).hand[0] === 'working', { what: 'the updated row', timeoutMs: 15000 });
 });
 
 test('today: decisions closed today count the active folder and the archive folder, once each, not old archived ones', async (t) => {
