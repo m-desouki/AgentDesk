@@ -23,8 +23,10 @@ const hasEnded = (pid, { platform = process.platform, read = fs.readFileSync, re
   } catch { return false; }
 };
 
-// EPERM: the process exists and is somebody else's.
+// EPERM: the process exists and is somebody else's. Only a positive whole number names one process: kill(0) and kill(-n) reach a whole group
+// and succeed, so a damaged record with pid 0 would hold what it claims until its age limit.
 const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
   return !hasEnded(pid);
 };

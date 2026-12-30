@@ -11,7 +11,7 @@ const OPTIONS = { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pi
 // '' when `dir` is a git checkout with a commit, else one clause.
 const gitProblem = (dir, { run = spawnSync } = {}) => {
   if (!fs.existsSync(dir)) return `${shownPath(dir)} does not exist`;
-  const ask = (...args) => run('git', args, { ...OPTIONS, cwd: dir, env: { ...process.env, LC_ALL: 'C' } }); // its message is read below: English, whatever the machine speaks
+  const ask = (...args) => run('git', args, { ...OPTIONS, cwd: dir, env: { ...process.env, LC_ALL: 'C' }, windowsHide: true }); // its message is read below: English, whatever the machine speaks
   if (ask('rev-parse', '--verify', '--quiet', 'HEAD').status === 0) return '';
   const missing = toolProblem('git', { run });
   if (missing) return missing;

@@ -13,6 +13,7 @@ const { LEAST_USD } = require('./credit-models');
 const stopOf = (record, { isAgreed = true } = {}) => {
   if (record.problem || !record.enabled || record.stopped === 'owner') return '';
   if (record.stopped) return record.stopped;
+  if (!record.capUsd) return ''; // "nothing starts" is the owner's own choice in the panel
   if (record.leftUsd + record.reservedUsd < LEAST_USD) return 'limit'; // what the runs at work have set aside may come back
   return isAgreed ? '' : 'restart';
 };

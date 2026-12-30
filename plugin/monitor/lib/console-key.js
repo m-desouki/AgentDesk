@@ -56,6 +56,7 @@ const PLACES = {
 const NOT_FOUND = 44; // security: the item is not there
 const QUESTION_S = 120;
 const QUICK_MS = 15 * 1000;
+const ASK_AGAIN_MS = 60 * 1000; // for a secret service that did not answer yet
 const MAX_OUTPUT = 64 * 1024;
 
 const keyProblem = (text) => {
@@ -74,7 +75,7 @@ const systemPrograms = (platform, env, projects) => {
 
 const appleText = (text) => `"${String(text).replace(/[\\"]/g, '\\$&').replace(/\s+/g, ' ')}"`;
 
-const createConsoleKey = ({ root = '', name = '', language = 'en', env = process.env, projects = [], platform = process.platform, programs = systemPrograms(platform, env, projects) } = {}) => {
+const createConsoleKey = ({ root = '', name = '', language = 'en', env = process.env, projects = [], platform = process.platform, programs = systemPrograms(platform, env, projects), clock = () => performance.now() } = {}) => {
   const project = root ? createKeyOwner({ root, name, env }) : null;
   const owner = () => { if (!project) throw new KeyError('no-project'); return project; };
   // HOME is the account's own: with another one macOS finds no keychain and offers to make one.
@@ -87,7 +88,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
     if (!programs[name]) { resolve({ code: null, out: '', quiet: false }); return; }
     let out = '';
     let quiet = true;
-    const child = spawn(programs[name], args, { env: programEnv(), cwd: '/', stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(programs[name], args, { env: programEnv(), cwd: '/', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     const end = (code) => { clearTimeout(timer); resolve({ code, out, quiet }); };
     child.on('error', () => end(null));
@@ -106,7 +107,17 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
     if (platform === 'darwin') return programs.security && programs.osascript ? 'keychain' : 'typed';
     return programs['secret-tool'] && asker() && await hasSecretService() ? 'secret-tool' : 'typed';
   };
-  const mode = () => { knownMode = knownMode || findMode(); return knownMode; };
+  // The answer is kept. 'typed' on a Linux that has the programs only for a while: the keyring may not have been up yet (the credit host
+  // starts at login and lives for days). Not while a typed key is this project's: it would stop counting as there.
+  let askAgainAt = Infinity;
+  const mayChange = (found) => found === 'typed' && platform === 'linux' && Boolean(programs['secret-tool'] && asker());
+  const mode = () => {
+    if (knownMode && clock() >= askAgainAt && heldNow()?.mode !== 'typed') knownMode = null;
+    if (knownMode) return knownMode;
+    askAgainAt = Infinity;
+    knownMode = findMode().then((found) => { if (mayChange(found)) askAgainAt = clock() + ASK_AGAIN_MS; return found; });
+    return knownMode;
+  };
 
   // With a record that cannot be read no key counts as there: what works with one ends. check() says why.
   const heldNow = () => { try { return project && project.held(); } catch { return null; } };
@@ -127,7 +138,11 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   const secretOf = (account) => ['service', SERVICE, 'account', account];
   const removeStored = async (account) => {
     const now = await mode();
-    if (now === 'secret-tool' && (await run('secret-tool', ['clear', ...secretOf(account)])).code === null) throw new KeyError('no-store');
+    if (now === 'secret-tool' && (await run('secret-tool', ['clear', ...secretOf(account)])).code !== 0) {
+      // a clear that failed may leave the key there, and also ends so when there was nothing: only "no such item" (1, no word) says it is gone
+      const { code, quiet } = await run('secret-tool', ['lookup', ...secretOf(account)]);
+      if (code !== 1 || !quiet) throw new KeyError('no-store');
+    }
     if (now !== 'keychain') return;
     // more than one can be there; the last call says that none is left
     for (let i = 0; i < 5; i += 1) {

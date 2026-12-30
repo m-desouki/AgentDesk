@@ -313,6 +313,19 @@ test('the button watcher, its shell wrapper and a gate started as `node verify.j
   assert.ok([wrapper, watcher, gate, dev].every((p) => prot.has(p.pid)));
 });
 
+// TASK-644 (A4-12): the macOS lane of the remote gate runs under `merge` with no verify.js above it, in a worktree with no task id
+test('what a running `merge` started is protected, as a gate\'s tree is', () => {
+  const merge = proc({ pid: 2250, ppid: 1, command: 'node /x/cli/agentdesk.js merge TASK-1:task-1 --tip=TASK-1:abc' });
+  const lane = proc({ pid: 2251, ppid: 2250, command: '/bin/sh -c npm run test:mac' });
+  const dev = nextDev({ pid: 2252, ppid: 2251, etimeSec: 3600 });
+  const prot = rules.protectedPids([merge, lane, dev]);
+  assert.ok([merge, lane, dev].every((p) => prot.get(p.pid) === 'running merge'), JSON.stringify([...prot]));
+  assert.equal(run([merge, lane, dev])[0].action, 'PROTECTED');
+  const single = proc({ pid: 2260, ppid: 1, command: 'node /x/plugin/monitor/lib/merge-guarded.js TASK-2 task-2' });
+  assert.ok(rules.protectedPids([single]).has(2260));
+  assert.ok(!rules.protectedPids([proc({ pid: 2270, ppid: 1, command: 'git merge --ff-only abc' })]).has(2270), 'git merge is no `merge`');
+});
+
 test('next dev in the main checkout started from a terminal is ASK, never closed', () => {
   const shell = proc({ pid: 2300, ppid: 1, command: '-zsh' });
   const npm = proc({ pid: 2301, ppid: 2300, command: 'npm run dev' });
@@ -399,6 +412,49 @@ test('worktrees of runs on Console credit: the same rules, and never while the r
   }
 });
 
+test('TASK-667: a worktree named task-N or task-N-M is the task TASK-N or TASK-N.M, under every rule the others have', () => {
+  const read = (name) => rules.worktreeTask(name);
+  assert.deepEqual(['task-620', 'task-29', 'credit-TASK-624-b47d12bf', 'TASK-620'].map(read), ['TASK-620', 'TASK-29', 'TASK-624', 'TASK-620']);
+  // task-86-7 is TASK-86.7 only when the backlog has that sub-task
+  const has = (ids) => (id) => ids.includes(id);
+  assert.deepEqual(['task-86-7', 'task-86-7-2'].map((name) => rules.worktreeTask(name)), ['', '']);
+  assert.deepEqual(['task-86-7', 'task-86-7-2'].map((name) => rules.worktreeTask(name, has(['TASK-86.7', 'TASK-86.7.2']))), ['TASK-86.7', 'TASK-86.7.2']);
+  assert.equal(rules.worktreeTask('task-86-7', has(['TASK-86'])), '');
+  // only these shapes: a word after the number, a letter, another case or a prefix is no task id
+  for (const other of ['task-620b', 'task-620-wake', 'task-62-1-hide', 'task-', 'task-x', 'Task-620', 'my-task-620', 'task-620-', 'task--620', 'task-620.1']) assert.equal(read(other), '', other);
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const wt = (o) => ({ name: 'task-620', branch: 'task-620', locked: false, unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: hoursAgo(30), ...o });
+  const statuses = { 'TASK-620': 'Done', 'TASK-86.7': 'Done', 'TASK-651': 'In Progress', 'TASK-666': 'To Do' };
+  const taskStatus = (id) => (Object.hasOwn(statuses, id) ? statuses[id] : null);
+  const verdict = (o, ctx = {}) => rules.decideWorktree(wt(o), { agents: {}, runningGateTasks: [], now: NOW, taskStatus, ...ctx });
+  // merged, clean, idle, nobody on it and its task Done: removed by itself, as the night of 2026-12-30 should have done
+  assert.deepEqual([verdict({}).action, verdict({}).task], ['REMOVE', 'TASK-620']);
+  assert.deepEqual([verdict({ name: 'task-86-7', branch: 'task-86-7' }).action, verdict({ name: 'task-86-7' }).task], ['REMOVE', 'TASK-86.7']);
+  // merged is not finished: a task not Done, or not in the backlog, keeps its worktree, quietly (the reviewer's task-651 and task-666)
+  for (const [name, why] of [['task-651', /TASK-651 is "?In Progress"?, not Done/], ['task-666', /To Do/], ['task-999', /TASK-999 is not in the backlog, not Done/]]) {
+    const v = verdict({ name, branch: name });
+    assert.deepEqual([v.action, v.task], ['KEEP', name.toUpperCase()], name);
+    assert.match(v.why, why);
+  }
+  assert.equal(verdict({ name: 'TASK-651', branch: 'task-651' }).action, 'KEEP', 'whatever the name looks like');
+  assert.equal(verdict({ name: 'task-87-2', branch: 'task-87-2' }).task, '', 'a sub-task the backlog does not have');
+  // every safety still holds, and the reason no longer says the name has no task id
+  const asked = [{ changedCount: 2 }, { unmergedCount: 1 }, { ignoredFiles: ['notes.txt'] }, { branch: '' }];
+  for (const o of asked) {
+    const v = verdict(o);
+    assert.equal(v.action, 'ASK', JSON.stringify(o));
+    assert.doesNotMatch(v.why, /no TASK id/, JSON.stringify(o));
+  }
+  assert.equal(verdict({ changedCount: null }).action, 'KEEP', 'git could not tell');
+  assert.equal(verdict({ locked: true }).action, 'PROTECTED');
+  assert.equal(verdict({}, { runningGateTasks: ['TASK-620'] }).action, 'KEEP', 'its gate runs');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-620', 'working') } }).action, 'KEEP', 'its agent works');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-620', 'stopped', '', 60 * 30) } }).action, 'ASK', 'its agent stopped, not done');
+  assert.equal(verdict({ lastActivityMs: hoursAgo(1) }).action, 'KEEP', 'active in the last 2h');
+  // a name that is still no task id is asked about as before
+  assert.match(verdict({ name: 'task-620-wake', branch: 'task-620-wake' }).why, /no TASK id in its name/);
+});
+
 test('0.2.1: a service with no task id is asked about, not closed, while any agent is working', () => {
   const dev = () => proc({ command: `node ${WT('fix-login')}/node_modules/next/dist/bin/next dev -p 3005`, cwd: WT('fix-login'), etimeSec: 3600 });
   const busy = only(run([dev()], { agents: { a: agent('exec-fix-1', '', 'working') } }), 'next-dev');
@@ -451,11 +507,15 @@ test('a project without git: the janitor has no worktrees and says nothing about
 const OWN_TASK = `TASK-9${process.pid}`, OTHER_TASK = `TASK-3${process.pid}`;
 
 // A trial project with the worktree of an ended run on Console credit: merged, clean, unlocked as the run leaves it, idle for days.
-const creditTrial = ({ ignored = '' } = {}) => {
+// worktree: another folder name and branch, for a worktree that is no credit run's (TASK-667).
+// outside: the worktree lives in a folder beside the project, as the old ../agentdesk-wt (TASK-667)
+const creditTrial = ({ ignored = '', worktree: other, outside = false } = {}) => {
   const { git, makeProject, runScript } = require('./helpers');
-  const project = makeProject({ config: { language: 'en' }, withGit: true });
-  const name = `credit-${OWN_TASK}-0a1b2c3d`, branch = `credit/${OWN_TASK.toLowerCase()}-0a1b2c3d`;
-  const worktree = path.join(project.root, 'worktrees', name);
+  // the task is Done in the backlog: a worktree of a task that is not is kept (TASK-667)
+  const done = { [`backlog/tasks/${OWN_TASK.toLowerCase()} - trial.md`]: `---\nid: ${OWN_TASK}\ntitle: trial\nstatus: Done\n---\n` };
+  const project = makeProject({ config: { language: 'en' }, withGit: true, files: done });
+  const name = other || `credit-${OWN_TASK}-0a1b2c3d`, branch = other || `credit/${OWN_TASK.toLowerCase()}-0a1b2c3d`;
+  const worktree = outside ? path.join(`${project.root}-wt`, name) : path.join(project.root, 'worktrees', name);
   git(project.root, 'worktree', 'add', '-q', '--lock', '-b', branch, worktree);
   git(project.root, 'worktree', 'unlock', worktree);
   // git dates the first commit now: the same files again, three days ago
@@ -475,15 +535,59 @@ const creditTrial = ({ ignored = '' } = {}) => {
   git(worktree, 'status', '--porcelain');
   for (const file of [worktree, ...['HEAD', 'index', 'logs/HEAD'].map((part) => path.join(gitDir, part))]) fs.utimesSync(file, then, then);
   fs.mkdirSync(project.stateDir, { recursive: true });
-  const janitor = (agentsJson, env = {}) => {
-    fs.writeFileSync(path.join(project.stateDir, 'agents.json'), agentsJson);
+  // agentsJson null: no agents.json at all; status: the exit status expected
+  const janitor = (agentsJson, env = {}, status = 0) => {
+    const file = path.join(project.stateDir, 'agents.json');
+    fs.rmSync(file, { recursive: true, force: true });
+    if (agentsJson !== null) fs.writeFileSync(file, agentsJson);
     const result = runScript(project, 'janitor.js', ['--apply'], { env });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout;
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    return result.stdout + result.stderr;
   };
   const isThere = () => [fs.existsSync(worktree), git(project.root, 'branch', '--list', branch) !== ''];
   return { janitor, isThere, name: name.slice(0, 14), project, worktree };
 };
+
+// TASK-667: n merged, clean worktrees of Done tasks, idle for days, for a round that may remove only some of them.
+const manyTrial = (n) => {
+  const { git, makeProject, runScript } = require('./helpers');
+  const ids = Array.from({ length: n }, (_, i) => `${OWN_TASK}${String(i).padStart(2, '0')}`);
+  const files = Object.fromEntries(ids.map((id) => [`backlog/tasks/${id.toLowerCase()} - trial.md`, `---\nid: ${id}\ntitle: trial\nstatus: Done\n---\n`]));
+  const project = makeProject({ config: { language: 'en' }, withGit: true, files });
+  const then = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  process.env.GIT_COMMITTER_DATE = then.toISOString();
+  try { git(project.root, 'commit', '-q', '--amend', '--no-edit'); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  const older = new Date(then.getTime() - 3600 * 1000);
+  const dirs = ids.map((id) => {
+    const name = id.toLowerCase();
+    const dir = path.join(project.root, 'worktrees', name);
+    git(project.root, 'worktree', 'add', '-q', '-b', name, dir);
+    for (const file of fs.readdirSync(dir, { recursive: true })) fs.utimesSync(path.join(dir, file), older, older);
+    git(dir, 'status', '--porcelain');
+    const gitDir = git(dir, 'rev-parse', '--absolute-git-dir');
+    for (const file of [dir, ...['HEAD', 'index', 'logs/HEAD'].map((part) => path.join(gitDir, part))]) fs.utimesSync(file, then, then);
+    return dir;
+  });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), '{}');
+  const round = () => { const result = runScript(project, 'janitor.js', ['--apply']); assert.equal(result.status, 0, result.stderr + result.stdout); return result.stdout; };
+  const left = () => dirs.filter((dir) => fs.existsSync(dir)).length;
+  const logged = () => (fs.existsSync(path.join(project.stateDir, 'janitor.jsonl')) ? fs.readFileSync(path.join(project.stateDir, 'janitor.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+    .flatMap((row) => row.worktrees || []).filter((w) => w.tip);
+  return { round, left, logged };
+};
+
+test('end to end (TASK-667): at most 25 worktrees go in one round, each written to the log as it goes; the next round takes the rest', () => {
+  const { round, left, logged } = manyTrial(30);
+  const said = round();
+  assert.equal(left(), 5, said);
+  assert.equal(logged().length, 25);
+  assert.ok(logged().every((w) => /^[0-9a-f]{40}$/.test(w.tip)), 'each with its branch tip');
+  assert.match(said, /25 .*removed.*later round|later round/i);
+  round();
+  assert.equal(left(), 0);
+  assert.equal(logged().length, 30);
+});
 
 const { readsAttrSource } = require('./helpers'); // an older git: the run's folder is not asked about, so it is kept
 
@@ -495,13 +599,56 @@ test('end to end: the worktree and branch of an ended run on Console credit are 
   assert.deepEqual(isThere(), [!readsAttrSource, !readsAttrSource], said);
 });
 
-test('end to end: with an agents.json that cannot be read the same worktree is kept', () => {
-  const { janitor, isThere, name } = creditTrial();
-  for (const broken of ['{ broken', '[]', '"x"']) {
-    const said = janitor(broken);
-    assert.match(said, new RegExp(`(KEEP|ASK) +${name}.*agents\\.json could not be read`), broken);
+test('end to end (TASK-667): a merged and clean worktree named task-N is removed with its branch, as TASK-N would be', () => {
+  const { janitor, isThere, project } = creditTrial({ worktree: OWN_TASK.toLowerCase() });
+  const { runScript } = require('./helpers');
+  const dry = runScript(project, 'janitor.js', []);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /would remove [^;]*task-9/, dry.stdout);
+  assert.doesNotMatch(dry.stdout, /no TASK id/);
+  assert.deepEqual(isThere(), [true, true], 'a dry run touches nothing');
+  const said = janitor('{}');
+  assert.deepEqual(isThere(), [false, false], said);
+});
+
+test('end to end: an agents.json that cannot be read stops the round, nothing is closed or removed; only a missing one means nobody works', () => {
+  const { janitor, isThere, project } = creditTrial({ worktree: OWN_TASK.toLowerCase() });
+  for (const broken of ['{ broken', '[]', '"x"', 'null']) {
+    const said = janitor(broken, {}, 1);
+    assert.match(said, /agents\.json could not be read.*nothing was closed or removed/, broken);
     assert.deepEqual(isThere(), [true, true], said);
   }
+  // a folder where the file should be: not "missing"; the state reader refuses it, and the round stops the same
+  fs.rmSync(path.join(project.stateDir, 'agents.json'));
+  fs.mkdirSync(path.join(project.stateDir, 'agents.json'));
+  const { runScript } = require('./helpers');
+  const folder = runScript(project, 'janitor.js', ['--apply']);
+  assert.equal(folder.status, 1, folder.stdout);
+  assert.match(folder.stdout + folder.stderr, /agents\.json(" is not a plain file| could not be read)/);
+  assert.deepEqual(isThere(), [true, true]);
+  fs.rmSync(path.join(project.stateDir, 'agents.json'), { recursive: true });
+  const said = janitor(null);
+  assert.deepEqual(isThere(), [false, false], said);
+});
+
+test('end to end (TASK-667): a worktree outside worktrees/, wherever git lists it, follows the same rules; the main checkout is never one', () => {
+  const { janitor, isThere, project } = creditTrial({ worktree: OWN_TASK.toLowerCase(), outside: true });
+  const { runScript } = require('./helpers');
+  const dry = runScript(project, 'janitor.js', []);
+  assert.equal(dry.status, 0, dry.stderr);
+  const shown = `../${path.basename(project.root)}-wt/${OWN_TASK.toLowerCase()}`;
+  assert.match(dry.stdout, new RegExp(`would remove [^;]*${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), dry.stdout);
+  assert.doesNotMatch(dry.stdout, new RegExp(`(REMOVE|KEEP|ASK|PROTECTED) +${path.basename(project.root)} `), 'the main checkout');
+  assert.deepEqual(isThere(), [true, true]);
+  janitor('{}');
+  assert.deepEqual(isThere(), [false, false]);
+});
+
+test('end to end (TASK-667): outside worktrees/ too, a task that is not Done keeps its worktree', () => {
+  const { janitor, isThere } = creditTrial({ worktree: 'task-1', outside: true });
+  const said = janitor('{}');
+  assert.match(said, /TASK-1 is not in the backlog, not Done/);
+  assert.deepEqual(isThere(), [true, true], said);
 });
 
 test('end to end: a credit run whose only output is in an ignored build folder is kept', () => {
@@ -553,4 +700,12 @@ test('running gates: a gate waiting for the machine lock (no startedAt yet) coun
   };
   assert.deepEqual(rules.runningGates(checks, { now: NOW, maxSeconds: max, machineWaitSeconds: 3600 }), ['TASK-1', 'TASK-2']);
   assert.deepEqual(rules.runningGates(null, { now: NOW, maxSeconds: max }), []);
+  // TASK-644 (A4-11): a gate killed while it waited left "running, queued"; its record names its process, which is gone
+  const queued = (owner, ownerStartC) => ({ 'TASK-7': { task: 'TASK-7', result: 'running', phase: 'queued', queuedAt: iso(5), owner, ownerStartC } });
+  const asked = [];
+  const ownerAlive = (pid, start) => { asked.push([pid, start]); return pid === 4242; };
+  assert.deepEqual(rules.runningGates(queued(4242, 'Tue Dec 29 14:27:03 2026'), { now: NOW, maxSeconds: max, ownerAlive }), ['TASK-7']);
+  assert.deepEqual(asked, [[4242, 'Tue Dec 29 14:27:03 2026']]);
+  assert.deepEqual(rules.runningGates(queued(4343), { now: NOW, maxSeconds: max, ownerAlive }), [], 'its gate is gone');
+  assert.deepEqual(rules.runningGates(queued(undefined), { now: NOW, maxSeconds: max, ownerAlive }), ['TASK-7'], 'an older record: by its age');
 });

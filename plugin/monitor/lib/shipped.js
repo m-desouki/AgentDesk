@@ -7,7 +7,8 @@
 // are compared by id, never file by file. A branch that was only put on its tip, with no commit of its own, proves nothing
 // (lib/merge-proof.js); nor does a tip on main's own first-parent line unless its reflog says it was made on the branch.
 // A branch is out of main only when it has commits of its own newer than the newest commit of main; else nothing is said.
-// Version tags v* on main are the releases. The answer is kept until a branch or tag moves; a slow or failing git keeps the old one.
+// Version tags v* are the releases when their commit's tree is the tree of a commit in main's history: a tag on main, or one on a release
+// made as one squashed commit outside it (releasesIn; the page and `wait --on release` read this one list). The answer is kept until a branch or tag moves; a slow or failing git keeps the old one.
 const { taskIdOfBranch } = require('./task-refs');
 const { tipVerdictOf } = require('./merge-proof');
 
@@ -17,15 +18,32 @@ const TAGS = 'refs/tags/';
 const MAX_SAME_TREE = 50; // branches that are not in main but carry a tree of main: each costs a few git calls
 const MAX_TREE_COMMITS = 5; // commits of main with one tree that are looked at
 // for-each-ref writes a byte as %xx (git log as %xNN)
-const REF_FORMAT = '--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(tree)%1f%(committerdate:unix)%1f%(creatordate:iso-strict)';
+const REF_FORMAT = '--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(tree)%1f%(*tree)%1f%(committerdate:unix)%1f%(creatordate:iso-strict)';
 
 const EMPTY = Object.freeze({ key: '', tasks: new Map(), branches: new Map(), releases: [] });
 
 // Rows of the for-each-ref line above: { ref, sha (the commit, tags peeled), tree, time (seconds), created (ISO) }.
 const refsOf = (out) => out.split('\n').filter(Boolean).map((line) => {
-  const [ref, object, peeled, tree, time, created] = line.split('\x1f');
-  return { ref, sha: peeled || object, tree, time: Number(time) || 0, created: created || '' };
+  const [ref, object, peeled, tree, peeledTree, time, created] = line.split('\x1f');
+  return { ref, sha: peeled || object, tree: peeledTree || tree, time: Number(time) || 0, created: created || '' };
 }).filter((row) => SHA.test(row.sha));
+
+// The releases among `refs` (rows of refsOf), newest first: [{ name, time }]. mainTrees has(tree): a commit of main has that tree.
+const releasesIn = (refs, mainTrees) => refs.filter((r) => r.ref.startsWith(`${TAGS}v`) && mainTrees.has(r.tree))
+  .map((r) => ({ name: r.ref.slice(TAGS.length), time: r.created }))
+  .sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+
+// The same releases asked of git alone, for a caller that needs no branches (wait.js). Throws when git fails or main has no commit.
+const readReleases = async ({ run, main = 'main' }) => {
+  const lines = async (args) => {
+    const { ok, out } = await run(args);
+    if (!ok) throw new Error('git failed');
+    return String(out || '');
+  };
+  const tags = await lines(['for-each-ref', REF_FORMAT, `${TAGS}v*`]);
+  const trees = await lines(['log', '--format=%T', `${HEADS}${main}`, '--']);
+  return releasesIn(refsOf(tags), new Set(trees.split('\n').map((tree) => tree.trim())));
+};
 
 // One word a task from what its branches say. branches: name -> 'in' | 'out' | '' | 'empty'; times: name -> the time (seconds) of
 // the work that says it (an 'in' branch's tip, an 'out' branch's newest own commit). 'out' wins when its work is newer than every
@@ -91,7 +109,7 @@ const createShipped = ({ run, main = 'main', waitMs = 5000 }) => {
     const mainLine = new Set();
     for (let sha = mainRef.sha; sha && !mainLine.has(sha); sha = firstParentOf.get(sha)) mainLine.add(sha);
 
-    const inMain = await refsMerged(mainRef.sha, [HEADS, `${TAGS}v*`]);
+    const inMain = await refsMerged(mainRef.sha, [HEADS]);
     const joined = new Set();
     const sameTree = heads.filter((r) => r.name !== main && !inMain.has(r.ref) && commitsOfTree.has(r.tree)).slice(0, MAX_SAME_TREE);
     for (const release of sameTree) {
@@ -118,9 +136,7 @@ const createShipped = ({ run, main = 'main', waitMs = 5000 }) => {
       }
       branches.set(head.name, state);
     }
-    const releases = refs.filter((r) => r.ref.startsWith(`${TAGS}v`) && inMain.has(r.ref))
-      .map((r) => ({ name: r.ref.slice(TAGS.length), time: r.created }))
-      .sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+    const releases = releasesIn(refs, commitsOfTree);
     return { key, tasks: tasksOf(branches, times), branches, releases };
   };
 
@@ -144,4 +160,4 @@ const createShipped = ({ run, main = 'main', waitMs = 5000 }) => {
   return { read, last: () => answer };
 };
 
-module.exports = { createShipped, tasksOf };
+module.exports = { createShipped, readReleases, tasksOf };

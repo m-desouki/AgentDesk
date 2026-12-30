@@ -5,12 +5,15 @@
 // be able to start agents or to pause. A copy of the project in another folder is another project. Nothing is written before the first
 // change. In a pause a task already under way goes on through its review, fixes, gate and merge; only tasks not yet started wait.
 // These are facts for the coordinator (monitor_status); nothing here starts or stops an agent. The limit on agents is applied to a
-// launch by lib/agent-limit.js. No dependencies.
+// launch by lib/agent-limit.js. pushGuard is read by the guard's own reader (lib/push-approval.js modeIn), so a file this module does
+// not take as a whole keeps its block. No dependencies.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 const { isJob } = require('./job-host');
+const { withFileLock } = require('./file-lock');
+const { modeIn } = require('./push-approval');
 
 // pushGuard: the push guard (lib/push-guard.js): warn (the default, never refuses), block or off.
 const PUSH_GUARD_MODES = ['warn', 'block', 'off'];
@@ -26,7 +29,7 @@ const isSettingType = (type) => ACTIONS.has(type);
 // What the click changes, or undefined when it is not one of the above.
 const changeOf = (type, target) => ACTIONS.get(type)?.get(target);
 // Block is lowered only by the owner, in a terminal of their own (agentdesk push-guard, decision-273): a click on the page, or a process
-// that holds the action token, cannot. The reason the server gives for such a click, or '' when the click may change the setting.
+// that holds the action token, cannot. changeWorkSettings refuses it too, unless that command says byOwner. The reason the server gives for such a click, or '' when the click may change the setting.
 const BLOCK_HELD = 'the push guard is set to block: lower it with agentdesk push-guard warn (or off) in your own terminal';
 const refusalOf = (type, target, settings) => (type === 'set_push_guard' && settings.pushGuard === 'block' && target !== 'block' ? BLOCK_HELD : '');
 
@@ -56,17 +59,22 @@ const refuseUnseen = (file) => {
   catch (e) { if (HIDDEN.includes(e.code)) throw Object.assign(new Error('the settings saved before cannot be seen from here, so nothing was changed'), { code: e.code }); }
 };
 
-// { parallel, agents, paused }, with isSet when the owner has set something, or the defaults with `problem` when the file cannot be used. Never throws.
+// The push guard's mode, by the reader the guard itself uses. file: settingsFile(root), in <home>/settings.
+const pushGuardIn = (root, file) => modeIn(path.dirname(path.dirname(file)), root);
+
+// { parallel, agents, paused, pushGuard }, with isSet when the owner has set something, or the defaults with `problem` when the file cannot
+// be used (the push guard's mode is then still the one the guard reads). Never throws.
 const readWorkSettings = (root, env = process.env) => {
+  let file = '';
   try {
-    const file = settingsFile(root, env);
+    file = settingsFile(root, env);
     const value = readOwn(file);
     if (!value && isUnseen(file)) throw new Error('it cannot be seen from here');
     if (!value) return { ...DEFAULTS };
     if (value.project !== realPath(root) || !isAllowed(value)) throw new Error('it holds something else than these settings');
     // a file of 1.8.0 or older has no pushGuard, and a value this version does not know is the default, which never refuses
-    return { parallel: value.parallel, agents: agentsIn(value), paused: value.paused, pushGuard: PUSH_GUARD_MODES.includes(value.pushGuard) ? value.pushGuard : DEFAULTS.pushGuard, isSet: true };
-  } catch (e) { return { ...DEFAULTS, problem: e.message }; }
+    return { parallel: value.parallel, agents: agentsIn(value), paused: value.paused, pushGuard: pushGuardIn(root, file), isSet: true };
+  } catch (e) { return { ...DEFAULTS, ...(file ? { pushGuard: pushGuardIn(root, file) } : {}), problem: e.message }; }
 };
 
 // Whether the saved settings hold the owner's choice of how many agents work at once, and not only a pause. A file of 1.7.0 or older has no
@@ -85,25 +93,40 @@ const agentLimitOf = (root, env = process.env) => {
   return parallel ? agents : 1;
 };
 
-// Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when the file cannot be written, or hides what it holds; then nothing has changed.
-const changeWorkSettings = (root, change, env = process.env) => {
+// One read and write at a time: a click on the page and the command in a terminal may come at once.
+const locked = (file, work) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  return withFileLock(`${file}.lock`, work, { what: file });
+};
+
+// Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when
+// the file cannot be written, or hides what it holds, or (BLOCK_HELD) the change would lower block and is not byOwner; then nothing has changed.
+const changeWorkSettings = (root, change, env = process.env, { byOwner = false } = {}) => {
   const file = settingsFile(root, env);
   refuseUnseen(file);
-  const before = readWorkSettings(root, env);
-  const hadLimit = hasLimit(root, env);
+  const isSame = (settings) => !settings.problem && Object.keys(change).every((key) => settings[key] === change[key]);
+  if (isSame(readWorkSettings(root, env))) return { changed: false, undo: () => {} }; // nothing is made for it, not the folder either
   const setsLimit = LIMIT_KEYS.some((key) => key in change);
   const write = ({ parallel, agents, paused, pushGuard }, isLimit) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, pushGuard, ...(isLimit ? { isLimit } : {}), at: new Date().toISOString() });
-  const after = { ...before, ...change };
-  if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
-  write(after, hadLimit || setsLimit);
-  const undo = () => {
+  let before, after, hadLimit;
+  const isChanged = locked(file, () => {
+    before = readWorkSettings(root, env);
+    hadLimit = hasLimit(root, env);
+    after = { ...before, ...change };
+    if (isSame(before)) return false;
+    if (!byOwner && before.pushGuard === 'block' && after.pushGuard !== 'block') throw new Error(BLOCK_HELD);
+    write(after, hadLimit || setsLimit);
+    return true;
+  });
+  if (!isChanged) return { changed: false, undo: () => {} };
+  const undo = () => (refuseUnseen(file), locked(file, () => {
     refuseUnseen(file);
     const { isSet, problem, ...now } = readWorkSettings(root, env);
     const back = { ...now };
     const isLimit = setsLimit && LIMIT_KEYS.every((key) => now[key] === after[key]) ? hadLimit : hasLimit(root, env);
     for (const key of Object.keys(change)) if (now[key] === after[key]) back[key] = before[key];
     if (!before.isSet && Object.keys(DEFAULTS).every((key) => back[key] === DEFAULTS[key])) fs.rmSync(file, { force: true }); else write(back, isLimit);
-  };
+  }));
   return { changed: true, undo };
 };
 

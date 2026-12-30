@@ -9,7 +9,7 @@ const { StringDecoder } = require('string_decoder');
 const { describeTest } = require('./test-names');
 const gateEstimate = require('./gate-estimate');
 const { readChecks: asRead, isLiveRemote } = require('./gate-result');
-const { parseRunnerLine } = require('./test-summary');
+const { parseRunnerLine, inClosingList } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
 const { listCommands } = require('./platform');
 const { isRefused, openStateFile, readStateJson, sayRefused } = require('./state-file');
@@ -104,12 +104,20 @@ const testsInTail = (text) => {
   return (st.summary && st.summary.tests) || 0;
 };
 
+// A record stamped a moment ago whose process is not seen yet. One stamped ahead of the clock is not "a moment ago".
+const isJustStarted = (check) => {
+  const age = Date.now() - Date.parse(check.startedAt || check.queuedAt || 0);
+  return age >= 0 && age < 20000;
+};
+
 const parseLine = (st, line) => {
   let m;
   if ((m = line.match(RE_EXIT))) { st.lane = m[1]; st.exit = m[2] === 'null' ? null : Number(m[2]); st.seconds = Number(m[3]); st.finished = true; return; }
   if (!st.lane && (m = line.match(RE_LANE))) { st.lane = m[1]; return; }
   if (/^Biome lint.* passed/.test(line)) { st.lint = true; return; }
   if (/^✖ failing tests:/.test(line)) { st.inSummary = true; return; }
+  // the closing list is over at the first line that is none of its own: what follows is the next runner of the same lane
+  if (st.inSummary && !inClosingList(line)) { st.inSummary = false; st.location = ''; }
   if ((m = line.match(RE_SUMMARY))) { st.summary = st.summary || {}; st.summary[m[1]] = (st.summary[m[1]] || 0) + Number(m[2]); return; }
   const runner = st.inSummary ? null : parseRunnerLine(line);
   if (runner) { applyRunnerLine(st, runner); return; }
@@ -276,7 +284,7 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   const live = new Set(liveIds);
   const all = Object.values(checks).filter((c) => c && typeof c.task === 'string' && /^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(c.task));
   // a gate that waits for the machine lock (phase 'queued') has no startedAt yet: it is listed while its process runs, by queuedAt
-  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || isLiveRemote(c) || Date.now() - Date.parse(c.startedAt || c.queuedAt || 0) < 20000))
+  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || isLiveRemote(c) || isJustStarted(c)))
     .sort((a, b) => String(a.startedAt || a.queuedAt).localeCompare(String(b.startedAt || b.queuedAt)))
     .map((c) => {
       const startedMs = Date.parse(c.startedAt || 0) || Date.now();

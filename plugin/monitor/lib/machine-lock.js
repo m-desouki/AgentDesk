@@ -45,7 +45,8 @@ const NOT_WRITABLE = ['EACCES', 'EPERM', 'EROFS'];
 const NO_KERNEL = ['ENOTSUP', 'EINVAL', 'EOPNOTSUPP', 'ENOSYS'];
 const BUSY = ['EAGAIN', 'EWOULDBLOCK', 'EBUSY'];
 
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
+// file-lock's sleep: a gate that waits here renews the project locks it holds (gate-lock.js)
+const sleepMs = (ms) => require('./file-lock').sleep(Math.max(1, ms));
 
 const locksDir = (env = process.env) => path.join(homeOf(env), 'locks');
 const baseName = (level) => (level ? `heavy-${level + 1}` : 'heavy');
@@ -221,7 +222,7 @@ const flockMech = (file) => {
       if (!child) {
         out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-flock-')), 'out');
         const outFd = fs.openSync(out, 'wx', 0o600);
-        child = require('child_process').spawn('flock', ['-x', file, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', outFd, 'ignore'] });
+        child = require('child_process').spawn('flock', ['-x', file, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', outFd, 'ignore'], windowsHide: true });
         fs.closeSync(outFd);
         child.on('error', () => {});
         if (!child.pid) { why = 'flock is not installed'; stop(); return 'fallback'; }
@@ -239,11 +240,9 @@ const flockMech = (file) => {
   };
 };
 
-// The file lock of lib/gate-lock.js, judged by pid and start time, read in one language and time zone.
+// The file lock of lib/gate-lock.js, judged by pid and start time (read in one language and time zone, as every start time is).
 const fileMech = (dir, level, info) => {
   const gateLock = require('./gate-lock');
-  const platform = require('./platform');
-  const probes = { startOf: (pid) => platform.startOf(pid, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }) };
   const name = baseName(level);
   let held = false;
   return {
@@ -252,7 +251,7 @@ const fileMech = (dir, level, info) => {
     why: '',
     attempt() {
       // a folder this run cannot write (a sandbox): nobody holds anything there for us to wait for, so the run starts at once
-      try { held = gateLock.acquire(name, { dir, info, waitMs: 0, probes }).ok; } catch (e) { held = false; this.why = `the file lock cannot be made (${e.code || e.message})`; return 'unusable'; }
+      try { held = gateLock.acquire(name, { dir, info, waitMs: 0 }).ok; } catch (e) { held = false; this.why = `the file lock cannot be made (${e.code || e.message})`; return 'unusable'; }
       return held ? 'held' : 'busy';
     },
     release() { if (held) { try { gateLock.release(name, { dir }); } catch { /* taken over */ } held = false; } },
@@ -337,6 +336,21 @@ const claimTurn = ({ info = {}, env = process.env, now = Date.now } = {}) => {
   };
 };
 
+// How long a gate that waits for the load keeps its claim, in time the machine was awake.
+const CLAIM_MS = 10 * 60 * 1000;
+// () -> ms counted so far. One turn counts at most maxStepMs, so a sleep of the machine counts as one turn (as TASK-672 did for the
+// other waits). Called every second or so.
+const awakeClock = ({ now = Date.now, maxStepMs = 5000 } = {}) => {
+  let last = now();
+  let total = 0;
+  return () => {
+    const at = now();
+    total += Math.min(Math.max(0, at - last), maxStepMs);
+    last = at;
+    return total;
+  };
+};
+
 // Empties the holder file a dead gate left (lib/dead-gates.js, once its test group is gone). Only under the lock itself, so the
 // file of a run that took the lock meanwhile is never touched. Returns true when it emptied one.
 const clearDeadHolder = ({ pid, pgid }, env = process.env) => {
@@ -366,6 +380,7 @@ const takeLevel = (level, o) => {
   const started = o.now();
   let used = 0;
   let last = started;
+  let slept = 0; // ms this wait saw the machine asleep
   let told = null;
   const marks = level === 0 && o.kind === 'gate';
   let beatAt = null;
@@ -393,11 +408,14 @@ const takeLevel = (level, o) => {
         if (holder && holder.mech && holder.mech !== mech.name) notes.push(`machine lock: the holder uses the ${holder.mech} lock and this run the ${mech.name} lock: they do not keep each other out`);
         o.onWait(holderView(holder, o.now()), { level, next: holderView(next, o.now()) });
       }
-      if (holder && pastCap(holder, o.now())) {
+      const at = o.now();
+      // a turn far longer than a poll is a sleep of the machine: the holder slept too, so that time is no time it held past its cap
+      // (TASK-672, audit P4-F10), as it is no time of this wait's budget
+      slept += Math.max(0, at - last - 2 * o.pollMs);
+      if (holder && pastCap(holder, at - slept)) {
         mech.giveUp();
         return { state: 'gave-up', reason: 'past-cap', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
       }
-      const at = o.now();
       used += Math.min(at - last, 2 * o.pollMs);
       last = at;
       if (used >= o.budgetMs) {
@@ -516,4 +534,4 @@ const take = ({
   };
 };
 
-module.exports = { take, claimTurn, ensureFile, homeNote, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, clearDeadHolder, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };
+module.exports = { CLAIM_MS, awakeClock, take, claimTurn, ensureFile, homeNote, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, clearDeadHolder, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };

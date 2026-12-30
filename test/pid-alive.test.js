@@ -62,3 +62,9 @@ test('a real zombie is not alive, to any of those who ask', onLinux, async () =>
     assert.deepEqual([...looked], [[pid, false], [parent.pid, true]], 'a background job whose shell it was has ended');
   } finally { parent.kill('SIGKILL'); }
 });
+
+test('a pid that is not a positive whole number is no process: 0 and -1 would name process groups', () => {
+  const { pidAlive } = require('../plugin/monitor/lib/pid-alive');
+  for (const pid of [0, -1, -process.pid, 1.5, NaN, '42', null, undefined]) assert.equal(pidAlive(pid), false, String(pid));
+  assert.equal(pidAlive(process.pid), true);
+});

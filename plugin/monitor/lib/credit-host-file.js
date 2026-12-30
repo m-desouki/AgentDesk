@@ -14,6 +14,7 @@
 //   touchRecord(root, env)    ends a host nobody can talk to: it alone may change the record (lib/credit-spend.js keepOwn), so a touch is enough
 //   endLeftHost(root, { ms, env })   the same until it is gone -> true, or false when it is still there after `ms`
 //   isAccepted({ format, version })   may a server of this version work with that host
+//   markNow(), sinceMark(mark)   a moment, and the ms since it: asleep or awake, so that "still here" is said again right after a sleep
 //   lookAfter()               ms until the host's next look at its file and the record: at an irregular moment, so that nobody can count on a gap
 //   seldomAfter()             ms until the next touch of a server that found no host (lib/credit-client.js): seldom, and at an irregular moment too
 //
@@ -25,12 +26,13 @@ const { cliCommand } = require('./cli-command');
 const { creditFile, realPath } = require('./credit-spend');
 const { inspectPids, pidAlive, pidIsLocal, pidSpace, withFileLock } = require('./file-lock');
 const { randomInt } = require('crypto');
+const { sameStart } = require('./platform');
 const { readOwn, writeOwn } = require('./session-binding');
 
 const FORMAT = 1;
 // A host goes on with the code it was started with, also after an update. In every release that mends a fault of security in a file that the host
 // loads (test/credit-host-files.json lists them) this becomes that release's version: a host from before it is ended, and the owner is asked again.
-const OLDEST_ACCEPTED = '1.8.0';
+const OLDEST_ACCEPTED = '1.8.3';
 const TOUCH_EVERY_MS = 250;
 const SELDOM_MS = 5000; // a host that does not end by it: a file that names some other program
 const QUIET_MS = 5 * 60 * 1000; // a host in another container, whose number says nothing here, says every half minute that it is there
@@ -41,6 +43,10 @@ const SELDOM_TOUCH_MS = [1000, 4000];
 const between = ([least, most]) => randomInt(least, most + 1);
 const lookAfter = () => between(LOOK_MS);
 const seldomAfter = () => between(SELDOM_TOUCH_MS);
+
+// How long ago, by the clock that stands still while the computer sleeps and by the one that does not: the longer of the two.
+const markNow = () => ({ wall: Date.now(), steady: performance.now() });
+const sinceMark = ({ wall, steady }) => Math.max(Date.now() - wall, performance.now() - steady);
 
 const hostFile = (root, env = process.env) => creditFile(root, env).replace(/\.json$/, '.host');
 const partsOf = (version) => (/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(String(version)) ? String(version).split('.').map(Number) : null);
@@ -58,10 +64,14 @@ const read = (root, env) => {
 };
 const isThere = (held, root, env) => {
   if (held.pid === process.pid) return false; // a number that is ours by now, or a made up one
-  if (!pidIsLocal(held)) { try { return Date.now() - fs.statSync(hostFile(root, env)).mtimeMs < QUIET_MS; } catch { return false; } }
+  const isFresh = () => { try { return Date.now() - fs.statSync(hostFile(root, env)).mtimeMs < QUIET_MS; } catch { return false; } };
+  if (!pidIsLocal(held)) return isFresh();
   if (!pidAlive(held.pid)) return false;
+  // a host that could not say when it began (`ps` gave nothing) is known by its touches alone: the number may be any other program by now
+  if (!held.procStart) return isFresh();
   const start = held.procStart && inspectPids([held.pid]).get(held.pid)?.start;
-  return !start || start === held.procStart; // where `ps` says nothing the number counts
+  // where `ps` says nothing the number counts; so does a start time a host of an older version wrote in its own language (sameStart)
+  return sameStart(held.procStart, start) !== false;
 };
 const hostThere = (root, env = process.env) => { const held = read(root, env); return held && isThere(held, root, env) ? held : null; };
 
@@ -116,4 +126,4 @@ const endLeftHost = async (root, { ms, env = process.env }) => {
   return true;
 };
 
-module.exports = { FORMAT, OLDEST_ACCEPTED, TOUCH_EVERY_MS, LOOK_MS, SELDOM_TOUCH_MS, lookAfter, seldomAfter, hostFile, hostThere, hostWords, takeHostFile, touchRecord, endLeftHost, isAccepted };
+module.exports = { markNow, sinceMark, QUIET_MS, FORMAT, OLDEST_ACCEPTED, TOUCH_EVERY_MS, LOOK_MS, SELDOM_TOUCH_MS, lookAfter, seldomAfter, hostFile, hostThere, hostWords, takeHostFile, touchRecord, endLeftHost, isAccepted };

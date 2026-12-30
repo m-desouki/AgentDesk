@@ -6,6 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
 const i18n = require('../plugin/monitor/i18n');
+const { SKIP, TEST_MS, openPage } = require('./support/browser-page');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const between = (begin, end) => { const from = html.indexOf(begin); const to = html.indexOf(end, from); assert.ok(from > 0 && to > from, `${begin} … ${end} is in the page`); return html.slice(from, to); };
@@ -37,17 +38,32 @@ test('Deploys: "Nothing deployed yet today" only when nothing was, and never in 
   assert.match(say(1, ['TASK-9']), /TASK-9/);
 });
 
-test('Deploys: no panel without a deploy on record, and the header cell then shows the latest release and its day', () => {
+test('Deploys: no panel without a deploy on record, and the header cell then shows the latest release', () => {
   const has = (state) => vm.runInNewContext(`${between('const noDeployText = ', 'const DEPLOY_STATUS')}; hasDeploy(s)`, { s: state });
   assert.equal(has({ deploy: {}, today: { deploys: 0 }, workers: [{ name: 'exec-task-1-a' }] }), false);
   for (const state of [{ deploy: { commit: 'abc1234' } }, { deploy: { release: 'v1' } }, { deploy: {}, workers: [{ name: 'deploy-abc1234', status: 'working' }] }, { today: { deploys: 1 } }]) assert.equal(has(state), true);
   assert.match(html, /\$\('shipped-sec'\)\.hidden = !hasDeploy\(s\);/);
-  const code = `${between('const latest = hasDeploy(s)', 'const relTip = ')}; [latest && latest.name, latestDay]`;
-  const day = (releases, deployed = false) => Array.from(vm.runInNewContext(code, { s: { releases }, hasDeploy: () => deployed, now: Date.parse('2026-12-29T10:00:00Z'), ...words('en') }));
-  assert.deepEqual(day([{ name: 'v1.8.0', time: '2026-12-28T12:00:00Z' }, { name: 'v1.7.0', time: '2026-12-01T12:00:00Z' }]), ['v1.8.0', '28 December']);
-  assert.deepEqual(day([{ name: 'v1.0.0', time: '2025-12-28T12:00:00Z' }]), ['v1.0.0', '28 December 2025']);
-  assert.deepEqual(day([{ name: 'v1.8.0', time: '2026-12-28T12:00:00Z' }], true), [null, ''], 'a deploy on record: the cell is about the deploy');
-  assert.deepEqual(day([]), [undefined, '']);
+  const code = `${between('const latest = hasDeploy(s)', 'const relTip = ')}; latest && latest.name`;
+  const shown = (releases, deployed = false) => vm.runInNewContext(code, { s: { releases }, hasDeploy: () => deployed });
+  assert.equal(shown([{ name: 'v1.8.0' }, { name: 'v1.7.0' }]), 'v1.8.0');
+  assert.equal(shown([{ name: 'v1.8.0' }], true), null, 'a deploy on record: the cell is about the deploy');
+  assert.equal(shown([]), undefined);
+});
+
+test('the version on the release card is set like the task id on the gate card', { skip: SKIP, timeout: TEST_MS }, async (t) => {
+  const page = await openPage(t);
+  await page.load();
+  // drawn and measured in one step, so that no redraw of the page comes between
+  const [version, gate, value] = await page.run(`gates = { running: [], recent: [{ id: 'TASK-12', result: 'passed', finishedAt: new Date().toISOString() }] };
+    lastState.releases = [{ name: 'v1.8.2', time: new Date().toISOString() }]; lastState.deploy = {}; renderHealth();
+    ['#hcells .hc[data-jump=""] .v > .en', '#hcells .hc[data-jump="tests-sec"] .v .gid'].map((selector) => {
+      const node = document.querySelector(selector); const style = getComputedStyle(node);
+      return [node.textContent, style.fontFamily, style.fontSize, style.fontWeight]; })
+      .concat(document.querySelector('#hcells .hc[data-jump=""] .v').textContent)`);
+  assert.equal(value, 'v1.8.2', 'the version alone, with no date under it');
+  assert.equal(version[0], 'v1.8.2');
+  assert.equal(gate[0], 'TASK-12');
+  assert.deepEqual(version.slice(1), gate.slice(1));
 });
 
 test('a task that is not started has one name on the whole page', () => {

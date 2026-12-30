@@ -15,7 +15,7 @@ const namesPattern = (names) => {
 };
 
 // The files of the state folder that carry a fixed name. The others are named after a task, a gate or an agent.
-const STATE_FILE = /^(?:(?:logs|run)\/)?(?:agents|checks|deploy|details|user-actions|usage|gate-runs|gate-cache|hook-nudges|hook-launches|owner-seen|task-waits|page-last-good|ready-log|janitor-claims|janitor-worktrees|feed|requests|hooks|server|janitor|janitor-watch)\.(?:jsonl?|log)(?:\.prev|\.lock)?(?=$|[.\s:;,)])/;
+const STATE_FILE = /^(?:(?:logs|run)\/)?(?:agents|checks|deploy|details|user-actions|usage|gate-runs|gate-tally|gate-cache|hook-nudges|hook-launches|owner-seen|task-waits|page-last-good|ready-log|janitor-claims|janitor-worktrees|feed|requests|hooks|server|janitor|janitor-watch)\.(?:jsonl?|log)(?:\.prev|\.lock)?(?=$|[.\s:;,)])/;
 const CODE_FILE = /\.(?:js|json|jsonl|log|md|sh|html|ya?ml|txt|tmp|lock|prev)$/i;
 
 const QUOTE_OPENS = '(?:["`\\u201c\\u201e\\u00ab\\u2018]|(?<![\\p{L}\\p{N}])\')';

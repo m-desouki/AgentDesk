@@ -113,7 +113,11 @@ const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = fa
 const readRawConfig = (file) => {
   let text;
   try { text = readPlainFile(file); }
-  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${shownPath(file)}: ${e.code === 'ENOTFILE' ? e.message : inQuotes(e.message)}`, e.code === 'ENOTFILE' ? 'BAD_CONFIG' : 'NO_CONFIG'); }
+  catch (e) {
+    // Only a file that is not there means "no monitor". One that is there and cannot be read (rights, a folder, EMFILE) is a broken
+    // config: the hooks say so instead of going silent.
+    throw new MonitorConfigError(`cannot read monitor config ${shownPath(file)}: ${e.code === 'ENOTFILE' ? e.message : inQuotes(e.message)}`, e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'NO_CONFIG' : 'BAD_CONFIG');
+  }
   let raw;
   try { raw = JSON.parse(text); }
   catch (e) { throw new MonitorConfigError(`monitor config ${file} is not valid JSON: ${e.message}`); }
@@ -379,6 +383,12 @@ const defaultBacklog = (root, repo) => {
   return other && !leadsOutside(root, other) ? other : usual;
 };
 
+const commandOf = (value, file, key) => {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') throw new MonitorConfigError(`${file}: "${key}" must be a command, written as a string`);
+  return value.trim();
+};
+
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
   if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: ${ROOT_ONLY_EXPLICIT}`);
@@ -402,7 +412,13 @@ const normalize = (raw, file, explicit) => {
   const stateDir = confinedStore('stateDir', inRoot(raw.stateDir, path.join('.monitor', 'state')));
   const gate = raw.gate && typeof raw.gate === 'object' ? raw.gate : {};
   const lanes = normalizeLanes(gate.lanes, file);
-  const unscopedKinds = Array.isArray(raw.janitor?.unscopedKinds) ? raw.janitor.unscopedKinds : [];
+  // a list that is not one never falls back to "nothing" in silence: a port would be left unprotected
+  const listOf = (value, field) => {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) throw new MonitorConfigError(`${file}: "${field}" must be a list`);
+    return value;
+  };
+  const unscopedKinds = listOf(raw.janitor?.unscopedKinds, 'janitor.unscopedKinds');
   // only a real true or false: "false" in quotes must not leave the janitor on without a word
   const janitorEnabled = raw.janitor?.enabled ?? true;
   if (typeof janitorEnabled !== 'boolean') throw new MonitorConfigError(`${file}: janitor.enabled must be true or false`);
@@ -410,7 +426,7 @@ const normalize = (raw, file, explicit) => {
   if (typeof janitorAuto !== 'boolean') throw new MonitorConfigError(`${file}: janitor.auto must be true or false`);
   const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
   if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
-  const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
+  const extraPorts = listOf(raw.protectedPorts, 'protectedPorts').map((p) => requirePort(p, file, 'protectedPorts[]'));
   return {
     file,
     root,
@@ -432,9 +448,9 @@ const normalize = (raw, file, explicit) => {
     stateDir,
     archiveDir: confinedStore('archiveDir', inRoot(raw.archiveDir, path.join(path.relative(root, path.dirname(stateDir)) || '.', 'archive'))),
     // host names whose mention in a job's command marks it as running on the server (the Linux icon)
-    remoteHosts: Array.isArray(raw.remoteHosts) ? [...new Set(raw.remoteHosts.filter((h) => typeof h === 'string' && h.trim()).map((h) => h.trim()))] : [],
+    remoteHosts: [...new Set(listOf(raw.remoteHosts, 'remoteHosts').filter((h) => typeof h === 'string' && h.trim()).map((h) => h.trim()))],
     protectedPorts: [...new Set([port, ...extraPorts])],
-    permanentWorktrees: Array.isArray(raw.permanentWorktrees) ? raw.permanentWorktrees.map(String) : [],
+    permanentWorktrees: listOf(raw.permanentWorktrees, 'permanentWorktrees').map(String),
     gate: {
       lanes,
       hasOwnLanes: hasOwnLanes(gate.lanes),
@@ -457,6 +473,11 @@ const normalize = (raw, file, explicit) => {
       checkoutGuard: killGuardMode(gate.checkoutGuard, file, 'checkoutGuard'),
       // the full gate of `merge` on a Linux runner, signed and checked here (lib/remote-gate.js); off by default
       remote: remoteGateOf(gate.remote, { file, stateDir, root, confined }),
+      // `merge` (lib/merge-checks.js, TASK-652): a short command run before each full gate, whose red names the failing branch with no
+      // full run; and the command that runs some test files (their paths are added to it), for a failed full gate: rerun, the same
+      // files on the protected branch, and a bisect by those files. '' = not used (the default).
+      quickCommand: commandOf(gate.quickCommand, file, 'gate.quickCommand'),
+      filesCommand: commandOf(gate.filesCommand, file, 'gate.filesCommand'),
     },
     deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
@@ -578,4 +599,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, locateConfigFile, readSwitch, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };
+module.exports = { normalize, loadConfig, locateConfigFile, readSwitch, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };

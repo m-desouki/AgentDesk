@@ -43,13 +43,14 @@ const KINDS = [
 const projectGateKind = (patterns, onFailed) => ({ kind: 'gate', test: { test: (text) => matchesAny(patterns, text, onFailed) }, title: (command, language) => translate(language, 'jobs.title.gate') });
 
 // The task a worktree command belongs to: TASK-n in the command, else the worktree folder it runs in (`cd worktrees/TASK-12 && ...`, or the
-// session's cwd), named TASK-12 or task-12.
-const WORKTREE_TASK = /worktrees\/task[-_/]?(\d+)\b/i;
+// session's cwd), whose name holds TASK-12 or task-12 (credit-TASK-12-ab12cd34, fix-task-12 too).
+const WORKTREE_TASK = /worktrees\/(?:[^/\s]*?[^a-z0-9/\s])?task[-_/]?(\d+(?:\.\d+)*)(?!\d)/i;
 const taskOf = (text, cwd = '') => {
   const named = (TASK_REF.exec(text) || [])[1];
   if (named) return named.toUpperCase();
   const folder = WORKTREE_TASK.exec(text) || WORKTREE_TASK.exec(String(cwd || '').replace(/\\/g, '/'));
-  return folder ? `TASK-${Number(folder[1])}` : '';
+  // leading zeros go, per part; through Number() the id would lose digits (12.10 is not 12.1)
+  return folder ? `TASK-${folder[1].replace(/(^|\.)0+(?=\d)/g, '$1')}` : '';
 };
 
 // laneCommands (gate.lanes[*].command) and cwd: a lane run directly in a worktree is a gate job too, after the built-in kinds and jobCommands.
@@ -79,7 +80,7 @@ const feed = (config, kind, text, ref = '') => {
 // The row id. A deploy row is "deploy-…" (the page's pipeline recognises deploy rows by that prefix), and a deploy of a
 // named sha uses the id the coordinator's own rule uses (deploy-<sha>), so a row recorded by hand is not doubled.
 const rowIdOf = (job, taskId) => {
-  const suffix = String(taskId).replace(/[^\w]/g, '').slice(0, 10) || crypto.randomBytes(3).toString('hex');
+  const suffix = String(taskId).replace(/[^\w]/g, '').slice(-10) || crypto.randomBytes(3).toString('hex');
   if (job.kind === 'deploy') return job.sha ? `deploy-${job.sha}` : `deploy-${suffix}`;
   return `job-${job.kind}-${suffix}`;
 };

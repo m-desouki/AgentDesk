@@ -8,10 +8,17 @@ const tty = require('tty');
 const keyboard = { question: null, escape: '', lastInput: 0, isInterrupted: false };
 
 const interrupt = () => { keyboard.isInterrupted = true; if (keyboard.question) answer(null); };
+// Ctrl-C or a signal with no question open (the key is being saved): the caller has a moment to end by itself. A save that hangs is
+// ended with it, and the handler of the exit puts the terminal back.
+const STOP_WITHIN_MS = 3000;
+const stop = () => {
+  if (!keyboard.question) setTimeout(() => process.exit(130), STOP_WITHIN_MS).unref();
+  interrupt();
+};
 const answer = (value) => { const { resolve } = keyboard.question; keyboard.question = null; process.stdout.write('\n'); resolve(value); };
 const onKey = (ch) => {
   keyboard.lastInput = Date.now();
-  if (ch === '\u0003') { interrupt(); return; }
+  if (ch === '\u0003') { stop(); return; }
   // what the terminal sends by itself (focus, paste marks, arrow keys) is not typing
   if (keyboard.escape) {
     keyboard.escape += ch;
@@ -51,7 +58,7 @@ const open = () => {
     // Node may abort (signal 6, seen on Node 20) when it cannot set back a terminal that is gone; it leaves a closed one alone.
     for (const fd of terminals.filter((each) => !tty.isatty(each))) try { fs.closeSync(fd); } catch { /* closed already */ }
   });
-  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(name, interrupt);
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(name, stop);
   stdin.setRawMode(true);
   stdin.setEncoding('utf8');
   stdin.on('data', (chunk) => { for (const ch of chunk) onKey(ch); });

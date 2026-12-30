@@ -189,6 +189,14 @@ json(state('checks.json'), {
   'TASK-49': { task: 'TASK-49', lane: 'full', result: 'running', phase: 'queued', commit: head, queuedAt: iso(1 * MIN), wait: { layer: 'machine', holder: { project: 'shop-api', task: 'MAIN', since: iso(3 * MIN), leftSeconds: 150 } } },
 });
 json(state('gate-runs.json'), { fast: [38, 41, 44, 40, 39].map((seconds, i) => ({ seconds, at: iso(i === 0 ? 9 * MIN : (i + 1) * HOUR), task: `TASK-${42 - i}`, commit: head })), full: [292, 305, 288].map((seconds, i) => ({ seconds, at: iso((i + 3) * HOUR), task: 'MAIN', commit: head })) });
+// The «Whole project» panel of the Agents tab: the gate counter (lib/gate-tally.js), agents of earlier days in the day archive, and
+// decisions closed and put away in earlier days. Their tasks stay below 37: a run on a task the demo still shows would mark it as begun.
+json(state('gate-tally.json'), { since: iso(2 * DAY), passed: 212, failed: 17 });
+json(state(`archive/agents-before-${iso(DAY).slice(0, 10).replace(/-/g, '')}.json`), Object.fromEntries(Array.from({ length: 90 }, (_v, i) => {
+  const id = `${['exec', 'rev'][i % 2]}-task-${1 + ((i >> 1) % 36)}-${String(i).padStart(4, '0')}`;
+  return [id, { id, role: i % 2 ? 'reviewer' : 'executor', model: ['sonnet', 'opus', 'haiku'][i % 3], task: `TASK-${1 + ((i >> 1) % 36)}`, status: 'done', startedAt: iso(DAY + (i + 2) * HOUR), updatedAt: iso(DAY + (i + 1) * HOUR) }];
+})));
+for (let n = 1; n <= 38; n++) write(`backlog/archive/decisions/decision-${100 + n} - demo.md`, `---\nid: decision-${100 + n}\ntitle: '${pick('An earlier choice', 'اختيار سابق')} ${n}'\ndate: '${day(DAY + n * HOUR)}'\nstatus: accepted\n---\n\n## Context\n\n-\n`);
 json(state('deploy.json'), { release: `${iso(3 * HOUR).slice(0, 10).replace(/-/g, '')}-main-${head}`, commit: head, deployedAt: iso(3 * HOUR), backup: '', history: [] });
 
 const counts = (input, output, cacheWrite, cacheRead, messages) => ({ input, output, cacheWrite, cacheRead, messages });

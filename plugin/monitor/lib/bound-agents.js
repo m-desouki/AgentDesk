@@ -11,7 +11,7 @@ const { named, inQuotes } = require('./plain-name');
 const HOUR_MS = 3600 * 1000;
 const ROW_COUNTS_MS = 7 * 24 * HOUR_MS; // as OPEN_AGENT_MAX_SECONDS in janitor-rules.js
 const LEFT_COUNTS_MS = 6 * HOUR_MS; // a monitor the session has already left, as STALE_AGENT_SECONDS there
-const within = (at, span, now) => !(now - Date.parse(at || 0) > span); // an unreadable time counts
+const within = (at, span, now) => !(now - Date.parse(at || '') > span); // a missing or unreadable time counts
 
 // '' when nothing is known to run here for another monitor, else one clause that says what may.
 const boundWorkOf = (config, { env = process.env, now = Date.now() } = {}) => {

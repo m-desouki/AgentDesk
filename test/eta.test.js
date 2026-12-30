@@ -168,3 +168,13 @@ test('a task on Console credit that waits between two runs is no part of the fin
   assert.equal(computeEta({ rows: [row('TASK-1', 'review')], durations, now }).minutes > 0, true);
   assert.equal(computeEta({ rows: [row('TASK-1', 'wait'), row('TASK-2')], durations, now }).chain, 'TASK-2');
 });
+
+test('a running deploy counts down by the time it has run, and past its usual time it is overdue', () => {
+  const deploying = (ranMin) => eta([{ id: 'TASK-3', step: 5, state: 'run', since: new Date(NOW - ranMin * MIN).toISOString() }]);
+  assert.deepEqual([deploying(1).minutes, deploying(1).overdue, deploying(1).stages[0].over], [2, false, false]);
+  const late = deploying(10);
+  assert.deepEqual([late.minutes, late.overdue, late.stages[0].over, late.confidence.level], [0.5, true, true, 1], '15% of the usual time is left (0.45)');
+  // another task has not reached the deploy yet: the one deploy at the end is still whole
+  const other = eta([{ id: 'TASK-3', step: 5, state: 'run', since: new Date(NOW - 10 * MIN).toISOString() }, { id: 'TASK-4', step: 3, state: 'wait' }]);
+  assert.deepEqual([other.stages.find((s) => s.kind === 'deploy').minutes, other.overdue], [3, false]);
+});

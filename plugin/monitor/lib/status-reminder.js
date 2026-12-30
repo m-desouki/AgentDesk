@@ -6,13 +6,14 @@
 // IDLE_MS is long on purpose: on real records most tasks left alone for an hour or two were built and waiting for a merge or a release.
 //
 // And the question at the end of a turn after an agent handed back (staleHandbacks): a builder's task that nothing was said about since.
-// Reads files only: the monitor server may be off. No dependencies.
+// Reads files only: the monitor server may be off. TASK-3 on an agent row is the task whose file says TASK-003 (lib/task-id.js).
 const fs = require('fs');
 const path = require('path');
 const { readStateJsonOr } = require('./state-file');
 const { parseFrontmatter } = require('./frontmatter');
 const { tasksOf } = require('./agent-tasks');
 const { taskRefOf, saysNone } = require('./waiting-on');
+const { keyOf, sameTask, taskIn } = require('./task-id');
 const { cardsOf } = require('./question-cards');
 const { linkedWorktreesOf } = require('./shared-stash');
 const { timeOf } = require('./backlog-time');
@@ -50,24 +51,25 @@ const readTasks = (tasksDir) => {
 
 const isHeld = (task, deferred) => {
   const labels = Array.isArray(task.labels) ? task.labels : [];
-  return deferred.has(task.id) || labels.some((label) => HOLD_LABELS.includes(label)) || (labels.includes('visual') && !labels.includes('mockup-ok'));
+  return deferred.has(keyOf(task.id)) || labels.some((label) => HOLD_LABELS.includes(label)) || (labels.includes('visual') && !labels.includes('mockup-ok'));
 };
 
+const worksOn = (row, id) => tasksOf(row).some((own) => sameTask(own, id));
 const lastSignOf = (row) => Math.max(...[row.startedAt, row.updatedAt, row.lastActivity, row.progressAt, row.endedAt].map((at) => Date.parse(at || '') || 0));
 const mentions = (text, id) => new RegExp(`(?:^|[^\\w-])${escapeRegExp(id)}(?!\\w|\\.\\d)`, 'i').test(String(text || ''));
 
 const isBehind = (task, rows, sessionId, now) => rows.some((row) => row.status === 'working' && row.recordedBy === 'hook' && row.role === 'executor' && !row.sideOf
-  && row.session === sessionId && tasksOf(row).includes(task.id) && now - Date.parse(row.startedAt || '') >= BEHIND_MS && now - lastSignOf(row) < LIVE_MS);
+  && row.session === sessionId && worksOn(row, task.id) && now - Date.parse(row.startedAt || '') >= BEHIND_MS && now - lastSignOf(row) < LIVE_MS);
 
 const isIdle = (task, rows, tasks, now) => {
-  const own = rows.filter((row) => tasksOf(row).includes(task.id) || mentions(row.note, task.id));
+  const own = rows.filter((row) => worksOn(row, task.id) || mentions(row.note, task.id));
   if (own.some((row) => row.status === 'working')) return false;
   const changedAt = timeOf(task.updated_date) || timeOf(task.created_date) || 0;
   if (!changedAt || now - Math.max(changedAt, ...own.map(lastSignOf)) < IDLE_MS) return false;
   const said = own.filter((row) => row.waitingOn).sort((a, b) => lastSignOf(b) - lastSignOf(a))[0]?.waitingOn || '';
   if (saysNone(said)) return true;
   const waits = [said, ...(Array.isArray(task.dependencies) ? task.dependencies : [])].map(taskRefOf);
-  return !waits.some((ref) => ref !== task.id && tasks.has(ref) && tasks.get(ref).status !== 'Done');
+  return !waits.some((ref) => ref && !sameTask(ref, task.id) && Boolean(taskIn(tasks, ref)) && taskIn(tasks, ref).status !== 'Done');
 };
 
 // Does a worktree's copy of the task say another status? Its agent may have moved it there, and the page then shows that one.
@@ -85,7 +87,7 @@ const statusMismatches = (config, sessionId, now = Date.now()) => {
   const tasks = readTasks(path.join(config.backlogDir, 'tasks'));
   const rows = Object.values(readJson(path.join(config.stateDir, 'agents.json'), {})).filter((row) => row && typeof row === 'object');
   const deferredIds = readJson(path.join(config.stateDir, 'deferred-tasks.json'), []);
-  const deferred = new Set((Array.isArray(deferredIds) ? deferredIds : []).map(taskRefOf));
+  const deferred = new Set((Array.isArray(deferredIds) ? deferredIds : []).map(keyOf));
   const open = [...tasks.values()].filter((task) => !isHeld(task, deferred));
   const behind = open.filter((task) => task.status === 'To Do' && isBehind(task, rows, sessionId, now));
   // old tasks are not asked about before the existing work is recorded (lib/takeover.js): nobody has said yet what runs on them
@@ -124,9 +126,13 @@ const handbacksOf = (rows, sessionId, turnAt, now) => {
   const newest = new Map();
   for (const row of rows) {
     if (row.sideOf || isJob(row)) continue;
-    for (const id of tasksOf(row)) if (!newest.has(id) || Date.parse(row.startedAt) > Date.parse(newest.get(id).startedAt)) newest.set(id, row);
+    // TASK-3 and TASK-003 are one task: the newest run of either spelling, named as that run names it
+    for (const id of tasksOf(row)) {
+      const at = keyOf(id) || id;
+      if (!newest.has(at) || Date.parse(row.startedAt) > Date.parse(newest.get(at).row.startedAt)) newest.set(at, { id, row });
+    }
   }
-  return [...newest].filter(([, row]) => {
+  return [...newest.values()].map(({ id, row }) => [id, row]).filter(([, row]) => {
     const endedAt = Date.parse(row.endedAt || '') || 0;
     return row.status === 'done' && row.recordedBy === 'hook' && row.session === sessionId && (row.role || 'executor') === 'executor'
       && endedAt && now - endedAt < IDLE_MS && (row.returned || endedAt < turnAt);
@@ -140,26 +146,28 @@ const staleHandbacks = (config, sessionId, { turnAt, asked = {}, now = Date.now(
   if (!handed.length) return [];
   const tasks = readTasks(path.join(config.backlogDir, 'tasks'));
   const deferredIds = readJson(path.join(config.stateDir, 'deferred-tasks.json'), []);
-  const deferred = new Set((Array.isArray(deferredIds) ? deferredIds : []).map(taskRefOf));
-  const statusOf = (id) => tasks.get(id)?.status || '';
+  const deferred = new Set((Array.isArray(deferredIds) ? deferredIds : []).map(keyOf));
+  const statusOf = (id) => taskIn(tasks, id)?.status || '';
   const waits = splitWaits(waitsIn(readJson(path.join(config.stateDir, WAITS_FILE), {})), { now, agents: rows, statusOf, ownStatusOf: statusOf, tags: null }).live;
-  const isOpen = (ref) => tasks.has(ref) && statusOf(ref) !== 'Done';
+  const isOpen = (ref) => Boolean(taskIn(tasks, ref)) && statusOf(ref) !== 'Done';
   const explained = (task, endedAt) => {
     if (isHeld(task, deferred) || waits[task.id] || dateOf(task) >= toMinute(endedAt)) return true;
-    if ([...tasks.keys()].some((id) => id.startsWith(`${task.id}.`) && isOpen(id))) return true;
-    const own = rows.filter((row) => tasksOf(row).includes(task.id) || mentions(row.note, task.id));
+    if ([...tasks.keys()].some((id) => keyOf(id).startsWith(`${keyOf(task.id)}.`) && isOpen(id))) return true;
+    const own = rows.filter((row) => worksOn(row, task.id) || mentions(row.note, task.id));
     if (own.some((row) => row.status === 'working')) return true;
     const said = own.filter((row) => row.waitingOn).sort((a, b) => lastSignOf(b) - lastSignOf(a))[0]?.waitingOn || '';
     const awaited = saysNone(said) ? [] : [said, ...(Array.isArray(task.dependencies) ? task.dependencies : [])].map(taskRefOf);
-    return awaited.some((ref) => ref !== task.id && isOpen(ref));
+    return awaited.some((ref) => ref && !sameTask(ref, task.id) && isOpen(ref));
   };
   let stale = handed.flatMap(({ id, key, endedAt }) => {
-    const task = tasks.get(id);
-    return task && ['To Do', 'In Progress'].includes(task.status) && !explained(task, endedAt) ? [{ id, key, status: task.status, task }] : [];
+    const task = taskIn(tasks, id);
+    // named as the task's file has it (TASK-003 for a row's TASK-3): the idle reminder is kept off under that id
+    return task && ['To Do', 'In Progress'].includes(task.status) && !explained(task, endedAt) ? [{ id: task.id, said: id, key, status: task.status, task }] : [];
   });
   if (stale.length) {
     const cards = cardsOf(config).filter((card) => card.open);
-    stale = stale.filter(({ id, task }) => !cards.some((card) => mentions(`${card.title}\n${card.text}`, id)) && !newerInWorktree(config, task));
+    const named = (card, ids) => ids.some((one) => mentions(`${card.title}\n${card.text}`, one));
+    stale = stale.filter(({ id, said, task }) => !cards.some((card) => named(card, [id, said])) && !newerInWorktree(config, task));
   }
   return stale.map(({ id, key, status }) => ({ id, key, status }));
 };

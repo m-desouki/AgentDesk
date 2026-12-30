@@ -12,7 +12,11 @@ const LABEL = {
   creditOk: 'credit-ok', // reading and editing files is all it needs: it may run on the owner's Console credit (credit-fit.js)
 };
 
-const labelsOf = (task) => ((task && task.labels) || []).map((label) => String(label).trim().toLowerCase());
+// a one-value front-matter line is a string, not a list (inputs.js reads dependencies the same way)
+const labelsOf = (task) => {
+  const raw = task && task.labels;
+  return (Array.isArray(raw) ? raw : String(raw || '').split(',')).map((label) => String(label).trim().toLowerCase()).filter(Boolean);
+};
 const hasLabel = (task, name) => labelsOf(task).includes(name);
 
 // Backlog writes priority as a front-matter field; a `priority:<p>` label is read too.

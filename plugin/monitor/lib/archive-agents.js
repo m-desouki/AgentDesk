@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { updateJson, writeJsonAtomic } = require('./safe-write');
 const { readStateJsonOr, readStateText } = require('./state-file');
+const { countAgentRows } = require('./project-totals');
 
 const STATE = require('./config').loadConfig().stateDir;
 const FILE = path.join(STATE, 'agents.json');
@@ -57,16 +58,23 @@ const archiveAgents = (now = Date.now()) => {
   return { moved, kept, file, ...(movedAside ? { corrupt: movedAside } : {}) };
 };
 
-const archivedCount = () => {
-  let n = 0;
+// The rows of every day archive in one read: { rows: all of them (the Archive popup), agents: those that are agents, not job rows
+// (the «Whole project» panel, lib/project-totals.js) }. The server calls it once per archive run, never per state build.
+const archivedCounts = () => {
+  const counts = { rows: 0, agents: 0 };
   try {
     for (const f of fs.readdirSync(ARCHIVE_DIR)) {
       if (!/^agents-before-\d{8}\.json$/.test(f)) continue;
-      try { n += Object.keys(readStateJsonOr(path.join(ARCHIVE_DIR, f), {})).length; } catch {}
+      try {
+        const rows = readStateJsonOr(path.join(ARCHIVE_DIR, f), {});
+        counts.rows += Object.keys(rows).length;
+        counts.agents += countAgentRows(rows);
+      } catch {}
     }
   } catch {}
-  return n;
+  return counts;
 };
+const archivedCount = () => archivedCounts().rows;
 
 // The rows of the day archives, with what their readers need. A file is read again only when it changed.
 const RECENT_FILES = 14;
@@ -81,7 +89,7 @@ const rowsOfDay = (name) => {
     const stamp = `${mtimeMs} ${size}`;
     if (readRows.get(name)?.stamp !== stamp) {
       const rows = Object.values(readStateJsonOr(file, {})).filter((row) => row && typeof row === 'object')
-        .map(({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt }) => ({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt }));
+        .map(({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt, mainMergeOnly }) => ({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt, endedAt, updatedAt, model, verdict, verdictAt, resumedAt, ...(mainMergeOnly ? { mainMergeOnly } : {}) }));
       readRows.set(name, { stamp, rows });
     }
     return readRows.get(name).rows;
@@ -100,7 +108,11 @@ const archivedRows = () => {
 const recentlyArchived = () => dayNames().slice(-RECENT_FILES).flatMap(rowsOfDay).filter((row) => row.role === 'executor')
   .map(({ id, role, kind, task, alsoTasks, sideOf, credit, startedAt }) => ({ name: id, role, kind, taskId: task, alsoTasks, sideOf, credit: credit === true, startedAt }));
 
-module.exports = { archiveAgents, archivedCount, archivedRows, recentlyArchived };
+// The rows of the last day archives as they were in agents.json (the fields above): for the auto gate (lib/auto-gate.js), whose rule
+// "every review since the last build said pass" must still see a review with `changes` once its row is archived (TASK-644).
+const recentRows = () => dayNames().slice(-RECENT_FILES).flatMap(rowsOfDay);
+
+module.exports = { archiveAgents, archivedCount, archivedCounts, archivedRows, recentlyArchived, recentRows };
 
 if (require.main === module) {
   const r = archiveAgents();

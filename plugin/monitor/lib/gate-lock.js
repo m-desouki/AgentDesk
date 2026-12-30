@@ -2,17 +2,20 @@
 // Two gates in the same checkout share `.next`, the dev-server lock and fixed ports, and two gates with the same id share
 // state/logs/<ID>.log and the checks.json record. Two MAIN gates in one checkout made each other's browser tests fail.
 //
-// A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, space, procStart, task, target, at }.
+// A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, space, procStart, startFormat, task, target, at, seenAt }.
 // It is stale when its pid is gone, or the pid now belongs to another process (different start time), or the file stayed
 // unreadable for more than a few seconds (the holder died between create and write).
-// A pid from another container or sandbox (its `space` is not ours) cannot be judged from here: such a lock goes stale by age only.
+// A pid from another container or sandbox (its `space` is not ours) cannot be judged from here: such a lock goes stale by age only, counted
+// from `seenAt`, which its holder renews while it waits and runs (`at` stays: it says since when the lock is held).
+// Start times are read in one language and time zone (lib/platform startOf); a lock of an older version holds its writer's own, which
+// sameStart reads where it can and otherwise counts as not known.
 // Breaking a stale lock happens under a second short-lived file (`<lock>.break`), and the lock is re-read under it. Without that,
 // two waiters that both saw the same dead holder could each unlink, and the slower one would remove the faster one's fresh lock.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { inspectPidsAsync } = require('./platform');
-const { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate, pidSpace, pidIsLocal } = require('./file-lock');
+const { inspectPidsAsync, sameStart, START_FORMAT } = require('./platform');
+const { sleep, onSleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate, pidSpace, pidIsLocal, monotonicMs } = require('./file-lock');
 
 // Resolved on first use, so the pure helpers (and their tests) work without a project config.
 let defaultDir = '';
@@ -24,15 +27,49 @@ const MAX_UNVERIFIED_HOLD_MS = 3 * 3600 * 1000;
 
 // Is the process that wrote this lock still the one running? Unknown (ps blocked, another container or sandbox) counts as alive, never steal on a guess,
 // until the lock is older than any gate can be.
-const holderAlive = (holder, { alive = pidAlive, startOf = procStart, now = Date.now(), maxUnverifiedMs = MAX_UNVERIFIED_HOLD_MS } = {}) => {
-  if (!Number.isInteger(holder.pid) || holder.pid <= 0) return false;
+// -> 'alive' | 'dead' | 'aged' (could not be judged, and its last renewal is older than maxUnverifiedMs).
+const holderVerdict = (holder, { alive = pidAlive, startOf = procStart, now = Date.now(), maxUnverifiedMs = MAX_UNVERIFIED_HOLD_MS } = {}) => {
+  if (!Number.isInteger(holder.pid) || holder.pid <= 0) return 'dead';
   if (pidIsLocal(holder)) {
-    if (!alive(holder.pid)) return false;
+    if (!alive(holder.pid)) return 'dead';
     const startNow = startOf(holder.pid);
-    if (startNow) return !holder.procStart || startNow === holder.procStart;
+    if (startNow && !holder.procStart) return 'alive';
+    const same = sameStart(holder.procStart, startNow, holder.startFormat);
+    if (same !== null) return same ? 'alive' : 'dead';
   }
-  const heldMs = now - Date.parse(holder.at || '');
-  return !(heldMs > maxUnverifiedMs);
+  const heldMs = now - Date.parse(holder.seenAt || holder.at || '');
+  return heldMs > maxUnverifiedMs ? 'aged' : 'alive';
+};
+const holderAlive = (holder, probes) => holderVerdict(holder, probes) === 'alive';
+
+// The locks this process holds, renewed (`seenAt`) while it waits and runs: a holder that cannot be checked from here would otherwise lose
+// them MAX_UNVERIFIED_HOLD_MS after it took them, also while it only waits for another lock, the load or the machine.
+const REFRESH_MS = 5 * 60 * 1000;
+// How long a waiter watches a lock that is stale by age alone, in its own awake time, before it breaks it: one renewal and a minute.
+const AGED_CONFIRM_MS = REFRESH_MS + 60 * 1000;
+const agedSeen = new Map(); // lock file -> { key: the renewal seen, at: monotonic ms it was first seen }
+const held = new Map(); // file -> the body written, as an object
+let refreshedAt = 0;
+let refreshTimer = null;
+const isOurs = (holder, mine) => Boolean(holder) && holder.pid === mine.pid && holder.space === mine.space && holder.procStart === mine.procStart && holder.at === mine.at;
+const refreshHeld = ({ force = false, now = Date.now() } = {}) => {
+  if (!held.size || (!force && now - refreshedAt < REFRESH_MS)) return;
+  refreshedAt = now;
+  for (const [file, mine] of held) {
+    try {
+      const { holder } = readHolder(file);
+      if (!isOurs(holder, mine)) { held.delete(file); continue; } // released, or taken over: not ours to write
+      const temp = `${file}.${process.pid}.seen`;
+      fs.writeFileSync(temp, `${JSON.stringify({ ...holder, seenAt: new Date(now).toISOString() })}\n`);
+      fs.renameSync(temp, file);
+    } catch { /* a folder that cannot be written: the lock stays as it is */ }
+  }
+};
+// Waits that sleep (lib/file-lock sleep: the load and machine waits) renew them; while the gate runs, a timer does.
+onSleep(() => refreshHeld());
+const keepHeld = (file, body) => {
+  held.set(file, body);
+  if (!refreshTimer) { refreshTimer = setInterval(() => refreshHeld(), REFRESH_MS); refreshTimer.unref?.(); }
 };
 
 const isStale = (state, probes) => (state.holder ? !holderAlive(state.holder, probes) : Boolean(state.unreadable) && state.ageMs > UNREADABLE_GRACE_MS);
@@ -55,16 +92,32 @@ const dirLockName = (target) => {
 const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs = 1000, onWait = () => {}, notCounted = () => 0, pid = process.pid, probes = undefined } = {}) => {
   const file = lockFile(name, dir);
   fs.mkdirSync(dir, { recursive: true });
-  const body = `${JSON.stringify({ pid, space: pidSpace(), procStart: (probes?.startOf || procStart)(pid), at: new Date().toISOString(), ...info })}\n`;
+  const mine = { pid, space: pidSpace(), procStart: (probes?.startOf || procStart)(pid), startFormat: START_FORMAT, at: new Date().toISOString(), ...info };
+  const body = `${JSON.stringify(mine)}\n`;
   const started = Date.now();
   let toldFor = '';
   let limitMs = waitMs;
   let looked = started;
+  const mono = probes?.mono || monotonicMs;
   for (;;) {
-    if (tryCreate(file, body)) return { ok: true, file, waitedMs: Date.now() - started };
+    if (tryCreate(file, body)) {
+      if (pid === process.pid) keepHeld(file, mine);
+      return { ok: true, file, waitedMs: Date.now() - started };
+    }
+    refreshHeld();
     const state = readHolder(file);
     if (state.missing) continue;
-    if (isStale(state, probes)) { breakStale(file, probes); sleep(20); continue; }
+    if (isStale(state, probes)) {
+      // stale by age alone (a holder that cannot be judged from here): it may only have slept with the machine, and its renewal timer
+      // runs on awake time. Broken only when the same renewal stayed for longer than one renewal period of this waiter's awake time
+      // (TASK-672, audit P4-F5): a live holder renews within that.
+      const aged = state.holder && holderVerdict(state.holder, probes) === 'aged';
+      const renewal = aged ? `${state.holder.pid}:${state.holder.at || ''}:${state.holder.seenAt || ''}` : '';
+      // kept per lock file across calls: a caller that only tries (waitMs 0, again and again) gets there too
+      const seen = agedSeen.get(file);
+      if (aged && (!seen || seen.key !== renewal)) agedSeen.set(file, { key: renewal, at: mono() });
+      if (!aged || mono() - agedSeen.get(file).at >= AGED_CONFIRM_MS) { agedSeen.delete(file); breakStale(file, probes); sleep(20); continue; }
+    }
     const holderKey = state.holder ? `${state.holder.pid}:${state.holder.procStart || ''}:${state.holder.task || ''}:${state.holder.at || ''}` : '';
     if (holderKey && holderKey !== toldFor) { toldFor = holderKey; onWait(state.holder); }
     if (state.holder) limitMs += notCounted(state.holder, Date.now() - looked);
@@ -79,6 +132,7 @@ const release = (name, { dir = defaultLocksDir(), pid = process.pid } = {}) => {
   const file = lockFile(name, dir);
   const state = readHolder(file);
   if (!state.holder || state.holder.pid !== pid || state.holder.space !== pidSpace()) return false;
+  held.delete(file);
   try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 };
 
@@ -94,7 +148,7 @@ const GATE_COMMAND = /\bverify(?:\.next)?\.js\b/;
 // Same pid, same process? `info` is undefined when ps gave nothing for it.
 const sameProcess = (holder, info) => {
   if (!info) return true;
-  if (holder.procStart) return info.start === holder.procStart;
+  if (holder.procStart) return sameStart(holder.procStart, info.start, holder.startFormat) !== false; // not known (an older lock, another language): shown
   return GATE_COMMAND.test(info.command);
 };
 
@@ -143,4 +197,4 @@ const liveHolders = (prefix, { dir = defaultLocksDir(), probes = undefined } = {
     .map(({ name, state }) => ({ name, ...state.holder }));
 };
 
-module.exports = { liveHolders, pidSpace, pidIsLocal, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, liveGateHoldersAsync, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };
+module.exports = { liveHolders, pidSpace, pidIsLocal, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, AGED_CONFIRM_MS, refreshHeld, liveGateHolders, liveGateHoldersAsync, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };

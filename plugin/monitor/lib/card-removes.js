@@ -16,7 +16,7 @@ const withoutRemoves = (input, removes, language) => {
   const line = removesLine(removes, language);
   const bare = (text) => (typeof text === 'string' && text.startsWith(line) ? text.slice(line.length).trim() : text);
   const options = Array.isArray(input.options) ? input.options.map((option) => (option?.effect ? { ...option, effect: bare(option.effect) } : option)) : input.options;
-  return { ...input, summary: bare(input.summary), options };
+  return { ...input, summary: bare(input.summary), ...(options === undefined ? {} : { options }) }; // none sent: no key that hides kept ones
 };
 
 // explanation: { summary, options, recommendation }. A text that already starts with the line (copied from the card) keeps one.

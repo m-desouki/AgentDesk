@@ -90,6 +90,20 @@ const createScheduler = (deps) => {
     }
     return changed;
   };
+  // For the tasks whose gate record decides their step (inputs.js stepOf: no pipeline row): whether the branch moved past the gated
+  // commit. A merge's commit holds the branch it merged, so that is no move. Left out when git cannot tell (inputs.js isGateStale).
+  const movedSinceGate = async (state) => {
+    const rows = new Set(((state.pipeline && state.pipeline.rows) || []).map((r) => r.id));
+    const moved = new Map();
+    for (const task of state.tasks || []) {
+      const id = String(task.id).toUpperCase();
+      const commit = String((task.check && task.check.commit) || '');
+      if (!deps.gitRun || task.status === 'Done' || rows.has(id) || !/^[0-9a-f]{7,64}$/.test(commit) || !task.branch || task.branch === deps.mainBranch) continue;
+      const { ok, out } = await deps.gitRun(deps.project, ['rev-list', '--max-count=1', `${commit}..refs/heads/${task.branch}`, '--']);
+      if (ok) moved.set(id, out.trim() !== '');
+    }
+    return moved;
+  };
   const optional = async (read, fallback) => { try { return await read(); } catch (e) { console.error('scheduler: git read failed', e && e.message); return fallback; } };
 
   const logList = (list, facts) => {
@@ -101,10 +115,10 @@ const createScheduler = (deps) => {
   };
 
   // Which tasks just became ready (ready-watch.js). Its failure never costs the list.
-  const watchReady = (state, list, t) => {
+  const watchReady = (state, list, t, stamp) => {
     if (!deps.writeEnabled) return;
     try {
-      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), isPlanReached: Boolean(deps.isPlanReached?.()), monitorStarts: beside().next || [], announce: deps.announceReady });
+      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), isPlanReached: Boolean(deps.isPlanReached?.()), monitorStarts: beside().next || [], stamp, announce: deps.announceReady });
     } catch (e) { console.error('ready tasks were not recorded', e && e.message); }
   };
 
@@ -115,9 +129,9 @@ const createScheduler = (deps) => {
     const isOver = (worker) => worker.credit && worker.active && !running.some((run) => run.task === worker.taskId);
     const workers = (state.workers || []).map((worker) => (isOver(worker) ? { ...worker, active: false } : worker)); // the state is read a moment later
     const credit = { onCredit: running.map((run) => run.task), creditResults: awaitingReview(left, [...workers, ...(state.archivedWorkers || [])]) };
-    return buildSnapshot({ ...state, workers }, { ...credit, now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()) });
+    return buildSnapshot({ ...state, workers }, { ...credit, now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()), moved: await optional(() => movedSinceGate(state), new Map()) });
   };
-  const compute = async () => {
+  const compute = async (stamp) => {
     const state = await deps.getState();
     const t = now();
     const at = new Date(t).toISOString();
@@ -129,16 +143,36 @@ const createScheduler = (deps) => {
     const list = { at, ...readyList(snapshot, cfg), eta };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
-    watchReady(state, list, t);
+    watchReady(state, list, t, stamp);
     return list;
   };
 
-  const current = async ({ fresh = false } = {}) => {
+  // One computation at a time: who asks while one runs gets its list; who asks for a fresh one gets the one made after it, with the
+  // others who asked meanwhile.
+  let running = null; // { promise, credit }
+  let following = null; // { promise, stamp }
+  // fresh: git is asked again too. A tick that looked while a builder had only made its worktree kept "changed nothing" for a minute.
+  const begin = (credit, stamp, fresh) => {
+    if (fresh) changesCache.clear();
+    const promise = compute(stamp).then((value) => { cache = { at: now(), value, credit }; return value; }).finally(() => { running = null; });
+    running = { promise, credit };
+    return promise;
+  };
+  // stamp: ready-tasks.json is written whatever changed (ready-watch.js)
+  const current = ({ fresh = false, stamp = false } = {}) => {
     const credit = creditNow(); // a run that began or ended changes the list at once
-    if (!fresh && cache.value && cache.credit === credit && now() - cache.at < CURRENT_TTL_MS) return cache.value;
-    const value = await compute();
-    cache = { at: now(), value, credit };
-    return value;
+    if (!fresh && cache.value && cache.credit === credit && now() - cache.at < CURRENT_TTL_MS) return Promise.resolve(cache.value);
+    if (!running) return begin(credit, stamp, fresh);
+    if (!fresh && running.credit === credit) return running.promise;
+    if (!following) {
+      const next = { stamp: false, fresh: false };
+      // after a short wait, the one that runs may be newer than this ask: begun by somebody between the two
+      next.promise = running.promise.catch(() => {}).then(() => { following = null; return running && !next.stamp ? running.promise : begin(creditNow(), next.stamp, next.fresh); });
+      following = next;
+    }
+    following.stamp = following.stamp || stamp;
+    following.fresh = following.fresh || fresh;
+    return following.promise;
   };
 
   // The tasks that may start by themselves on the owner's Console credit (credit-fit.js), also with the list turned off for the page.
@@ -156,7 +190,10 @@ const createScheduler = (deps) => {
   // The coordinator's copy (monitor_status asks for it, through monitor/next.js). Every read is logged: ready-stats counts them.
   const next = async () => {
     const list = await current({ fresh: true });
-    if (deps.writeEnabled && cfg.mode !== 'off') append(deps.stateDir, { at: new Date(now()).toISOString(), read: true });
+    if (deps.writeEnabled && cfg.mode !== 'off') {
+      // a log that cannot be written (a full disk) never costs the list
+      try { append(deps.stateDir, { at: new Date(now()).toISOString(), read: true }); } catch (e) { console.error('scheduler: the read was not logged', e && e.message); }
+    }
     // the owner's settings are said with the list turned off too: they are about starting work, not about the list
     const short = compactList(list);
     return { ...short, ...creditFacts(beside()), room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };

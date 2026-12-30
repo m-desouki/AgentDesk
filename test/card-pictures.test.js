@@ -1,5 +1,5 @@
 // A card's "pictures": image files under backlog/docs, checked by card.js, handed out by /api/picture and by nothing else, and
-// drawn by the page as thumbnails that open in a viewer.
+// drawn by the page as one button each that has the server open the picture in the system's photos app (/api/picture/open).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -8,7 +8,6 @@ const http = require('http');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
 const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, tmpDir, freshPort } = require('./helpers');
-const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 
 const { checkPictures, shownPictures } = require('../plugin/monitor/lib/card-pictures');
 
@@ -52,6 +51,13 @@ test('a bad picture path is refused, at create too, and nothing is written', () 
   assert.ok(!fs.existsSync(path.join(project.root, 'backlog', 'decisions')));
 });
 
+test('the refusal of a picture from elsewhere and the skill both name the folder the agent saves mockups in', () => {
+  const { error } = checkPictures({ root: '/p', backlogDir: '/p/backlog' }, ['/private/tmp/shot.png']);
+  assert.match(error, /Do not copy it there yourself: have the agent that made it save it under backlog\/docs\/mockups\/task-<n>\/$/);
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'skills', 'coordinator', 'SKILL.md'), 'utf8');
+  assert.match(skill, /save its pictures itself, directly under the backlog folder's `docs\/mockups\/task-<n>\/` \(`backlog\/docs\/mockups\/\.\.\.` by default\)/);
+});
+
 test('both explanation tools take pictures', () => {
   const project = projectOf();
   const call = (name, args) => JSON.parse(spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], { cwd: project.root, encoding: 'utf8', env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), timeout: 30000,
@@ -68,11 +74,11 @@ test('both explanation tools take pictures', () => {
 });
 
 // A server over a project whose details.json is `details`, and one request to it as the raw path given (no normalizing).
-const serve = async (t, project, details) => {
+const serve = async (t, project, details, env = {}) => {
   const step = { id: 'see', title: 'See', status: 'open', createdAt: new Date().toISOString() };
   fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify({ see: step, bare: { ...step, id: 'bare' } }));
   fs.writeFileSync(path.join(project.stateDir, 'details.json'), JSON.stringify(details));
-  const server = startScript(project, 'server.js');
+  const server = startScript(project, 'server.js', [], { env });
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const port = project.port;
   const get = (url, { cookie, method = 'GET', host } = {}) => new Promise((resolve, reject) => {
@@ -143,60 +149,142 @@ test('the server hands out nothing else: unlisted files, other spellings, traver
   }
 });
 
-test('the page draws one thumbnail button per picture, with its name and address', () => {
+test('the page draws one button per picture that names it to the server, and an SVG as a link to the sandboxed picture', () => {
   const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
   const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('/* pictures:end */'));
-  const pictureThumbs = vm.runInNewContext(`${code}; pictureThumbs`, { esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key });
-  const html = pictureThumbs('see', [{ name: 'a.png', src: '/api/picture?p=a&v=1' }, { name: 'b.png', src: '/api/picture?p=b&v=1' }]);
-  assert.equal(html.match(/<button type="button" class="thumb" data-view-pictures="see"/g).length, 2);
-  assert.match(html, /data-n="1" data-key="picture:see:1" title="b\.png" aria-label="pic\.open"><img data-picture src="\/api\/picture\?p=b&amp;v=1"/);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pictureThumbs = vm.runInNewContext(`${code}; pictureThumbs`, { esc, tx: (key, { n } = {}) => (n ? `${key}:${n}` : key), ico: (name) => `<i>${name}</i>`, URLSearchParams });
+  const a = shot('a b.png');
+  const html = pictureThumbs('see', [{ name: 'a b.png', src: `/api/picture?p=${encodeURIComponent(a)}&v=1` }, { name: 'v.svg', src: '/api/picture?p=v&v=2' }]);
+  assert.equal(html.match(/<button /g).length, 1);
+  assert.match(html, new RegExp(`<button type="button" class="pics" data-key="picture:see:0" title="a b\\.png" aria-label="pic\\.openIn" data-open-picture="${a}"><i>external</i>pic\\.n:1</button>`));
+  assert.match(html, /<a class="pics" data-key="picture:see:1" title="v\.svg" aria-label="pic\.openTab" href="\/api\/picture\?p=v&amp;v=2" target="_blank" rel="noopener"><i>external<\/i>pic\.n:2<\/a>/);
+  assert.ok(!/<img|data-view-pictures|copy/.test(html), 'no thumbnail, no viewer, no copy button');
   assert.equal(pictureThumbs('see', undefined), '');
-  assert.ok(!/copy/.test(html), 'no copy button');
+  assert.equal(pictureThumbs('see', []), '');
+  // the viewer is gone with everything that was only its own
+  for (const gone of ['openViewer', 'class="dlg viewer"', '.vstage', '--view-bg', 'data-view-pictures', "matches?.('img[data-picture]')"]) assert.ok(!page.includes(gone), gone);
+  assert.match(page, /fetch\('\/api\/picture\/open', \{ method: 'POST', headers: \{ 'Content-Type': 'application\/json', 'X-AgentDesk': '1' \}/);
+  assert.match(page, /showToast\(tx\('pic\.openFail'\)\)/);
 });
 
-test('in a real browser only the drawn picture takes a click: beside it the viewer closes', { skip: !CHROME && 'no Chrome here', timeout: 60000 }, async (t) => {
-  const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
-  const style = page.slice(page.indexOf('<style>'), page.indexOf('</style>') + '</style>'.length);
-  const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('// Each press restarts its own hold'));
-  const src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="red"/></svg>')}`;
-  const dir = tmpDir('agentdesk-chrome-');
-  const file = path.join(dir, 'page.html');
-  fs.writeFileSync(file, `<!doctype html><meta charset="utf-8">${style}<body><script>
-    const esc = (s) => String(s), tx = (key) => key, ico = () => '', RTL = true;
-    const lastState = { decisions: [{ id: 'd', pictures: [{ name: 'a.svg', src: ${JSON.stringify(src).replace(/</g, '\\u003c')} }] }] };
-    ${code}
-    window.open607 = () => openViewer('d', 0);
-  </script>`);
-  const profile = path.join(dir, 'profile');
-  const chrome = startChrome(profile);
-  t.after(async () => { await closeChrome(chrome, dir); });
-  const portFile = path.join(profile, 'DevToolsActivePort');
-  const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
-  const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  t.after(() => ws.close());
-  const waiting = new Map();
-  let next = 0;
-  ws.onmessage = (event) => { const message = JSON.parse(event.data); waiting.get(message.id)?.(message); };
-  const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
-  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
-  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `file://${file}` });
-  await waitFor(async () => (await evaluate('typeof window.open607')) === 'function', { what: 'the test page' });
-  await evaluate('open607()');
-  await waitFor(async () => (await evaluate('document.querySelector(".vpic").naturalWidth')) === 640, { what: 'the picture' });
-  const box = await evaluate('(() => { const r = document.querySelector(".vpic").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()');
-  assert.deepEqual([box.w, box.h], [640, 360], 'the box of the picture is what is drawn');
-  const click = async (x, y) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
-  const isOpen = () => evaluate('!!document.querySelector(".viewer")');
-  await click(box.x + box.w / 2, box.y + box.h / 2);
-  assert.equal(await isOpen(), true, 'a click on the picture');
-  for (const [x, y] of [[box.x - 20, box.y + box.h / 2], [box.x + box.w + 20, box.y + box.h / 2], [box.x + box.w / 2, box.y - 20], [box.x + box.w / 2, box.y + box.h + 20]]) {
-    await evaluate('open607()');
-    await click(x, y);
-    assert.equal(await isOpen(), false, `a click beside the picture at ${x},${y}`);
+test('the picture words are in both languages, and the viewer words are gone', () => {
+  const i18n = fs.readFileSync(path.join(MONITOR_DIR, 'i18n.js'), 'utf8');
+  for (const [key, ar, en] of [['pic.n', 'صورة {n}', 'Picture {n}'], ['pic.openIn', 'فتح {name} في تطبيق الصور', 'Open {name} in the photos app'], ['pic.openTab', 'فتح {name} في لسان جديد', 'Open {name} in a new tab'], ['pic.openFail', 'تعذر فتح الصورة على الجهاز', 'Could not open the picture on this computer']]) {
+    assert.ok(i18n.includes(`'${key}': '${ar}'`), `${key} ar`);
+    assert.ok(i18n.includes(`'${key}': '${en}'`), `${key} en`);
   }
+  for (const gone of ['pic.open', 'pic.viewer', 'pic.count', 'pic.close', 'pic.prev', 'pic.next']) assert.ok(!i18n.includes(`'${gone}':`), gone);
+});
+
+// A stand-in for the photos app: it writes each path it is given to a file, and ends with `code`.
+const standInOpener = (code = 0) => {
+  const dir = tmpDir('agentdesk-opener-');
+  const log = path.join(dir, 'opened.log');
+  const program = path.join(dir, 'opener.sh');
+  fs.writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${log}'\nexit ${code}\n`, { mode: 0o755 });
+  return { program, opened: () => { try { return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean); } catch { return []; } } };
+};
+
+test('openInViewer hands only an absolute openable file to the program, as one argument and with no shell', async () => {
+  const { openInViewer } = require('../plugin/monitor/lib/card-pictures');
+  const calls = [];
+  const run = (program, args, done) => { calls.push([program, args]); done(null); };
+  assert.equal(await openInViewer('/p/a.png', { platform: 'darwin', run }), true);
+  assert.equal(await openInViewer('/p/a.JPG', { platform: 'linux', run }), true);
+  assert.equal(await openInViewer('C:\\p\\a.webp', { platform: 'win32', run: (program, args, done) => { calls.push([program, args]); done(Object.assign(new Error('x'), { code: 1 })); } }), process.platform === 'win32');
+  assert.deepEqual(calls.slice(0, 2), [['/usr/bin/open', ['/p/a.png']], ['xdg-open', ['/p/a.JPG']]]);
+  for (const file of ['/p/v.svg', '/p/v.SVG', 'p/a.png', '/p/a.png.sh', 7, undefined]) assert.equal(await openInViewer(file, { run: () => assert.fail(String(file)) }), false, String(file));
+  assert.equal(await openInViewer('/p/a.png', { platform: 'darwin', run: (p, a, done) => done(new Error('no')) }), false);
+  assert.equal(await openInViewer('/p/a.png', { run: () => { throw new Error('ENOENT'); } }), false);
+  assert.equal(await openInViewer('/p/a.png', { run: () => {}, waitMs: 20 }), true, 'an opener that stays counts as opened');
+  const page = fs.readFileSync(path.join(MONITOR_DIR, 'lib', 'card-pictures.js'), 'utf8');
+  assert.ok(!/process\.env/.test(page), 'the library reads no setting of its own');
+  assert.ok(!/\bexec\(|spawn\(|shell:\s*true/.test(page), 'no shell');
+});
+
+test('POST /api/picture/open opens a listed picture with the page proofs, and refuses everything else', async (t) => {
+  const project = await servedProject();
+  const at = (name) => path.join(project.root, shot(name));
+  fs.writeFileSync(at('v.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  fs.symlinkSync(at('v.svg'), at('svgalias.png'));
+  fs.symlinkSync(path.join(project.root, 'outside.png'), at('out.png'));
+  const opener = standInOpener();
+  const listed = [shot('a.png'), shot('v.svg'), shot('svgalias.png'), shot('out.png'), shot('gone.png')];
+  const { cookie } = await serve(t, project, { see: { pictures: listed }, y: { pictures: ['outside.png', `${docs}/../../outside.png`] } }, { AGENTDESK_PICTURE_OPENER: opener.program });
+  const base = `http://127.0.0.1:${project.port}`;
+  const post = async (body, { headers = {}, method = 'POST', raw } = {}) => {
+    const res = await fetch(`${base}/api/picture/open`, { method, headers: { 'Content-Type': 'application/json', Origin: base, 'X-AgentDesk': '1', Cookie: cookie, ...headers }, ...(method === 'GET' ? {} : { body: raw ?? JSON.stringify(body) }) });
+    return res.status;
+  };
+  assert.equal(await post({ picture: shot('a.png') }), 200);
+  assert.deepEqual(opener.opened(), [fs.realpathSync(at('a.png'))]);
+  const good = { picture: shot('a.png') };
+  const refusals = [
+    ['another origin', good, { headers: { Origin: 'http://evil.example' } }, 403],
+    ['no origin', good, { headers: { Origin: '' } }, 403],
+    ['no header', good, { headers: { 'X-AgentDesk': '' } }, 403],
+    ['no token', good, { headers: { Cookie: '' } }, 403],
+    ['another token', good, { headers: { Cookie: `agentdesk_token_${project.port}=${'0'.repeat(32)}` } }, 403],
+    ['not JSON', good, { headers: { 'Content-Type': 'text/plain' } }, 415],
+    ['a form', good, { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 415],
+    ['GET', good, { method: 'GET' }, 405],
+    ['broken JSON', null, { raw: '{"picture":' }, 400],
+    ['unlisted', { picture: shot('b.JPG') }, {}, 404],
+    ['another spelling', { picture: `./${shot('a.png')}` }, {}, 404],
+    ['traversal', { picture: `${docs}/../../outside.png` }, {}, 404],
+    ['traversal in the folder', { picture: `${docs}/shots/../shots/a.png` }, {}, 404],
+    ['absolute', { picture: at('a.png') }, {}, 404],
+    ['listed outside backlog/docs', { picture: 'outside.png' }, {}, 404],
+    ['a link out', { picture: shot('out.png') }, {}, 404],
+    ['gone', { picture: shot('gone.png') }, {}, 404],
+    ['SVG', { picture: shot('v.svg') }, {}, 415],
+    ['a png name on an SVG', { picture: shot('svgalias.png') }, {}, 415],
+    ['a number', { picture: 7 }, {}, 400],
+    ['a list', { picture: [shot('a.png')] }, {}, 400],
+    ['an object', { picture: { toString: shot('a.png') } }, {}, 400],
+    ['nothing', {}, {}, 400],
+    ['a bare string', shot('a.png'), {}, 400],
+    ['null', null, {}, 400],
+  ];
+  for (const [what, body, options, status] of refusals) assert.equal(await post(body, options), status, what);
+  const wrongHost = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: project.port, path: '/api/picture/open', method: 'POST', headers: { host: 'evil.example', origin: base, 'x-agentdesk': '1', cookie, 'content-type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end(JSON.stringify(good));
+  });
+  assert.equal(wrongHost, 403, 'another host');
+  assert.deepEqual(opener.opened(), [fs.realpathSync(at('a.png'))], 'nothing else was opened');
+});
+
+test('POST /api/picture/open answers 500 when the opener fails, and a replay instance refuses', async (t) => {
+  const failing = standInOpener(3);
+  const project = await servedProject();
+  const { cookie } = await serve(t, project, { see: { pictures: [shot('a.png')] } }, { AGENTDESK_PICTURE_OPENER: failing.program });
+  const post = async (port, cookieHeader) => (await fetch(`http://127.0.0.1:${port}/api/picture/open`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'X-AgentDesk': '1', Cookie: cookieHeader }, body: JSON.stringify({ picture: shot('a.png') }) })).status;
+  assert.equal(await post(project.port, cookie), 500);
+  assert.equal(failing.opened().length, 1);
+  const replayed = await servedProject();
+  const opener = standInOpener();
+  const replay = await serve(t, replayed, { see: { pictures: [shot('a.png')] } }, { AGENTDESK_PICTURE_OPENER: opener.program, MONITOR_REPLAY: '{}' });
+  assert.equal(await post(replayed.port, replay.cookie), 403);
+  assert.deepEqual(opener.opened(), []);
+});
+
+test('every plugin script this change touches passes node --check', () => {
+  for (const file of ['mcp/server.js', 'monitor/server.js', 'monitor/card.js', 'monitor/i18n.js', 'monitor/lib/card-pictures.js']) {
+    const out = spawnSync(process.execPath, ['--check', path.join(PLUGIN_DIR, file)], { encoding: 'utf8' });
+    assert.equal(out.status, 0, `${file}: ${out.stderr}`);
+  }
+  const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+  assert.match(page, /\.pics \{[^}]*background: var\(--panel\); box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'the SVG link is framed like the buttons');
+});
+
+test('a relative opener setting is ignored: only an absolute program set at the server start stands in', () => {
+  const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
+  assert.match(server, /const PICTURE_OPENER = path\.isAbsolute\(process\.env\.AGENTDESK_PICTURE_OPENER \|\| ''\) \? process\.env\.AGENTDESK_PICTURE_OPENER : '';/);
+  assert.equal(server.split('\n').filter((line) => line.includes('process.env.AGENTDESK_PICTURE_OPENER')).length, 1, 'read in one place only');
+  assert.match(server, /openInViewer\(file, \{ opener: PICTURE_OPENER \}\)/);
 });
 
 test('a link counts as what it points to: a picture name on a script is refused at create and never shown', () => {

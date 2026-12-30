@@ -93,7 +93,7 @@ test('an optimistic click settles the card on the page before the server answers
   assert.equal(optimistic.size, 0);
   // the failed POST path: taken back and told to the owner
   const script = scriptOf(html);
-  assert.match(script, /const takeBack = \(message\) => \{ optimistic\.delete\(target\); setSendError\(target, message\); showToast\(message\); if \(rawState\) render\(rawState\); \};/);
+  assert.match(script, /const takeBack = \(message\) => \{ optimistic\.delete\(target\); setSendError\(target, message\); showToast\(message\); redrawAfterClick\(\); \};/);
   assert.match(script, /takeBack\(tx\('send\.fail', \{ error: errText\(body\.error, res\.status\) \}\)\)/);
   assert.match(script, /takeBack\(tx\('send\.fail', \{ error: tx\('send\.noServer'\) \}\)\)/);
 });
@@ -368,7 +368,7 @@ test('search: by id or by words, every word must match, archived and closed item
 
   const script = scriptOf(html);
   assert.match(script, /\.\.\.\(s\.archivedTasks \|\| \[\]\)\.map/, 'archived tasks are in the pool');
-  assert.match(script, /<div class="row" data-item="\$\{esc\(item\.id\)\}" tabindex="0">/, 'a result is a row that opens the drawer like any other');
+  assert.match(script, /<div class="row" data-item="\$\{esc\(item\.id\)\}" tabindex="0" role="button">/, 'a result is a row that opens the drawer like any other');
 });
 
 // ---- The recommended option: only what the card's own details name ----
@@ -383,7 +383,7 @@ test('the filled button is the one option the recommendation names; none or seve
   const script = scriptOf(html);
   // the page asks the details once per open decision and never invents a pick: the mark is set only from recommendedOption
   assert.match(script, /b\.classList\.toggle\('recd', !!label && b\.dataset\.note === label\)/);
-  assert.match(script, /if \(recommendations\.has\(d\.id\) \|\| \(d\.options \|\| \[\]\)\.length < 2\) continue;/);
+  assert.match(script, /if \(\(recommendations\.has\(d\.id\) && recommendFps\.get\(d\.id\) === fp\) \|\| \(d\.options \|\| \[\]\)\.length < 2\) continue;/);
 });
 
 // ---- The operations console: the stage bar, usual times and the alerts are plain rules, run here without a browser ----
@@ -613,7 +613,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   assert.match(script, /const late = alertsOf\(lastState, now\);/);
   assert.equal(script.match(/computeAlerts\(\{/g).length, 1, 'one call, so the clock and the strip cannot differ');
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
-  assert.match(script, /stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
+  assert.match(script, /stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);\n  stripRows = stripNow;\n  paintStrip\(\);\n  tickClocks\(\);/, 'with no alert the strip has no rows: its top line says healthy');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
   assert.equal(/id="(decisions|ideas)"/.test(html.slice(html.indexOf('<main'), html.indexOf('</main>'))), false, 'decisions and suggestions open only from the header icons');
 });
@@ -954,12 +954,13 @@ test('a running gate has one number, and it is never 100% before the gate ends',
   assert.match(running, /\$\{pct === null \? ico\('play'\) : num\(`\$\{pct\}%`\)\}/);
 });
 
-test('high load is said once: its cell turns amber or red, and the strip under the cells has no line for it', () => {
+test('high load turns its cell amber or red and is a row of the alert strip: high needs you, danger is critical', () => {
   const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 14.1 }, { level: 'warn', kind: 'late', id: 'TASK-1' }];
-  assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'late']);
-  assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
+  assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'load', 'late'], 'the main branch\'s pill counted it: the strip keeps it (inventory A9)');
+  assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn');
+  assert.deepEqual(Array.from(opsLogic.computeAlerts({ now: NOW, machine: { one: 40, level: 'danger' } }), (alert) => `${alert.level}:${alert.kind}`), ['bad:load']);
   const script = scriptOf(html);
-  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  noteAlertsSeen\(stripNow, now\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
+  assert.match(script, /const stripNow = \[\.\.\.stripAlerts\(alertsNow\), \.\.\.\[netAlertOf\(s\.net, now\)\]\.filter\(Boolean\)\];\n  noteAlertsSeen\(stripNow, now\);\n  for \(const level of STRIP_LEVELS\) keepingFocus\(\$\(`alerts-\$\{level\}`\), \(\) => setHtml\(`alerts-\$\{level\}`, stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);/, 'each row under its level of the one strip');
   assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', `\$\{OPS\.load\} \$\{oneMinute\.toFixed\(1\)\} · \$\{loadState\}`, /, 'the screen-reader name says the level');
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
@@ -1024,15 +1025,15 @@ test('agents are named in words, running ones show a percentage and a bar, and t
   assert.match(script, /f\[el\.dataset\.fold\] \?\? FOLDS_CLOSED_AT_FIRST\.includes\(el\.dataset\.fold\)/, 'his own choice wins once he has made one');
 });
 
-test('the day is one line: the small numbers and one bar of each model\'s share of today\'s tokens', () => {
-  const shares = pane.tokenShares([{ family: 'opus', label: 'Opus', today: 300 }, { family: 'sonnet', label: 'Sonnet', today: 100 }, { family: 'haiku', label: 'Haiku', today: 0, week: 5 }]);
+test('the day line left the Work tab: its numbers are the «Whole project» panel of the Agents tab (TASK-670), one bar of each model\'s share', () => {
+  const shares = pane.tokenShares([{ family: 'opus', label: 'Opus', all: 300 }, { family: 'sonnet', label: 'Sonnet', all: 100 }, { family: 'haiku', label: 'Haiku', all: 0, today: 5 }], 'all');
   assert.deepEqual(Array.from(shares, (part) => [part.family, part.pct]), [['opus', 75], ['sonnet', 25]]);
   assert.equal(Math.round(shares.reduce((sum, part) => sum + part.share, 0) * 100), 100);
-  assert.deepEqual(Array.from(pane.tokenShares([{ family: 'opus', today: 0 }])), []);
+  assert.deepEqual(Array.from(pane.tokenShares([{ family: 'opus', all: 0 }], 'all')), []);
   const script = scriptOf(html);
   assert.doesNotMatch(script, /class="ox-cost"/, 'the per-model table left the Work tab (it is the usage panel of the Agents tab)');
-  assert.match(script, /class="tshare" data-jump="tab:team"/);
-  assert.match(html, /#today-sec, \.view\[data-view="now"\] \.col > #today-sec \{ display: flex; flex-direction: row;/);
+  assert.doesNotMatch(html, /today-sec|class="tshare"/, 'no day line on the Work tab');
+  assert.match(script, /const renderProject = \(s\) => \{/);
 });
 
 test('header and rows as approved: «EN» only, even 8px gaps in the header row, the stage number beside its name, "since" on held rows', () => {
@@ -1381,9 +1382,9 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   const late = (id, ratio) => ({ level: 'warn', kind: 'late', id, name: id, ratio, go: 'now-sec' });
   const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 11.1 }, late('TASK-755', 2.4), late('TASK-757', 2.4), late('TASK-759', 9.9)];
   const strip = pane.stripAlerts(alerts);
-  assert.deepEqual(Array.from(strip, (alert) => alert.kind), ['gateFailed', 'lateSum'], 'load stays in its cell, the late tasks are one line in place of the first');
-  assert.deepEqual(plain(strip[1].items), [{ id: 'TASK-755', name: 'TASK-755', ratio: 2.4 }, { id: 'TASK-757', name: 'TASK-757', ratio: 2.4 }, { id: 'TASK-759', name: 'TASK-759', ratio: 9.9 }]);
-  assert.equal(strip[1].go, 'now-sec');
+  assert.deepEqual(Array.from(strip, (alert) => alert.kind), ['gateFailed', 'load', 'lateSum'], 'the late tasks are one line in place of the first');
+  assert.deepEqual(plain(strip[2].items), [{ id: 'TASK-755', name: 'TASK-755', ratio: 2.4 }, { id: 'TASK-757', name: 'TASK-757', ratio: 2.4 }, { id: 'TASK-759', name: 'TASK-759', ratio: 9.9 }]);
+  assert.equal(strip[2].go, 'now-sec');
   assert.deepEqual(Array.from(pane.stripAlerts([late('TASK-1', 3)]), (alert) => alert.kind), ['late'], 'one task alone keeps its own line');
   assert.equal(opsLogic.verdictOf(alerts), 'bad');
 
@@ -1394,11 +1395,11 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   const render = vm.runInNewContext(`${html.slice(html.indexOf('const ALERT_ICON = '), html.indexOf('const VERDICT_ICON = '))}; alertLineHtml`, {
     esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, OPS: { view: 'عرض' }, alertText: () => 'x', tx: (key, vars) => i18n.translate('ar', key, vars),
   });
-  const line = render(strip[1]);
-  assert.equal(line, '<button type="button" class="al sum" role="listitem" data-jump="now-sec" data-key="alert:lateSum" title="تجاوز المدة: TASK-755 ×2.4 · TASK-757 ×2.4 · TASK-759 ×9.9"><svg data-icon="timer"></svg><span class="t" dir="auto">تجاوز المدة: <span class="en">TASK-755</span> <b class="num">×2.4</b> · <span class="en">TASK-757</span> <b class="num">×2.4</b> · <span class="en">TASK-759</span> <b class="num">×9.9</b></span></button>');
-  assert.match(render({ level: 'bad', kind: 'gateFailed', id: 'MAIN', go: 'tests-sec' }), /^<button type="button" class="al bad" role="listitem" data-jump="tests-sec"/, 'the other lines are drawn as before');
+  const line = render(strip[2]);
+  assert.equal(line, '<button type="button" class="al sum" data-jump="now-sec" data-key="alert:lateSum" title="تجاوز المدة: TASK-755 ×2.4 · TASK-757 ×2.4 · TASK-759 ×9.9"><svg data-icon="timer"></svg><span class="t" dir="auto">تجاوز المدة: <span class="en">TASK-755</span> <b class="num">×2.4</b> · <span class="en">TASK-757</span> <b class="num">×2.4</b> · <span class="en">TASK-759</span> <b class="num">×9.9</b></span></button>');
+  assert.match(render({ level: 'bad', kind: 'gateFailed', id: 'MAIN', go: 'tests-sec' }), /^<button type="button" class="al bad" data-jump="tests-sec"/, 'the other lines are drawn as before');
   assert.match(html, /\.al\.sum \{ color: var\(--muted\); \} \.al\.sum > svg \{ color: var\(--muted\); \}/, 'no amber on the one line');
-  assert.match(scriptOf(html), /keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
+  assert.match(scriptOf(html), /keepingFocus\(\$\(`alerts-\$\{level\}`\), \(\) => setHtml\(`alerts-\$\{level\}`, stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);/);
 });
 const computeAlertsOf = (args) => Array.from(opsLogic.computeAlerts(args), (alert) => alert.kind);
 
@@ -1616,7 +1617,7 @@ test('drafts of answers, notes and reasons survive a reload in sessionStorage as
   const blocked = draftsHarness(broken, draftState());
   assert.doesNotThrow(() => blocked.setDraft(blocked.drafts, 'cf-login', 'y'));
   assert.equal(blocked.hasDrafts(), true, 'without storage the drafts still live in the page');
-  assert.match(scriptOf(html), /!dockOpen && !gearOpen && !hasDrafts\(\) && !sending\.size/);
+  assert.match(scriptOf(html), /dockOpen \|\| gearOpen \|\| reportOpen \|\| helpOpen\(\) \|\| hasDrafts\(\) \|\| sending\.size/);
   assert.match(scriptOf(html), /settleUnsure\(raw\); pruneDrafts\(raw\);/, 'pruned on every new state');
 });
 
@@ -1669,7 +1670,7 @@ test('the usage cell counts tokens without cache reads, and says the number, the
     const tip = i18n.translate(lang, 'ops.usageTip', { n: '6,000', date: '19/11/2026' });
     for (const said of ['6,000', '19/11/2026']) assert.ok(tip.includes(said), `${lang} tip has ${said}`);
   }
-  assert.match(i18n.translate('ar', 'ops.usageTip', {}), /هذا المشروع وحده.*بدون قراءة الكاش/);
+  assert.match(i18n.translate('ar', 'ops.usageTip', {}), /هذا المشروع وحده.*بدون قراءة الـ cache/);
   assert.match(i18n.translate('en', 'ops.usageTip', {}), /this project only.*cache reads not counted/);
 });
 
@@ -1920,7 +1921,7 @@ const feedHarness = ({ feed, feedTotal, kind, shown = 25 }) => {
   const ctx = {
     Date, Set, String, encodeURIComponent, $: (id) => (id === 'feed' ? box : { innerHTML: '' }), tx: (k) => k, esc: String,
     dayLabel: () => 'day', clock24: () => '00:00', plainFeedText: String, feedRefLabel: String, FEED_ICON: {}, renderFeedKinds() {},
-    lastState: { feed, feedTotal }, feedOlder: [], feedShown: shown, feedKind: kind, feedBusy: false,
+    lastState: { feed, feedTotal }, feedOlder: [], feedShown: shown, feedKind: kind, feedBusy: false, setHtml: (id, html) => { if (id === 'feed') box.innerHTML = html; },
   };
   vm.createContext(ctx);
   vm.runInContext(`${between('/* feed-paging:begin */', '/* feed-paging:end */')}
@@ -1976,6 +1977,28 @@ test('an agent on several tasks: the row names them, and in a narrow one-line ro
   assert.match(out, /aria-label="The same agent also works on TASK-43 \+ TASK-44"/);
   assert.match(out, /class="en l">\+ TASK-43 \+ TASK-44<.*class="en n">\+2</);
   assert.match(html, /\(min-width: 561px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
+});
+
+// TASK-659: an agent launched on the subscription past Console credit first shows a small mark with its reason, in both languages
+test('an agent started past the credit shows a small sub mark with its reason; others show none', () => {
+  const src = html.slice(html.indexOf('const subMark'), html.indexOf('// The work of a run on Console credit that has ended'));
+  for (const language of ['en', 'ar']) {
+    const mark = vm.runInNewContext(`${src}; subMark`, { esc: String, ico: (name) => `<svg data-ico="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars) });
+    assert.equal(mark(undefined), '');
+    assert.equal(mark({ id: 'a' }), '');
+    assert.equal(mark({ credit: true, creditReason: 'x' }), '', 'a run on the credit is no bypass');
+    const out = mark({ creditReason: 'needs a browser' });
+    const words = i18n.translate(language, 'credit.subMark', { reason: 'needs a browser' });
+    assert.ok(words.includes('needs a browser') && !words.includes('{reason}'), language);
+    assert.match(out, /^<span class="ox-wo cr-sub" role="img"/);
+    assert.ok(out.includes(`title="${words}"`) && out.includes(`aria-label="${words}"`), language);
+    assert.match(out, /<\/svg>sub<\/span>$/);
+  }
+  for (const at of ['const agentRow =', 'const opsRow =', 'const alsoRow =']) {
+    const from = html.indexOf(at);
+    assert.match(html.slice(from, html.indexOf('</div>', from)), /subMark\(/, `${at} shows it`);
+  }
+  assert.match(html, /\.ox-wo\.cr-sub \{[^}]*color: var\(--amber\)/);
 });
 
 // ---- A background job that ended by itself with its result unknown: neutral, with its own words; stopped and failed stay red ----
@@ -2039,4 +2062,22 @@ test('a decision\'s status is shown in words whatever it ends with or names', ()
   assert.equal(text('accepted: Blue'), 'Approved: Blue');
   assert.equal(text('accepted:'), 'Approved');
   for (const status of [':', 'constructor', '__proto__']) assert.equal(text(status), status);
+});
+
+// TASK-665 (the owner, 2026-12-30): «the new decision should show on top, not at the end».
+test('the open decision cards are listed newest first: by their date, then by their number; the groups of the panel stay', () => {
+  const { newestDecisionsFirst } = vm.runInNewContext(`${between('/* decision-order:begin */', '/* decision-order:end */')}; ({ newestDecisionsFirst })`);
+  const cards = [
+    { id: 'decision-37', date: '2026-12-20T10:00:00Z' },
+    { id: 'decision-371', date: '2026-12-29T21:21:00Z' },
+    { id: 'decision-9', date: '' },
+    { id: 'decision-370', date: '2026-12-29T21:21:00Z' },
+    { id: 'decision-12' },
+  ];
+  assert.deepEqual(Array.from(newestDecisionsFirst(cards), (d) => d.id), ['decision-371', 'decision-370', 'decision-37', 'decision-12', 'decision-9'], 'the same minute: the higher number first; no date: last, by number');
+  assert.deepEqual(Array.from(cards, (d) => d.id)[0], 'decision-37', 'the list it was given is left as it was');
+  const script = scriptOf(html);
+  assert.match(script, /const allOpenDecisions = newestDecisionsFirst\(s\.decisions\.filter\(\(d\) => d\.open !== false\)\);/);
+  assert.match(script, /const answeredRows = newestDecisionsFirst\(s\.decisions\.filter\(isAnswered\)\)\.map\(/);
+  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.askingDecisions\.filter/, 'answers first, then the tasks to sort, then the decisions, as before');
 });

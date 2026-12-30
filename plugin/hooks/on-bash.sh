@@ -10,13 +10,21 @@
 # where it finds no `sh` nothing runs, and where a sh.exe is on PATH the script runs and the command still ends with 0. Node ends with 1
 # for a missing file: a notice, never a refusal.
 # It lives in a file, not inline in hooks.json, because a hook command there may only name files under the plugin root.
-#   on-bash.sh kill        PreToolUse   -> guard-kill.js
-#   on-bash.sh checkout    PreToolUse   -> guard-checkout.js
-#   on-bash.sh branch      PreToolUse   -> guard-branch.js
-#   on-bash.sh task        PreToolUse   -> guard-task.js
-#   on-bash.sh temp        PreToolUse   -> guard-temp.js
-#   on-bash.sh push        PreToolUse   -> guard-push.js
-#   on-bash.sh background  PostToolUse, PostToolUseFailure -> session-guard.js
+# hooks.json starts one shell per event of a Bash call (TASK-86.7): on Windows each hook command is a Git Bash process, and maybe a console
+# window, so the agent's sign of life and the six checks share it. on-agent-tool.sh has every other tool (matcher "^(?!Bash$).*").
+#   on-bash.sh pre         PreToolUse          -> kill, checkout, branch, task, temp, push in this order, then on-agent-tool.sh start
+#   on-bash.sh post        PostToolUse         -> on-agent-tool.sh end, then background
+#   on-bash.sh failed      PostToolUseFailure  -> on-agent-tool.sh fail, then background
+# One check alone, as each was its own hook before (the tests use them):
+#   on-bash.sh kill        -> guard-kill.js
+#   on-bash.sh checkout    -> guard-checkout.js
+#   on-bash.sh branch      -> guard-branch.js
+#   on-bash.sh task        -> guard-task.js
+#   on-bash.sh temp        -> guard-temp.js
+#   on-bash.sh push        -> guard-push.js
+#   on-bash.sh background  -> session-guard.js
+# In "pre" the first refusal ends it (an answer that denies, or exit code 2): its answer, its stderr and its code are the hook's, and the
+# checks after it do not run. Answers that only add context become one answer, as Claude Code joins those of several hooks.
 # A guard that could not run (no node, a file of the plugin missing, node crashed):
 #   kill, checkout  refuse the command, but only while a gate of this project runs. With no gate there is nothing to guard, and a broken
 #                   install must not cost the user every kill and git command.
@@ -27,15 +35,23 @@ event=$(cat)
 newline='
 '
 names_kill() { case "$1" in *kill*|*fuser*) return 0 ;; esac; return 1; }
-names_move() { case "$1" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) return 0 ;; esac; return 1; }
-names_task() { case "$1" in *backlog*create*) return 0 ;; esac; return 1; }
+# the git commands lib/checkout-guard.js knows (decision-401); `am` only as a word, it is in too many others
+names_move() { case "$1" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*|*stash*|*restore*|*cherry-pick*|*revert*|*commit*|*bisect*|*apply*|*clean*|*read-tree*|*' am '*|*' am'|*' am"'*|*' am\'*) return 0 ;; esac; return 1; }
+names_task() { case "$1" in *backlog*create*|*backlog*draft*promote*) return 0 ;; esac; return 1; }
 names_git() { case "$1" in *git*) return 0 ;; esac; return 1; }
-names_publish() { case "$1" in *git*push*|*npm*publish*|*yarn*publish*|*'gh '*pr*merge*|*'gh '*pr*create*|*'gh '*release*) return 0 ;; esac; return 1; }
+# gh with a tab arrives as gh\t in the event's JSON; `npm pu`, `npm pub` … publish too (TASK-642)
+names_publish() { case "$1" in *git*push*|*npm*publish*|*npm*' pu'*|*yarn*publish*|*'gh '*pr*merge*|*'gh '*pr*create*|*'gh '*release*|*'gh '*api*|*'gh '*repo*create*|*'gh\t'*) return 0 ;; esac; return 1; }
 
 # Everything from here to guard() is used only after a guard failed.
 
 # Does a gate that runs now hold one of these locks (lib/gate-lock.js)? Its process must be alive and have the start time in the lock: the
 # number of a gate that died may belong to another program by now. Without that proof (ps cannot tell) the answer is no.
+# The lock holds the start time read in C and UTC (lib/platform startOf), so it is read so here too, in any session language and zone. A lock
+# of an older version holds it as its gate read it: most likely as this session reads it, so that is tried as well.
+lstart_of() {
+  if [ "$2" = own ]; then found=$(ps -o lstart= -p "$1" 2>/dev/null); else found=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null); fi
+  found=${found#"${found%%[! ]*}"}; found=${found%"${found##*[! ]}"}
+}
 gate_runs() {
   for lock in "$1/locks/$2"-*.lock; do
     [ -f "$lock" ] && [ ! -L "$lock" ] || continue
@@ -43,10 +59,11 @@ gate_runs() {
     case "$holder" in *'"pid":'[1-9]*) ;; *) continue ;; esac
     pid=${holder#*\"pid\":}; pid=${pid%%[!0-9]*}
     kill -0 "$pid" 2>/dev/null || continue
-    start=$(ps -o lstart= -p "$pid" 2>/dev/null)
-    start=${start#"${start%%[! ]*}"}; start=${start%"${start##*[! ]}"}
-    [ -n "$start" ] || continue
-    case "$holder" in *"\"procStart\":\"$start\""*) return 0 ;; esac
+    for way in c own; do
+      lstart_of "$pid" "$way"
+      [ -n "$found" ] || continue
+      case "$holder" in *"\"procStart\":\"$found\""*) return 0 ;; esac
+    done
   done
   return 1
 }
@@ -163,17 +180,86 @@ check() {
   exit "$code"
 }
 
+# wants <check>: does the event hold a word the check cares about? Any other call ends at once, silently, with no node
+wants() {
+  case "$1" in
+    kill) names_kill "$event" ;;
+    checkout) names_move "$event" ;;
+    branch) names_git "$event" ;;
+    task) names_task "$event" ;;
+    temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) return 0 ;; esac; return 1 ;;
+    push) case "$event" in *push*|*publish*|*'gh '*|*'gh\t'*|*npm*) return 0 ;; esac; return 1 ;;
+    *) return 1 ;;
+  esac
+}
+# run <check>, once wants said yes. guard() and check() end the shell: in "pre" each runs in its own subshell
+run() {
+  case "$1" in
+    kill) guard kill guard-kill.js killGuard id names_kill ;;
+    checkout) guard checkout guard-checkout.js checkoutGuard dir names_move ;;
+    # none of these three is a guard of a gate: check() says what becomes of one that node cannot run
+    branch) check branch guard-branch.js names_git monitored ;;
+    task) check task guard-task.js names_task capped ;;
+    # only warns, so it lets the command through without a word when node cannot run it
+    temp) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-temp.js" ;;
+    # warns by default (TASK-532); the node hook itself refuses a check that fails in block mode, check() one that node cannot run
+    push) check push guard-push.js names_publish push_setting ;;
+  esac
+}
+
+# beat <start|end|fail>: the agent's sign of life, as on-agent-tool.sh writes it for every other tool. It runs in a subshell of this shell,
+# with the event on its stdin: its exits, its LC_ALL and its stderr stay there. Its stdout is dropped: a word printed there would stand in
+# front of a check's JSON, and a deny that is no JSON lets the call run. A call of the main session has no "agent_id" anywhere, and
+# on-agent-tool.sh would end at its first test: nothing starts then
+beat() {
+  case "$event" in *'"agent_id":"'*) ;; *) return 0 ;; esac
+  [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh" ] || return 0
+  ( set -- "$1"; . "${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh" ) >/dev/null <<EOF
+$event
+EOF
+}
+
+# context_of <answer>: the text of an answer that only adds context, as it stands in its JSON; any other text is made a JSON string here
+context_of() {
+  inner=$1
+  case "$inner" in '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"'*'"}}')
+    inner=${inner#'{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"'}; inner=${inner%'"}}'}; return 0 ;;
+  esac
+  rest=$(printf '%.4000s' "$inner"); inner=
+  while [ -n "$rest" ]; do
+    char=${rest%"${rest#?}"}; rest=${rest#?}
+    case "$char" in '"'|\\) char="\\$char" ;; [[:cntrl:]]) char=' ' ;; esac
+    inner=$inner$char
+  done
+}
+# add <answer>: the first answer as it is; a second one joins it into one answer
+answer=
+add() {
+  if [ -z "$answer" ]; then answer=$1; return 0; fi
+  context_of "$answer"; first=$inner
+  context_of "$1"
+  answer="{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"$first\\n\\n$inner\"}}"
+}
+
+# in "pre" the sign of life comes after the checks: a slow one cannot hold them up or use their time
+case "$1" in post) beat end ;; failed) beat fail ;; esac
+
 case "$1" in
-  kill) ! names_kill "$event" || guard kill guard-kill.js killGuard id names_kill ;;
-  checkout) ! names_move "$event" || guard checkout guard-checkout.js checkoutGuard dir names_move ;;
-  # none of these three is a guard of a gate: check() says what becomes of one that node cannot run
-  branch) ! names_git "$event" || check branch guard-branch.js names_git monitored ;;
-  task) ! names_task "$event" || check task guard-task.js names_task capped ;;
-  # only warns, so it lets the command through without a word when node cannot run it
-  temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-temp.js" ;; esac ;;
-  # warns by default (TASK-532); the node hook itself refuses a check that fails in block mode, check() one that node cannot run
-  push) case "$event" in *push*|*publish*|*'gh '*) check push guard-push.js names_publish push_setting ;; esac ;;
-  background)
+  kill|checkout|branch|task|temp|push) ! wants "$1" || run "$1" ;;
+  pre)
+    ended=0; refused=
+    for one in kill checkout branch task temp push; do
+      wants "$one" || continue
+      said=$(run "$one"); code=$?
+      case "$code:$said" in 2:*|*'"permissionDecision":"deny"'*) refused=1; break ;; esac
+      [ "$ended" != 0 ] || ended=$code
+      [ -z "$said" ] || add "$said"
+    done
+    beat start
+    if [ -n "$refused" ]; then [ -z "$said" ] || printf '%s' "$said"; exit "$code"; fi
+    [ -z "$answer" ] || printf '%s' "$answer"
+    exit "$ended" ;;
+  post|failed|background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder, and what the main session writes is counted on the role line (lib/role-line.js): the main session only,
     # a subagent's event has a real "agent_id" field

@@ -89,8 +89,9 @@ for (const [name, shell] of SHELLS) {
     for (const lock of ['id-MAIN', gateLock.dirLockName(project.root)]) assert.equal(gateLock.acquire(lock, { dir: path.join(project.stateDir, 'locks'), pid: gate.pid, info: { task: 'MAIN', target: project.root } }).ok, true);
     const input = JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pkill node; git pull' } });
     const incomplete = filterOnlyRoot(t);
-    const guards = commands.filter((command) => /on-bash\.sh" (?:kill|checkout); exit 0$/.test(command));
-    assert.equal(guards.length, 2);
+    // one entry runs both, the kill guard first (TASK-86.7)
+    const guards = commands.filter((command) => /on-bash\.sh" pre; exit 0$/.test(command));
+    assert.equal(guards.length, 1);
     for (const command of guards) {
       const refused = run(shell, command, incomplete, { PATH, project, input });
       assert.equal(refused.status, 0, refused.stderr);

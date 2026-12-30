@@ -40,6 +40,15 @@ test('a terminal that closes at the question ends the process', { skip: !hasTerm
   }
 });
 
+test('Ctrl-C or a signal after the answer ends a save that hangs', { skip: !hasTerminal && 'no pseudo-terminal here', timeout: 30000 }, async (t) => {
+  const hangs = `const keyboard = require(${MODULE}); keyboard.open();
+keyboard.askHidden({ question: 'Value: ', problemOf: () => '' }).then(() => { process.stdout.write('Saving.'); setInterval(() => {}, 1000); });`;
+  for (const stop of ['\u0003', 'signal:15']) {
+    const { status } = await inTerminal(t, [['Value: ', `${TYPED}\r`], ['Saving.', stop]], hangs);
+    assert.equal(status, 130, status === 99 ? 'it did not end' : 'exit status');
+  }
+});
+
 test('SIGHUP cancels the question and leaves the terminal with its echo', { skip: !hasTerminal && 'no pseudo-terminal here', timeout: 30000 }, async (t) => {
   // stty runs after the module's own handler of the exit
   const script = `${ASK}\nprocess.on('exit', () => require('child_process').spawnSync('stty', ['-a'], { stdio: 'inherit' }));`;

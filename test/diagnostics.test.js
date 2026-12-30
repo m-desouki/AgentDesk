@@ -364,7 +364,8 @@ const openWindow = ({ ok = true, clipOk = true, diagnostics = `${PAGE_LINE}\n${P
     lastState: { about: { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' } }, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, setGear() {},
     problemsNow: () => [PROBLEM], quietProblems: (keys) => quieted.push(...keys), getComputedStyle: () => ({ colorScheme: 'light' }), window: { innerWidth: 570 }, setTimeout: (run) => timers.push(run),
     navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { if (!clipOk) throw new Error('denied'); copied.push(text); } } }, document,
-    fetch: async () => ({ ok, status: 500, json: async () => ({ text: diagnostics }) }),
+    // the page reads them with timedRead (a fetch with a time limit, defined with the polls, outside this slice)
+    timedRead: async () => ({ ok, status: 500, json: async () => ({ text: diagnostics }) }),
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const params = () => Object.fromEntries(new URL($('report-send').href).searchParams);

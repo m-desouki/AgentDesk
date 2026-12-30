@@ -7,7 +7,8 @@
 // Kinds, and whether they wake (act):
 //   batch-start   a batch the server started (lib/auto-gate.js): its tasks, branch tips, lane, and the reviewed tasks it left out, with why
 //                 wakes when workWake.wakeOnStart (default true: the owner wants to see that the work started right)
-//   batch-end     a batch ended, whatever its result: merged, failing, left out, not tried, why                         wakes
+//   batch-end     a batch ended, whatever its result: merged, failing, left out, not tried, why; and (TASK-664) the owner's
+//                 picked clicks still open on a task it merged (input.openClicks), to close each with a message      wakes
 //   left-out      one per branch a batch left out, once per task and branch tip: why, and the step ("merge main into <branch>")  wakes
 //   gate-fail     a gate failed (one of a batch, once per task and tip; or one alone)                                      wakes
 //   gate-start    a gate alone started (not one inside a batch: its batch says it)                                         wakes with wakeOnStart
@@ -39,7 +40,7 @@ const ms = (iso) => Date.parse(String(iso || '')) || 0;
 const iso = (t) => new Date(t).toISOString();
 const upper = (id) => String(id || '').toUpperCase();
 const short = (sha) => String(sha || '').slice(0, 7);
-const hhmm = (t) => iso(t).slice(11, 16);
+const hhmm = (t) => `${iso(t).slice(11, 16)} UTC`; // the coordinator passes these lines on to the owner: unmarked, UTC read as local time
 const named = (items) => `${items.slice(0, MAX_NAMED).join(', ')}${items.length > MAX_NAMED ? ` and ${items.length - MAX_NAMED} more` : ''}` || '-';
 // Only fixed words, task ids, branch names and shas go into a line: text from a file is cut to one short line with no control characters.
 const clean = (text, max = 120) => String(text || '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -65,7 +66,14 @@ const workingAgents = (agents, coordinatorSession) => Object.fromEntries((agents
   }]));
 const runningGates = (checks) => Object.fromEntries(Object.entries(checks || {})
   .filter(([, check]) => check && check.result === 'running')
-  .map(([key, check]) => [key, { task: upper(check.task || key), lane: String(check.lane || 'local'), startedAt: String(check.startedAt || ''), commit: String(check.commit || ''), queued: check.phase === 'queued' }]));
+  .map(([key, check]) => [key, { task: upper(check.task || key), lane: String(check.lane || 'local'), startedAt: String(check.startedAt || ''), queuedAt: String(check.queuedAt || ''), commit: String(check.commit || ''), queued: check.phase === 'queued' }]));
+
+// A gate run that waited for its turn has queuedAt, and startedAt only once it really starts: queuedAt stays, so it names the run.
+const gateRunId = (gate) => gate.queuedAt || gate.startedAt;
+// A killed gate leaves its record at "running" until the janitor corrects it: isLive (server.js) says which records still have a
+// gate behind them. Without it, every one is taken as live.
+const deadKeys = (checks, isLive) => new Set(Object.entries(checks || {}).filter(([key, check]) => isLive && check && check.result === 'running' && !isLive({ task: key, ...check })).map(([key]) => key));
+const isSameRun = (was, is) => (was.startedAt ? is.startedAt === was.startedAt : is.queuedAt === was.queuedAt);
 
 // ---- texts ---------------------------------------------------------------------------------------------------------------------
 const leftStep = (task, branch, why) => {
@@ -84,23 +92,30 @@ const batchStartText = (entry, notIn) => {
   return parts.join('; ');
 };
 
-const batchEndText = (entry) => {
+// openClicks: { TASK-n: ['<request id> <type> <target>'] }, the picked clicks on each task (lib/finished-clicks.js clicksByTask)
+const openClicksText = (mergedTasks, openClicks) => {
+  const lines = mergedTasks.flatMap((task) => (Array.isArray(openClicks[task]) ? openClicks[task] : []).map((click) => `${clean(click, 80)} (${task})`));
+  return lines.length ? `open clicks on what merged: ${named([...new Set(lines)])}; close each with monitor_request_close and a message` : '';
+};
+const batchEndText = (entry, openClicks = {}) => {
   const outcome = entry.outcome || 'unknown';
   const parts = [`merged ${named(entry.merged || [])}`, `failing ${named(entry.failed || [])}`, `left out ${named(tasksIn(entry.left))}`];
+  const clicks = openClicksText(tasksIn(entry.merged), openClicks || {});
   if ((entry.pending || []).length) parts.push(`not tried ${named(entry.pending)}`);
   if (entry.why) parts.push(clean(entry.why, 100));
   if (outcome === 'unknown') parts.push('it ended while the monitor was not running: the result is in logs/auto-gate.log');
   if (outcome === 'not-run') parts.push('the monitor tries it once more 10 minutes after its end');
   else if (outcome !== 'merged') parts.push('the monitor does not try these branches again until one of them moves');
+  if (clicks) parts.push(clicks);
   return `${outcome}: ${parts.join('; ')}`;
 };
 
 // ---- the pass ----------------------------------------------------------------------------------------------------------------
 // input: { agents, checks, autoGate, waits (task-waits: TASK-n -> { on, target, at, why }), facts (the Stop hook's facts,
-//   lib/scheduler/service.js stopFacts; null when they could not be read), coordinatorSession, autoGateOn, autoGateWhy (its last look,
+//   lib/scheduler/service.js stopFacts; null when they could not be read), openClicks ({ TASK-n: [click] }, see batchEndText), coordinatorSession, autoGateOn, autoGateWhy (its last look,
 //   in its words), now, settings: { wakeOnStart } }
 // prev: the state of the last pass (null the first time: everything there is taken as known, and nothing is told).
-// -> { state, events: [{ seq, id, at, kind, key, act, urgent, task?, text }] }
+// -> { state (with `epoch`, the id of its numbering of events), events: [{ seq, id, at, kind, key, act, urgent, task?, text }] }
 const workPass = (prev, input) => {
   const now = input.now ?? Date.now();
   const settings = input.settings || {};
@@ -113,8 +128,10 @@ const workPass = (prev, input) => {
   const events = [];
   let seq = Number(before.seq) || 0;
   const add = (kind, key, text, { act = true, task = '' } = {}) => {
-    if (told[key]) return;
+    // a key still looked at is renewed: its cause is on file, and forgetting the key would tell it again
+    const isKnown = Boolean(told[key]);
     told[key] = iso(now);
+    if (isKnown) return;
     if (first) return; // what was there before the first pass is known, not new
     seq += 1;
     events.push({ seq, id: crypto.randomBytes(6).toString('hex'), at: iso(now), kind, key, act, urgent: act && URGENT.has(kind), ...(task ? { task } : {}), text: clean(text, 600) });
@@ -124,6 +141,8 @@ const workPass = (prev, input) => {
   const paused = Boolean(facts && facts.agents && facts.agents.paused);
   const agents = workingAgents(input.agents, input.coordinatorSession);
   const gates = runningGates(input.checks);
+  // marked, not left out: its end is told once, from the corrected record
+  for (const key of deadKeys(input.checks, input.gateRunning)) gates[key].dead = true;
   const autoGate = input.autoGate && typeof input.autoGate === 'object' ? input.autoGate : {};
   const tried = (Array.isArray(autoGate.tried) ? autoGate.tried : []).filter((entry) => entry && entry.key && entry.at);
   const running = autoGate.running && autoGate.running.key ? autoGate.running : null;
@@ -144,7 +163,7 @@ const workPass = (prev, input) => {
     add('batch-start', `batch-start:${id}`, batchStartText(entry, isRunning ? notIn : skipped), { act: wakeOnStart && Boolean(isRunning), task: tasks.length === 1 ? tasks[0] : '' });
     if (isRunning || !entry.outcome) continue; // no word of its end yet (auto-gate.js writes the outcome, also 'unknown')
     windows.push({ tasks: new Set(tasks), from: ms(entry.at), to: ms(entry.endedAt) || Infinity });
-    add('batch-end', `batch-end:${id}`, batchEndText(entry), { task: tasks.length === 1 ? tasks[0] : '' });
+    add('batch-end', `batch-end:${id}`, batchEndText(entry, input.openClicks), { task: tasks.length === 1 ? tasks[0] : '' });
     const pairs = pairsOfKey(entry.key);
     for (const task of tasksIn(entry.left)) {
       const pair = pairs.find((p) => p.task === task) || {};
@@ -165,16 +184,23 @@ const workPass = (prev, input) => {
   };
   for (const [key, gate] of Object.entries(gates)) {
     if (inBatch(gate)) continue;
-    add('gate-start', `gate-start:${key}:${gate.startedAt}`, `${gate.task} gate started on ${short(gate.commit) || '?'}, lane ${gate.lane}${gate.queued ? ' (waiting for its turn)' : ''}`, { act: wakeOnStart, task: TASK.test(gate.task) ? gate.task : '' });
+    add('gate-start', `gate-start:${key}:${gateRunId(gate)}`, `${gate.task} gate started on ${short(gate.commit) || '?'}, lane ${gate.lane}${gate.queued ? ' (waiting for its turn)' : ''}`, { act: wakeOnStart, task: TASK.test(gate.task) ? gate.task : '' });
   }
   for (const [key, gate] of Object.entries(before.gates || {})) {
-    if (gates[key] && gates[key].startedAt === gate.startedAt) continue;
+    if (gates[key] && isSameRun(gate, gates[key])) continue;
     if (inBatch(gate)) continue;
     const check = (input.checks || {})[key] || {};
-    const result = check.startedAt === gate.startedAt ? String(check.result || 'gone') : 'gone';
-    if (result === 'running') continue;
+    const endKey = `gate-end:${key}:${gateRunId(gate)}`;
+    const about = { task: TASK.test(gate.task) ? gate.task : '' };
+    if (gates[key]) { // run again between two passes: how the earlier run ended is no longer recorded, and nothing needs a look
+      add('gate-end', endKey, `${gate.task} gate on ${short(gate.commit) || '?'}, lane ${gate.lane}: a newer run replaced it before the monitor saw its result`, { ...about, act: false });
+      continue;
+    }
+    // verify.js's finished record has no startedAt: a result written after this run began is its end
+    const ended = Boolean(check.result) && ((gate.startedAt && check.startedAt === gate.startedAt) || ms(check.finishedAt) >= ms(gate.startedAt || gate.queuedAt));
+    const result = ended ? String(check.result) : 'gone';
     const passed = result === 'passed';
-    add(passed ? 'gate-end' : 'gate-fail', `gate-end:${key}:${gate.startedAt}`, `${gate.task} gate ${passed ? 'passed' : result === 'gone' ? 'ended with no result' : result} on ${short(check.commit || gate.commit) || '?'}, lane ${gate.lane}`, { task: TASK.test(gate.task) ? gate.task : '' });
+    add(passed ? 'gate-end' : 'gate-fail', endKey, `${gate.task} gate ${passed ? 'passed' : result === 'gone' ? 'ended with no result' : result} on ${short(check.commit || gate.commit) || '?'}, lane ${gate.lane}`, about);
   }
 
   // agents
@@ -191,8 +217,8 @@ const workPass = (prev, input) => {
   }
 
   // recorded waits that hold no more
-  const anyGate = Object.keys(gates).length > 0 || Boolean(running) || Boolean(facts && facts.mergeRunning === true);
-  const queued = (task) => input.autoGateOn && readyGate.includes(task) && !(new RegExp(`^tried already: .*\\b${task}\\b`).test(String(input.autoGateWhy || '')));
+  const anyGate = Object.values(gates).some((gate) => !gate.dead) || Boolean(running) || Boolean(facts && facts.mergeRunning === true);
+  const queued = (task) => input.autoGateOn && readyGate.includes(task) && !triedAlready(input.autoGateWhy, task);
   const held = {};
   const reviewing = {};
   const stale = [];
@@ -234,7 +260,9 @@ const workPass = (prev, input) => {
   }
 
   const recent = [...(before.recent || []), ...events].slice(-KEEP_EVENTS);
-  const state = { version: 1, at: iso(now), seq, told, agents, gates, held, reviewing, idle, recent, stale: stale.map(({ task, wait, why }) => ({ task, on: wait.on, at: wait.at, why })) };
+  // epoch names this numbering: a state file that was lost starts seq again, and the watcher's saved cursor must not hide what follows
+  const epoch = String(prev?.epoch || '') || crypto.randomBytes(6).toString('hex');
+  const state = { version: 1, at: iso(now), epoch, seq, told, agents, gates, held, reviewing, idle, recent, stale: stale.map(({ task, wait, why }) => ({ task, on: wait.on, at: wait.at, why })) };
   return { state, events };
 };
 
@@ -258,7 +286,7 @@ const nowText = (state, { autoGate = {}, facts = null } = {}) => {
   if (!state || !state.at) return 'the monitor has not looked yet';
   const parts = [];
   const running = autoGate.running && autoGate.running.key ? autoGate.running : null;
-  const gates = Object.entries(state.gates || {});
+  const gates = Object.entries(state.gates || {}).filter(([, gate]) => !gate.dead);
   if (running) parts.push(`a batch runs: ${named((running.tasks || []).map(upper))}, since ${hhmm(ms(running.startedAt))}`);
   const alone = gates.filter(([, gate]) => !running || !(running.tasks || []).map(upper).includes(gate.task));
   if (alone.length) parts.push(`${alone.length === 1 ? 'a gate runs' : `${alone.length} gates run`}: ${named(alone.map(([, gate]) => `${gate.task} (${gate.lane})`))}`);
@@ -282,10 +310,17 @@ const isSettled = (event, state) => {
   return false;
 };
 
+// Did the auto gate say it tried this task already? Whole ids only: "tried already: TASK-1.2" says nothing of TASK-1.
+const triedAlready = (why, task) => {
+  const said = String(why || '');
+  return said.startsWith('tried already:') && (said.match(/TASK-\d+(?:\.\d+)*/gi) || []).some((id) => id.toUpperCase() === String(task).toUpperCase());
+};
+
 // Does a gate or batch hold or queue this task now? (monitor_task_wait --on checks asks before it writes.)
-const holdsOf = (task, { checks = {}, autoGate = {}, facts = null, autoGateOn = false, autoGateWhy = '' } = {}) => {
+const holdsOf = (task, { checks = {}, gateRunning, autoGate = {}, facts = null, autoGateOn = false, autoGateWhy = '' } = {}) => {
   const id = upper(task);
-  const gates = Object.values(runningGates(checks));
+  const dead = deadKeys(checks, gateRunning);
+  const gates = Object.entries(runningGates(checks)).filter(([key]) => !dead.has(key)).map(([, gate]) => gate);
   const idsOf = (text) => String(text).match(/TASK-\d+(?:\.\d+)*/g) || []; // whole ids: TASK-1 is not TASK-10
   const batch = autoGate.running && autoGate.running.key ? (autoGate.running.tasks || []).map(upper) : null;
   if (batch && batch.includes(id)) return { holds: true, why: 'the running batch holds it' };
@@ -294,7 +329,7 @@ const holdsOf = (task, { checks = {}, autoGate = {}, facts = null, autoGateOn = 
   if (gates.some((gate) => !batch || !idsOf(gate.task).every((one) => batch.includes(one)))) return { holds: true, why: 'a gate runs, and its batch may hold it' };
   if (facts && facts.mergeRunning === true) return { holds: true, why: 'a merge is under way' };
   const readyGate = facts ? [...(facts.ready || []), ...(facts.idle || [])].some((line) => GATE_ACTIONS.has(line.action) && upper(line.item) === id) : false;
-  if (autoGateOn && readyGate && !new RegExp(`^tried already: .*\\b${id}\\b`).test(String(autoGateWhy))) return { holds: true, why: 'the monitor gates it in its next batch' };
+  if (autoGateOn && readyGate && !triedAlready(autoGateWhy, id)) return { holds: true, why: 'the monitor gates it in its next batch' };
   const last = (Array.isArray(autoGate.tried) ? autoGate.tried : []).filter((entry) => entry && (entry.tasks || []).map(upper).includes(id)).pop();
   const lastWord = last ? `; the last batch with it ${last.outcome ? `ended ${last.outcome} at ${hhmm(ms(last.endedAt))}` : `started at ${hhmm(ms(last.at))}`}${tasksIn(last.left).includes(id) ? ' and left it out' : ''}` : '';
   const running = batch ? `the running batch (${named(batch)}) does not hold it` : 'no gate or batch runs';

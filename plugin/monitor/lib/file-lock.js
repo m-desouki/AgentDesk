@@ -16,7 +16,13 @@ const { startOf: procStart, inspectPids } = require('./platform');
 
 const BREAK_STALE_MS = 10000;
 
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// A synchronous wait. Whoever must keep something fresh while this process waits (gate-lock.js: the locks it holds) adds itself with onSleep.
+const sleepers = [];
+const onSleep = (fn) => { sleepers.push(fn); };
+const sleep = (ms) => {
+  for (const fn of sleepers) { try { fn(); } catch { /* never stops the wait */ } }
+  return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
 
 // Which set of process numbers this process lives in. A pid means something only there: in a container, or a Linux sandbox started
 // with its own pid namespace, the pids of everybody else look dead (or belong to other programs). Linux: the pid namespace, plus the
@@ -97,23 +103,32 @@ const SHORT_WAIT_MS = 3000;
 let commonEnd = 0;
 const waitForLocksUntil = (end) => { commonEnd = end; };
 
-const shortLockStale = (state, staleMs, alive = pidAlive) => {
+// sleptMs: how long the machine slept while this waiter waited. A live holder's age counts awake time only: it was asleep too, in the
+// middle of its write, and breaking its lock on wake let both write and one change be lost (TASK-672, audit P7-L2).
+const shortLockStale = (state, staleMs, alive = pidAlive, sleptMs = 0) => {
   if (state.missing) return false;
   const pid = state.holder && state.holder.pid;
   if (!(Number.isInteger(pid) && pid > 0)) return state.ageMs > staleMs;
   if (pidIsLocal(state.holder) && !alive(pid)) return true;
-  return state.ageMs > Math.max(staleMs, HELD_ALIVE_MAX_MS);
+  return state.ageMs - sleptMs > Math.max(staleMs, HELD_ALIVE_MAX_MS);
 };
 
-const withFileLock = (lockFile, work, { waitMs, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive } = {}) => {
+// The monotonic clock, ms: it does not run while the machine sleeps (macOS and Linux), the day's clock does.
+const monotonicMs = () => Number(process.hrtime.bigint() / 1000000n);
+
+// now, mono: for tests.
+const withFileLock = (lockFile, work, { waitMs, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive, now = Date.now, mono = monotonicMs } = {}) => {
   const mine = { pid: process.pid, space: pidSpace(), at: new Date().toISOString() };
   const body = `${JSON.stringify(mine)}\n`;
-  const began = Date.now();
+  const began = now();
+  const monoBegan = mono();
   const deadline = waitMs === undefined && commonEnd ? commonEnd : began + (waitMs ?? SHORT_WAIT_MS);
-  const isStale = (state) => shortLockStale(state, staleMs, alive);
+  // the time this wait spent asleep: it neither ages a live holder's lock nor uses up the wait
+  const sleptHere = () => Math.max(0, (now() - began) - (mono() - monoBegan));
+  const isStale = (state) => shortLockStale(state, staleMs, alive, sleptHere());
   for (let wait = 5; !tryCreate(lockFile, body); wait = Math.min(wait * 2, 100)) {
     if (isStale(readHolder(lockFile)) && breakStale(lockFile, isStale)) continue;
-    if (Date.now() > deadline) throw new Error(`could not lock ${shownPath(what)} (waited ${Date.now() - began} ms)`);
+    if (now() > deadline + sleptHere()) throw new Error(`could not lock ${shownPath(what)} (waited ${now() - began} ms)`);
     sleep(wait + Math.floor(Math.random() * wait));
   }
   try { return work(); }
@@ -124,4 +139,12 @@ const withFileLock = (lockFile, work, { waitMs, staleMs = SHORT_STALE_MS, what =
   }
 };
 
-module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, waitForLocksUntil, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };
+// For the server's event loop: waits without blocking while the lock is held, so that the write that follows finds it free. It takes
+// nothing: that write locks as ever, and gives up as ever on a lock that stays held.
+const lockFreed = async (lockFile, { waitMs = SHORT_WAIT_MS } = {}) => {
+  const end = Date.now() + waitMs;
+  const isHeld = () => fs.existsSync(lockFile) && !shortLockStale(readHolder(lockFile), SHORT_STALE_MS);
+  for (let wait = 5; isHeld() && Date.now() < end; wait = Math.min(wait * 2, 100)) await new Promise((resolve) => setTimeout(resolve, wait));
+};
+
+module.exports = { lockFreed, monotonicMs, sleep, onSleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, waitForLocksUntil, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };

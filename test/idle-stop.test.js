@@ -248,7 +248,8 @@ test('stopFacts: a merge worktree, or a list git could not give, is a merge runn
     stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', project: '/r', getState: async () => state, git,
     listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 3, paused: false }), beside: () => ({ isOn: false, running: [], left: [] }), writeEnabled: false,
   }).stopFacts();
-  const porcelain = 'worktree /r\nHEAD 1\nbranch refs/heads/main\n\nworktree /t/tree\nHEAD 2\ndetached\nlocked a batch of merges is built here\n';
+  // a folder that is there: one that is gone is no merge (lib/merge-owner.js), and no owner on record counts as running
+  const porcelain = `worktree /r\nHEAD 1\nbranch refs/heads/main\n\nworktree ${__dirname}\nHEAD 2\ndetached\nlocked a batch of merges is built here\n`;
   let asked = null;
   assert.equal((await facts(async (dir, args) => { asked = [dir, args]; return porcelain; })).mergeRunning, true);
   assert.deepEqual(asked, ['/r', ['worktree', 'list', '--porcelain']]);
@@ -448,4 +449,13 @@ test('stopFacts names the tasks whose last run failed or was stopped', async () 
   const state = { tasks: [], workers: [run(1, 'failed', 5), run(2, 'stopped', 5), run(3, 'failed', 9), run(3, 'done', 5)], decisions: [], userActions: [], taskWaits: {}, pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
   const facts = await createScheduler({ stateDir: tmpDir(), config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: 'main', project: '.', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 3, paused: false }), writeEnabled: false }).stopFacts();
   assert.deepEqual(facts.failed.sort(), ['TASK-1', 'TASK-2']);
+});
+
+test('P8-7: the hook still refuses under a Sonnet limit, and names it', async () => {
+  await withServer({}, async (project) => {
+    writeState(project, 'plan-limit.json', { limits: { sonnet: { reachedAt: ago(10 * MINUTE), lastSeenAt: new Date().toISOString(), resetsAt: new Date(Date.now() + 60 * MINUTE).toISOString() } } });
+    const said = await stop(project);
+    assert.match(said, IDLE);
+    assert.match(said, /The Sonnet usage limit is reached: start on another model, or wait/);
+  });
 });

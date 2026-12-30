@@ -62,6 +62,9 @@
 //   note(root, id, { base, tip, fate, files, endedBy }, env)   what became known of a run later. Writes only what is new
 //   settleLost(root, env, now, isMine)   the reservations no run is behind any more are counted in full, because nobody knows what those runs
 //                            cost: their server is gone, it is this one and isMine(id) says no, or they are older than a run can be
+//   keepTasks(root, isKept, env)   for the service that runs the tasks (lib/credit-service.js): while isKept(id of the build) says yes, no run of that
+//                            task becomes a sum, however many others end and whatever month it is. A task with a run at work is kept without
+//                            it. Gives the function that ends this
 //   keepOwn(root, onForeign, env)   for the credit host (credit-host.js), the only rightful writer while it lives. From here on this process knows the state
 //                            of the file after each write of its own, and what another program did to it (a touch is enough) makes the record
 //                            unusable here for good and calls onForeign once. Gives check(), for between two reads. The time a file last
@@ -112,7 +115,9 @@ const isAtOnce = (value) => Number.isInteger(value) && value >= 1 && value <= MA
 const MIN_COSTS = 3;
 const MAX_TASKS_LEFT = 9999;
 const KEPT_MONTHS = 24; // one by one; older ones are folded into `older`, so that the record does not grow with the years
-const KEPT_RUNS = 60; // the file may not pass 64 KB (readOwn); older ended runs of a busy month are kept as a sum
+const KEPT_RUNS = 60; // older ended runs of a busy month are kept as a sum
+const MAX_BYTES = 64 * 1024; // the largest file readOwn takes (lib/session-binding.js); store() makes sums until the record fits
+const CUT_TRIED = 100;
 const SHOWN_RUNS = 20; // of an earlier month: the page still lists them
 const KEPT_KEYS = 24;
 const KEPT_TRIED = 1500;
@@ -223,27 +228,72 @@ const load = (root, env) => {
   const isAtOnceBroken = found.atOnce !== undefined && !isAtOnce(found.atOnce);
   return { ...value, atOnce: isAtOnceBroken ? 1 : found.atOnce ?? DEFAULTS.atOnce, isAtOnceBroken, runs: value.runs.map(withoutBroken), costs: value.costs || addCosts(value.runs), since: firstOf(value) };
 };
+// The tasks that a service of this process still runs, by the id of their build: their runs stay in the list however many others end meanwhile.
+const keepers = new Map(); // the record's file -> the questions of its services
+const isKeptTask = (file, id) => [...(keepers.get(file) || [])].some((isKept) => { try { return Boolean(isKept(id)); } catch { return false; } });
+const keepTasks = (root, isKept, env = process.env) => {
+  const file = creditFile(root, env);
+  if (!keepers.has(file)) keepers.set(file, new Set());
+  keepers.get(file).add(isKept);
+  return () => { keepers.get(file)?.delete(isKept); if (!keepers.get(file)?.size) keepers.delete(file); };
+};
 const store = (root, env, record, now, key = keyNow(root, env)) => {
   const month = monthOf(now);
-  const months = { ...record.months };
-  const keys = { ...record.keys };
   const runs = [...record.runs];
   // a run counts in one place alone: while it is in the list, or as part of its month's sum, and of its key's sum too
-  const isOld = (run, index) => run.spentUsd !== null && index < runs.length - (monthOf(run.at) === month ? KEPT_RUNS : SHOWN_RUNS);
-  for (const run of runs.filter(isOld)) {
-    months[monthOf(run.at)] = cents((months[monthOf(run.at)] || 0) + run.spentUsd);
-    if (!run.key) continue;
-    const sum = keys[run.key];
-    keys[run.key] = { usd: cents((sum?.usd || 0) + run.spentUsd), since: sum && sum.since < run.at ? sum.since : run.at, last: sum && sum.last > run.at ? sum.last : run.at };
+  // A task's runs go together or not at all: the run that follows needs the build and all between (isNext, the build's ceiling), and the page adds
+  // them up from the build on. So none of them goes while one of them is at work, nor while the service that runs the task says that it is not
+  // over (keepTasks). They take the places of ended tasks, so the list is no longer for them, and the file stays small enough to read.
+  const chainOf = (run) => run.of || run.id;
+  const file = creditFile(root, env);
+  const live = new Set(runs.filter((run) => run.spentUsd === null).map(chainOf));
+  for (const id of new Set(runs.map(chainOf))) if (!live.has(id) && isKeptTask(file, id)) live.add(id);
+  const places = (run) => (monthOf(run.at) === month ? KEPT_RUNS : SHOWN_RUNS);
+  const old = new Set(); // by their place in the list
+  let after = runs.filter((run) => live.has(chainOf(run))).length;
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    if (live.has(chainOf(runs[index]))) continue;
+    if (after >= places(runs[index])) old.add(index);
+    after += 1;
   }
-  // the keys last used longest ago go first, never the current one: its count would start again
-  const keptKeys = Object.fromEntries(Object.entries(keys).sort(([, a], [, b]) => (a.last < b.last ? 1 : -1)).filter(([tag], index) => index < KEPT_KEYS || tag === key?.tag));
-  const newestFirst = Object.entries(months).sort(([a], [b]) => (a < b ? 1 : -1));
-  // never the month it is now, whatever stands after it (a clock once far ahead): folded, monthUsd would be too low
-  const isKept = ([key], index) => index < KEPT_MONTHS || key === month;
-  const kept = Object.fromEntries(newestFirst.filter(isKept));
-  const older = cents(newestFirst.filter((entry, index) => !isKept(entry, index)).reduce((sum, [, usd]) => sum + usd, record.older));
-  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, ...(record.yesAt && { yesAt: record.yesAt }), tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, keys: keptKeys, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
+  const builds = new Set(runs.filter((run, index) => !old.has(index)).map((run) => run.id));
+  runs.forEach((run, index) => { if (run.of && !live.has(run.of) && !builds.has(run.of)) old.add(index); }); // its build goes, or went before
+  // a run from before runs had tags counts for the key that was here when it began (sumsOf), and goes on counting for it
+  const tagOfRun = (run) => run.key || (key && Date.parse(run.at) >= Date.parse(key.since) ? key.tag : '');
+  // what is written, with the runs of `old` as sums
+  const written = (tried) => {
+    const months = { ...record.months };
+    const keys = { ...record.keys };
+    for (const run of runs.filter((one, index) => old.has(index))) {
+      months[monthOf(run.at)] = cents((months[monthOf(run.at)] || 0) + run.spentUsd);
+      const tag = tagOfRun(run);
+      if (!tag) continue;
+      const sum = keys[tag];
+      keys[tag] = { usd: cents((sum?.usd || 0) + run.spentUsd), since: sum && sum.since < run.at ? sum.since : run.at, last: sum && sum.last > run.at ? sum.last : run.at };
+    }
+    // the keys last used longest ago go first, never the current one: its count would start again
+    const keptKeys = Object.fromEntries(Object.entries(keys).sort(([, a], [, b]) => (a.last < b.last ? 1 : -1)).filter(([tag], index) => index < KEPT_KEYS || tag === key?.tag));
+    const newestFirst = Object.entries(months).sort(([a], [b]) => (a < b ? 1 : -1));
+    // never the month it is now, whatever stands after it (a clock once far ahead): folded, monthUsd would be too low
+    const isKept = ([key], index) => index < KEPT_MONTHS || key === month;
+    const kept = Object.fromEntries(newestFirst.filter(isKept));
+    const older = cents(newestFirst.filter((entry, index) => !isKept(entry, index)).reduce((sum, [, usd]) => sum + usd, record.older));
+    return { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, ...(record.yesAt && { yesAt: record.yesAt }), tried, runs: runs.filter((run, index) => !old.has(index)), months: kept, older, keys: keptKeys, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) };
+  };
+  // A file over MAX_BYTES could not be read again, and the work would be off for good. So more ended tasks become sums, the oldest first and
+  // those whose work nobody waits to look at before the others; no sum of money is lost. Only then do the oldest tried tasks go.
+  const isDealtWith = (id) => runs.every((run) => chainOf(run) !== id || run.fate || !run.files);
+  let tried = record.tried.slice(-KEPT_TRIED);
+  let value = written(tried);
+  while (Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) > MAX_BYTES) { // as writeOwn writes it
+    const rest = runs.filter((run, index) => !old.has(index) && !live.has(chainOf(run))).map(chainOf);
+    const next = rest.find(isDealtWith) ?? rest[0];
+    if (next !== undefined) runs.forEach((run, index) => { if (chainOf(run) === next) old.add(index); });
+    else if (tried.length) tried = tried.slice(CUT_TRIED);
+    else break;
+    value = written(tried);
+  }
+  const text = writeOwn(creditFile(root, env), value);
   if (own?.file === creditFile(root, env)) markOwn(text);
 };
 const sumsOf = (record, now, key) => {
@@ -381,4 +431,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { keyNow, tagOf, DEFAULTS, MAX_FIXES, MAX_REVIEW_SLICES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, reopenTask, note, settleLost, keepOwn };
+module.exports = { keyNow, tagOf, DEFAULTS, MAX_FIXES, MAX_REVIEW_SLICES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, reopenTask, note, settleLost, keepOwn, keepTasks };

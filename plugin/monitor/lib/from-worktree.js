@@ -10,7 +10,7 @@ const { shownPath } = require('./cli-command');
 const { envValue } = require('./env-names');
 
 const FLAG = '--from-worktree';
-const real = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
+const real = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
 
 // The linked worktree this folder is in, when the config was found through its main checkout; '' otherwise.
 const worktreeOf = (config, { cwd = process.cwd(), env = process.env } = {}) => {

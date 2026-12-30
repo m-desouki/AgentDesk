@@ -3,13 +3,14 @@
 const fs = require('fs');
 const path = require('path');
 const { mainCheckoutOf } = require('./config');
+// the names as the disk spells them, also for a file that is not there yet: compared as text below
+const { realPlace: real } = require('./checkouts');
 
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 
 // The monitor's own folders beside its state: all of `.monitor`, or only `share` when the state folder was moved somewhere else.
 const besideState = (stateDir) => { const parent = path.dirname(stateDir); return path.basename(parent) === '.monitor' ? parent : path.join(parent, 'share'); };
 
-const real = (target) => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } };
 const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
 
 // A file in a linked worktree counts as the same file of the main checkout, wherever the worktree is.

@@ -142,7 +142,7 @@ const { readStateJsonOr } = require('./state-file');
 const { createFates } = require('./credit-fate');
 const { listResults } = require('./credit-results');
 const { expectedTagOf } = require('./expected-time');
-const { CREDIT_WORKTREE_NAME: WORKTREE } = require('./credit-folder');
+const { CREDIT_WORKTREE_NAME: WORKTREE, CREDIT_TASK } = require('./credit-folder');
 const { hasLabel, LABEL } = require('./scheduler/rules');
 const { isHeld } = require('./scheduler/credit-fit');
 const { IS_PLAN_LIMIT_TRUSTED, SHARES, sourcesOffered, lastStarts, countOf, isCreditNext, shareOut } = require('./scheduler/credit-share');
@@ -215,6 +215,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const networkAtStart = networkEnv(env, projects);
   const network = () => { const allowed = networkEnv(env, projects); return Object.fromEntries(Object.entries(networkAtStart).filter(([name]) => Object.hasOwn(allowed, name))); };
   const isMine = (id) => runs.has(id) && isActive(runs.get(id));
+  // a task that waits, for the owner or for money, has no run at work: the record must keep its runs all the same (lib/credit-spend.js keepTasks)
+  const dropKept = isReadOnly ? () => {} : spend.keepTasks(root, isMine, env);
   const isPaid = (id) => [...runs.values()].some((run) => isActive(run) && run.step?.id === id); // each run of a task has its own reservation
   let closing = null; // one look at a time: it waits for `ps`
   const settleLost = () => {
@@ -226,8 +228,9 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const worktreeOf = ({ id, task }) => path.join(worktreesDir, `credit-${task}-${id}`);
   const branchOf = ({ id, task }) => `credit/${String(task).toLowerCase()}-${id}`;
   const firstOf = (run) => ({ id: run.of || run.id, task: run.task });
-  // their watcher ended them (lib/credit-watch.sh); what they did is still there, and may be cleaned like any other worktree
-  const cutShort = isReadOnly ? [] : spend.readCredit(root, env).runs.filter((run) => ['server', 'lost'].includes(run.outcome) && fs.existsSync(worktreeOf(firstOf(run))));
+  // their watcher ended them (lib/credit-watch.sh); what they did is still there, and may be cleaned like any other worktree. Only a folder that
+  // a run can have: the record alone names it, and one with `..` in it would lead out of worktreesDir
+  const cutShort = isReadOnly ? [] : spend.readCredit(root, env).runs.filter((run) => ['server', 'lost'].includes(run.outcome) && WORKTREE.test(`credit-${firstOf(run).task}-${firstOf(run).id}`) && fs.existsSync(worktreeOf(firstOf(run))));
   for (const run of cutShort) { try { runner.unlockWorktree(repo, worktreeOf(firstOf(run))); } catch { /* it was unlocked before */ } }
 
   const isActive = ({ shown }) => shown.phase !== 'ended';
@@ -498,16 +501,20 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // What the window names is what the yes holds for: this amount, and all four models.
   const askForYes = async (capUsd) => {
     if (isWithoutYes) throw new CreditError('no-host', 409);
-    if (await consoleKey.mode() === 'typed') { askInTerminal(capUsd); return; }
     const asked = turn;
+    const mode = await consoleKey.mode();
+    if (turn !== asked || isClosed) throw new CreditError('refused', 409); // turned off while the store was asked
+    if (mode === 'typed') { askInTerminal(capUsd); return; }
     const question = i18n.translate(language, 'credit.window.turnOn', { usd: `$${capUsd}`, project: projectName });
     const { key, since } = await oneAtATime(async () => ({ key: await consoleKey.readAfterYes(question, i18n.translate(language, 'credit.window.turnOnYes')), since: (await consoleKey.status()).since }));
     if (turn !== asked || isClosed) throw new CreditError('refused', 409); // turned off while the window was open
     accept(capUsd, key, since);
   };
   const raise = async (capUsd) => {
-    if (await consoleKey.mode() === 'typed') { askInTerminal(capUsd); return; }
     const asked = turn;
+    const mode = await consoleKey.mode();
+    if (turn !== asked || !yes) throw new CreditError('refused', 409); // stopped, or the key changed, while the store was asked
+    if (mode === 'typed') { askInTerminal(capUsd); return; }
     const question = i18n.translate(language, 'credit.window.raise', { usd: `$${capUsd}`, old: `$${yes.capUsd}`, project: projectName });
     await oneAtATime(() => consoleKey.confirm(question, i18n.translate(language, 'credit.window.raiseYes')));
     if (turn !== asked || !yes) throw new CreditError('refused', 409);
@@ -576,6 +583,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return { key: answer };
   };
   const stop = async (body) => {
+    refuseReadOnly(); // a server that only shows recorded state must not write `stopped` into the record of the real one
     only(body, ['run']);
     if (body.run === undefined) {
       forget();
@@ -693,7 +701,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
         const all = { ...goodNotes(before), [id]: { at: new Date(now()).toISOString(), ...facts } };
         for (const old of Object.keys(all).sort((a, b) => String(all[b].at).localeCompare(String(all[a].at))).slice(SHOWN_RUNS)) delete all[old];
         return all;
-      });
+      }, {}, { anyShape: true }); // goodNotes takes what it knows, so a file of anything else is written anew
     } catch (e) { console.error('credit: what a run ended with could not be noted', e.code || 'error'); }
   };
   // The task is over here: its row closes, and one line says how it went, and one that the work on the credit stopped with it.
@@ -701,6 +709,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const { shown } = run;
     onMove();
     delete run.keyUsed;
+    freeProbe(shown.id); // no ended task holds the mark
     run.process = null;
     for (const name of ['step', 'stepModel', 'waits']) delete shown[name];
     Object.assign(shown, { phase: 'ended', endedAt: new Date(now()).toISOString() });
@@ -723,8 +732,11 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
 
   // ---- the starts ----
   const isAgreed = (record) => Boolean(yes) && !record.problem && record.enabled && !record.stopped && record.capUsd <= yes.capUsd;
+  // An update of Node.js may take away the program this one runs with: the helper that hands over the key is run by it, so no run could get
+  // one. Nothing starts then, and the credit host ends itself once no run is at work (credit-host.js).
+  const isRunnable = () => fs.existsSync(process.execPath);
   const isOpen = () => {
-    if (isClosed || !yes) return false;
+    if (isClosed || !yes || !isRunnable()) return false;
     const record = spend.readCredit(root, env);
     if (!isAgreed(record)) { forget(); return false; }
     return !isPaused() && active().length + waitingRuns().length < MAX_RESULTS && record.leftUsd >= LEAST_USD;
@@ -848,7 +860,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (why) return why;
     const file = await lookForClaude();
     if (!await holds(yes)) return 'stopped';
-    if (!file || run.isStopped || run.isCut || isClosed || !yes || yes.since !== run.keySince || debuggerOpen() || !isAgreed(spend.readCredit(root, env))) return 'stopped';
+    if (!file || !isRunnable() || run.isStopped || run.isCut || isClosed || !yes || yes.since !== run.keySince || debuggerOpen() || !isAgreed(spend.readCredit(root, env))) return 'stopped';
     try { return launch(run, next, prompt, file, tree) ? '' : 'error'; } catch (e) {
       const code = e instanceof spend.SpendError ? e.code : 'error';
       if (code === 'chain' && next.isSlice) return 'ceiling'; // the task had all the slices it may have
@@ -923,7 +935,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       if (isOver(run)) { freeProbe(shown.id); return 'stopped'; }
       const why = await startNext(run, next);
       if (!why) return '';
-      if (hold && hold === probed) hold.probe = '';
+      freeProbe(shown.id); // by the id: a run cut off meanwhile has made the pause anew, with this mark in it (holdStarts)
       // what other runs have set aside may come back
       if (why !== 'cap' || !spend.readCredit(root, env).reservedUsd) return why;
       notBefore = now() + lookMs;
@@ -991,6 +1003,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   };
   const mayStart = (details) => Boolean(details) && !details.archived && details.status === 'To Do' && hasLabel(details, LABEL.creditOk) && !isHeld(details);
   const startTask = async (task, choice) => {
+    if (!CREDIT_TASK.test(String(task))) return; // its folder would be one nothing knows (lib/credit-folder.js)
     const details = await readTask(task);
     if (!mayStart(details) || isAsked(task)) return;
     const { model } = modelOfTask(details);
@@ -1076,6 +1089,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       if (working) settleStep(run, { outcome: 'server', spentUsd: run.shown.reserveUsd, basis: 'lost', changed: [] });
       endTask(run);
     }
+    dropKept();
   };
 
   // The server hands over every request below /api/credit. hasCookie: it came with the cookie of point 3.

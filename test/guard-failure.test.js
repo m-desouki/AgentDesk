@@ -202,3 +202,26 @@ for (const shell of SHELLS) test(`${shell}: an edit guard that cannot run warns 
   assert.equal(edit(project, { event: 'PostToolUse' }).stdout, '', 'said before the edit only');
   assert.equal(edit(makeProject({ config: { editGuard: false } })).stdout, '', 'the guard is turned off');
 });
+
+// A gate lock holds its start time read in C and UTC (lib/platform startOf); the shell reads it the same way, in any session language and
+// zone. A lock of an older version holds it as its gate read it, most likely as this session does: that one is found too.
+for (const shell of SHELLS) test(`${shell}: a failed guard finds the gate whatever the language and zone of the session, also by a lock of an older version`, (t) => {
+  const incomplete = { plugin: filterOnlyRoot(t) };
+  const project = makeProject({ withGit: true });
+  const { dir } = startGate(t, project);
+  // a system without that language (a Linux container) has the shell say so on stderr; that line is the system's, not the guard's
+  const noLocaleLines = (out) => ({ ...out, stderr: out.stderr.replace(/^.*warning: setlocale: .*\n/gm, '') });
+  for (const env of [{ TZ: 'Asia/Tokyo', LC_ALL: 'de_DE.UTF-8' }, { TZ: 'America/New_York', LC_ALL: 'ar_EG.UTF-8' }, { TZ: 'UTC' }]) {
+    isRefusal(noLocaleLines(fire(shell, project, 'kill', 'pkill node', { ...incomplete, env })), 'kill', 'node ended');
+  }
+  const lock = path.join(dir, 'id-MAIN.lock');
+  const body = JSON.parse(fs.readFileSync(lock, 'utf8'));
+  const env = { TZ: 'Asia/Tokyo', LC_ALL: 'de_DE.UTF-8' };
+  const own = execFileSync('ps', ['-o', 'lstart=', '-p', String(body.pid)], { encoding: 'utf8', env: { ...process.env, ...env } }).trim();
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.lock'))) {
+    const file = path.join(dir, name);
+    const { startFormat, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, `${JSON.stringify({ ...old, procStart: own })}\n`);
+  }
+  isRefusal(noLocaleLines(fire(shell, project, 'kill', 'pkill node', { ...incomplete, env })), 'kill', 'node ended');
+});

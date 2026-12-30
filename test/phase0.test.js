@@ -61,6 +61,23 @@ test('task new: the cap comes from the config; wrong arguments end with 2', () =
   }
 });
 
+test('card suggestion-start keeps to the same cap: at it the draft stays a draft', () => {
+  const start = (open) => {
+    const bin = tmpDir('phase0-bin-');
+    const calls = path.join(bin, 'calls');
+    fs.writeFileSync(path.join(bin, 'backlog'), '#!/bin/sh\nprintf \'%s\\n\' "$2" >> "$PHASE0_CALLS"\n[ "$2" = view ] && echo "Task DRAFT-1 - An idea"\nexit 0\n', { mode: 0o755 });
+    const out = runScript(makeProject({ config: CAPPED, files: tasksOf(open) }), 'card.js', ['suggestion-start', '{"id":"DRAFT-1"}'], { env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, PHASE0_CALLS: calls } });
+    return { ...out, called: fs.readFileSync(calls, 'utf8').trim().split('\n') };
+  };
+  const full = start(12);
+  assert.equal(full.status, 1, full.stdout);
+  assert.match(full.stderr, /DRAFT-1 stays a suggestion: 12 tasks are open and the cap is 12/);
+  assert.deepEqual(full.called, ['view']);
+  const below = start(11);
+  assert.equal(below.status, 0, below.stderr);
+  assert.deepEqual(below.called, ['view', 'promote']);
+});
+
 test('taskCap: the defaults, one key alone, and what is refused', () => {
   const capOf = (taskCap) => configOf(makeProject({ config: { taskCap } })).taskCap;
   assert.deepEqual(capOf(undefined), { open: null, running: 3 });
@@ -70,8 +87,8 @@ test('taskCap: the defaults, one key alone, and what is refused', () => {
 });
 
 test('which commands create a task directly', () => {
-  for (const command of ['backlog task create "x"', 'cd a && backlog task create x -d y', 'FOO=1 backlog tasks create x', 'npx -y backlog.md task create x', 'sh -c "backlog task create x"', 'echo "$(backlog task create x)"']) assert.equal(createsTask(command), true, command);
-  for (const command of ['backlog task edit 3 -s Done', 'backlog task create x --draft', 'backlog draft create x', 'backlog task create --help', 'echo "backlog task create x"', 'git commit -m "backlog task create"', 'node cli/agentdesk.js task new "backlog task create"']) assert.equal(createsTask(command), false, command);
+  for (const command of ['backlog task create "x"', 'cd a && backlog task create x -d y', 'FOO=1 backlog tasks create x', 'npx -y backlog.md task create x', 'sh -c "backlog task create x"', 'echo "$(backlog task create x)"', 'backlog task --plain create x', 'backlog draft promote DRAFT-1', 'backlog draft --plain promote 1']) assert.equal(createsTask(command), true, command);
+  for (const command of ['backlog task edit 3 -s Done', 'backlog task create x --draft', 'backlog draft create x', 'backlog draft promote --help', 'backlog task --plain list', 'backlog task create --help', 'echo "backlog task create x"', 'git commit -m "backlog task create"', 'node cli/agentdesk.js task new "backlog task create"']) assert.equal(createsTask(command), false, command);
 });
 
 test('the hook refuses a direct create from the coordinator session and from a subagent, and names the command', () => {
@@ -89,6 +106,9 @@ test('the hook refuses a direct create from the coordinator session and from a s
     assert.equal(said?.permissionDecision, 'deny');
     assert.match(said.permissionDecisionReason, /task new "title"/);
   }
+  const promote = fire(project, {}, 'backlog draft promote DRAFT-1');
+  assert.equal(promote?.permissionDecision, 'deny');
+  assert.match(promote.permissionDecisionReason, /monitor_suggestion_start.*card suggestion-start/);
   assert.equal(fire(project, {}, 'backlog task list'), null);
   assert.equal(fire(makeProject({ config: CAPPED })), null, 'the monitor was never started here');
   for (const more of [{}, { agent_id: 'a1' }]) assert.equal(fire(makeStartedProject(), more), null, 'no cap is set');
@@ -145,4 +165,13 @@ test('the page draws the line with a cap and without one, and hides it with noth
   assert.equal(words(), `${en('phase0.noGate')}·${en('phase0.tasksNoCap', { n: 5 })}`);
   draw(undefined);
   assert.equal(box.hidden, true);
+});
+
+// TASK-676 (audit P8-6)
+test('a task file too big to read counts as open', () => {
+  const { openTaskCount } = require('../plugin/monitor/lib/phase0-status');
+  const backlogDir = tmpDir();
+  fs.mkdirSync(path.join(backlogDir, 'tasks'));
+  fs.writeFileSync(path.join(backlogDir, 'tasks', 'task-1.md'), `---\nid: TASK-1\nstatus: To Do\n---\n${'x'.repeat(1024 * 1024)}`);
+  assert.equal(openTaskCount({ backlogDir }), 1);
 });

@@ -10,7 +10,7 @@ const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./li
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const { roleLineOf } = require('./lib/role-line');
 const { GATE_LEDGER, phase0Of } = require('./lib/phase0-status');
-const { lastResult } = require('./lib/last-result');
+const { lastResult, isRecent } = require('./lib/last-result');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
@@ -21,11 +21,12 @@ const { isPostponed } = require('./lib/rejected-card');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { startOverlap } = require('./lib/start-overlap');
 const { watchTree } = require('./lib/watch-tree');
+const { repeatTick } = require('./lib/repeat-tick');
 const { pidSpace } = require('./lib/file-lock');
-const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
+const { movesTask, onlyMergedMain, buildsAndReviews, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
 const { worksOn, tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
-const { finishedClicks } = require('./lib/finished-clicks');
+const { finishedClicks, mergeTimesOf, clicksByTask, aboutOfDetails } = require('./lib/finished-clicks');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { ideaDecisions, inDecisionOf } = require('./lib/idea-decision');
@@ -56,11 +57,14 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
-const { archiveAgents, archivedCount, archivedRows, recentlyArchived } = require('./lib/archive-agents');
+const { archiveAgents, archivedCounts, archivedRows, recentlyArchived } = require('./lib/archive-agents');
+const { readGateTally, startGateTally } = require('./lib/gate-tally');
+const { projectTotals } = require('./lib/project-totals');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { createJanitorRuns } = require('./lib/janitor-runs');
 const { refreshActivity, beatOf, withBeat, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
+const { noteAway } = require('./lib/agent-away');
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
 const { stallOf, announceStalls, isPresumedGone, isUnconfirmed } = require('./lib/agent-stall');
@@ -75,11 +79,13 @@ const { stageTimes } = require('./lib/stage-times');
 const { taskLog } = require('./lib/task-log');
 const { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt } = require('./lib/today');
 const { createScheduler } = require('./lib/scheduler/service');
+const { createSettleTries } = require('./lib/settle-tries');
+const { lockFreed } = require('./lib/file-lock');
 const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/project-file');
-const { shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES } = require('./lib/card-pictures');
+const { openInViewer, isOpenable, shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES } = require('./lib/card-pictures');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, readStateTextOr, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
@@ -102,7 +108,7 @@ const { settleTask } = require('./lib/task-copies');
 const { LEDGER: TASK_STATUS_LEDGER, statusNotesOf } = require('./lib/task-status-events');
 const { blobIdOf, taskIdOfFile, createTaskBases } = require('./lib/task-bases');
 const { keyOf } = require('./lib/task-id');
-const { FILE: TASK_WAITS_FILE, waitsIn, splitWaits, forgetEnded, releaseTagArgs, tagsOf } = require('./lib/task-waits');
+const { FILE: TASK_WAITS_FILE, waitsIn, splitWaits, forgetEnded } = require('./lib/task-waits');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 
@@ -273,10 +279,8 @@ const loadGuardOf = () => {
   loadGuard = createGuard({ stateDir: STATE_DIR, deps: systemDeps({ stateDir: STATE_DIR, root: config.root, language: config.language, translate: i18n.translate, feed }) });
   process.on('exit', () => { try { loadGuard.release(); } catch { /* best effort: the next server resumes them */ } });
   // a gate killed while its load card was open leaves the card: closed as superseded once its process is gone (lib/load-card.js)
-  const { startOf } = require('./lib/platform');
-  const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && startOf(pid) === start; };
   setInterval(() => {
-    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: sameProcess, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, proven: (card, task, start) => require('./lib/load-card').isLoadCard({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR, card, task, gateStart: start, translate: i18n.translate, language: config.language }), feed, translate: i18n.translate, language: config.language }); }
+    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: require('./lib/load-card').gateRuns, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, proven: (card, task, start) => require('./lib/load-card').isLoadCard({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR, card, task, gateStart: start, translate: i18n.translate, language: config.language }), feed, translate: i18n.translate, language: config.language }); }
     catch (e) { console.error('load cards: sweep failed', e && e.message); }
   }, 60 * 1000).unref();
   return loadGuard;
@@ -316,10 +320,12 @@ const readAt = (fd, pos, len) => { const buf = Buffer.alloc(len); return buf.sub
 const readJsonl = (file, shape) => {
   let fd, st;
   try { ({ fd, stat: st } = openStateFile(file, { maxBytes: maxBytesOf(file) })); } catch (e) {
-    if (!isRefused(e)) { jsonlCache.delete(file); brokenJson.delete(file); return []; }
-    // refused (lib/state-file.js): the lines read before are kept, and the page says that the file cannot be read
+    if (e.code === 'ENOENT') { jsonlCache.delete(file); brokenJson.delete(file); return []; }
+    // refused (lib/state-file.js) or not opened (EACCES, EMFILE...): the lines read before are kept, and the page says that the file
+    // cannot be read. An empty list here reopened answered cards and emptied the feed.
     const kept = jsonlCache.get(file);
-    sayRefused(e);
+    if (isRefused(e)) sayRefused(e);
+    else if (!brokenJson.has(file)) console.error(`${new Date().toISOString()} state file ${file} cannot be read (${e.code || e.message})`);
     brokenJson.set(file, { name: path.basename(file), from: kept ? 'memory' : 'none' });
     return kept ? kept.rows : [];
   }
@@ -383,7 +389,7 @@ const gitPump = () => {
   while (gitRunning < GIT_CONCURRENCY && gitQueue.length) {
     const job = gitQueue.shift();
     gitRunning++;
-    const child = execFile('git', job.args, { cwd: job.cwd, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}) }, (err, stdout, stderr) => {
+    const child = execFile('git', job.args, { cwd: job.cwd, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}), windowsHide: true }, (err, stdout, stderr) => {
       gitRunning--;
       job.resolve(err ? { ok: false, out: '', code: err.code, stderr: String(stderr || '') } : { ok: true, out: job.raw ? stdout : String(stdout).trim() });
       gitPump();
@@ -457,7 +463,7 @@ const ITEM_FILE = /^(?:task|draft|decision)-\d/i; // Backlog.md's own names: one
 const shownFolder = (dir) => { const inside = path.relative(config.root, dir); return inside.startsWith('..') ? dir : inside; };
 const readMarkdownDir = async (dir, maxAgeMs = 0) => {
   const hit = mdDirCache.get(dir);
-  if (hit && maxAgeMs && Date.now() - hit.at < maxAgeMs) return hit.rows;
+  if (hit && maxAgeMs && isRecent(hit.at, maxAgeMs)) return hit.rows;
   let names;
   try { names = (await fs.promises.readdir(dir)).filter((f) => f.endsWith('.md')); }
   catch (e) {
@@ -516,6 +522,9 @@ const sweepCopies = async () => {
 const descriptionOf = (text) => between(stripFrontmatter(text), '<!-- SECTION:DESCRIPTION:BEGIN -->', '<!-- SECTION:DESCRIPTION:END -->') || '';
 
 // Suggestions are the project's Backlog drafts, whatever their labels: high → medium → low priority, newest first within a priority.
+// One spelling for the ids the page sends back: DRAFT-7 and decision-7, however the file writes them (a hand edit, another tool).
+const draftIdOf = (id) => (/^draft-\d+$/i.test(String(id)) ? String(id).toUpperCase() : String(id));
+const decisionIdOf = (id) => (/^decision-\d+$/i.test(String(id)) ? String(id).toLowerCase() : String(id));
 const readSuggestions = () => {
   let names = [];
   try { names = fs.readdirSync(DRAFTS_DIR).filter((f) => f.endsWith('.md')); }
@@ -534,7 +543,7 @@ const readSuggestions = () => {
     const description = descriptionOf(text);
     const firstLine = (description.split('\n').filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/^[>*\-\s]+/, '').trim()).find(Boolean) || '');
     out.push({
-      id: String(meta.id),
+      id: draftIdOf(meta.id),
       title: String(meta.title || ''),
       priority: String(meta.priority || '').toLowerCase(),
       labels: meta.labels || [],
@@ -644,7 +653,7 @@ const sweepWorktrees = async () => {
     const now = Date.now();
     const due = wtTracked.filter((w) => {
       const i = wtInfoCache.get(w.path);
-      return !i || now - i.at > (now - i.mtime < WT_HOT_WINDOW_MS ? WT_HOT_TTL_MS : WT_COLD_TTL_MS);
+      return !i || !isRecent(i.at, (now - i.mtime < WT_HOT_WINDOW_MS ? WT_HOT_TTL_MS : WT_COLD_TTL_MS) + 1, now);
     }).sort((a, b) => ((wtInfoCache.get(a.path) || {}).at || 0) - ((wtInfoCache.get(b.path) || {}).at || 0));
     unseen = due.filter((w) => !wtInfoCache.has(w.path)).length - WT_SWEEP_MAX;
     await mapLimit(due.slice(0, WT_SWEEP_MAX), 3, async (w) => {
@@ -696,6 +705,7 @@ const readRequests = () => {
 // (lib/decisions.js tells the two apart).
 const SETTLE_RETRY_MS = 60 * 1000;
 const SETTLE_MAX_TRIES = 5;
+const SETTLE_BACKOFF_MS = 60 * 60 * 1000; // after them
 const BACKLOG_TIMEOUT_MS = 20 * 1000;
 const NEEDS_DECISION = 'needs-decision';
 const LATER = 'later';
@@ -704,7 +714,7 @@ const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_RE
 const runBacklog = (args, isExpected = () => false, timeoutMs = BACKLOG_TIMEOUT_MS) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
-  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
+  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
   catch (e) { failed(e && e.message); }
 });
 const writeAnswer = async (request) => {
@@ -715,11 +725,12 @@ const writeAnswer = async (request) => {
 };
 const settleWrite = async (request) => (request.type === 'decide' ? writeAnswer(request) : (await runBacklog(['task', 'edit', request.target, '--add-label', NEEDS_DECISION])).ok);
 // A picked click on a decision whose resulting tasks are all Done is closed here (lib/finished-clicks.js): its card says which.
-const closeFinishedClicks = (tasks) => {
+// merges: the merges on main (claimMerges rows); a labelled task made before the click counts once merged after it (TASK-664).
+const closeFinishedClicks = (tasks, merges = []) => {
   if (!SETTLE_ENABLED) return;
   try {
     const statuses = new Map([...tasks.values()].map((t) => [String(t.id).toUpperCase(), t.status]));
-    for (const { request, taskIds } of finishedClicks({ backlogDir: BACKLOG_DIR, clicks: [...latestClicks('decide').values()], statuses })) {
+    for (const { request, taskIds } of finishedClicks({ backlogDir: BACKLOG_DIR, clicks: [...latestClicks('decide').values()], statuses, mergedAt: mergeTimesOf(merges) })) {
       const message = i18n.translate(config.language, 'server.request.tasksDone', { ids: taskIds.join(', ') });
       // one by one: a click the coordinator closed meanwhile (rejected) is refused, and the others still close
       try { closeRequest(REQUESTS_FILE, { id: request.id, status: 'done', message, by: 'monitor' }); }
@@ -752,12 +763,11 @@ const archiveIdea = async (target, note) => {
 };
 const ideasBeingWritten = new Map(); // id -> Later or not while its draft is written: the state shows it at once, and another click on the idea waits
 const settling = new Set();
-const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
-const canSettle = (target) => {
+const settleTries = createSettleTries({ retryMs: SETTLE_RETRY_MS, maxTries: SETTLE_MAX_TRIES, backoffMs: SETTLE_BACKOFF_MS });
+const canSettle = ({ target, id }) => {
   // the target is an argument of the backlog CLI: one that starts with a dash would be read as an option
   if (!SETTLE_ENABLED || settling.has(target) || String(target).startsWith('-')) return false;
-  const tries = settleTries.get(target);
-  return !tries || (tries.count < SETTLE_MAX_TRIES && Date.now() >= tries.nextAt);
+  return settleTries.can(target, id);
 };
 // Notes that this click's answer reached the decision's file, once the file on disk really says so.
 const noteApplied = (request) => {
@@ -772,12 +782,12 @@ const noteReopened = (request) => {
 };
 // Resolves true when the backlog file now says what the owner chose.
 const settleCard = async (request) => {
-  if (!canSettle(request.target)) return false;
+  if (!canSettle(request)) return false;
   settling.add(request.target);
   try {
     const ok = await settleWrite(request);
-    if (ok) { settleTries.delete(request.target); noteApplied(request); }
-    else settleTries.set(request.target, { count: ((settleTries.get(request.target) || {}).count || 0) + 1, nextAt: Date.now() + SETTLE_RETRY_MS });
+    if (ok) { settleTries.done(request.target); noteApplied(request); }
+    else settleTries.failed(request.target, request.id);
     return ok;
   } finally { settling.delete(request.target); }
 };
@@ -808,7 +818,7 @@ const shipped = createShipped({ run: (args) => gitRun(PROJECT, args), main: MAIN
 let refsCache = { at: 0, tips: new Map(), merged: new Set(), shipped: shipped.last() };
 // Always `await branchRefs()` once before using the sync helpers below (isBranchMerged / isMerged read the cache).
 const branchRefs = async () => {
-  if (Date.now() - refsCache.at < 1000) return refsCache;
+  if (isRecent(refsCache.at, 1000)) return refsCache;
   const [tipsOut, mergedOut, proof] = await Promise.all([
     git(PROJECT, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads']),
     git(PROJECT, ['branch', '--merged', MAIN_BRANCH, '--format=%(refname:short)']),
@@ -1004,7 +1014,18 @@ const readDeploy = async (tasks) => {
 
 // The "Today" card (lib/today.js). The server adds the two things that need the disk or git: when each closed decision's file last
 // changed, and which tasks today's deploys put live. A task counts when its merge is in today's last deploy and was not in the
-// last deploy before today; with no earlier deploy on record, only merges made today count. A commit git does not know gives none.
+// last deploy before today (git alone decides, whenever the merge was made); with no earlier deploy on record, only merges made
+// today count. A commit git does not know gives none.
+// The merges git lists for a range of two commits, kept by range: the commits of a range never change, and a range git refused stays
+// refused (an unknown commit) until the deploy record changes.
+const rangeMerges = new Map();
+const mergesInRange = async (range) => {
+  if (rangeMerges.has(range)) return rangeMerges.get(range);
+  const found = await gitRun(PROJECT, ['rev-list', '--merges', range]);
+  if (rangeMerges.size > 50) rangeMerges.clear();
+  rangeMerges.set(range, { ok: found.ok, out: found.out });
+  return rangeMerges.get(range);
+};
 const readToday = async ({ agents, checks, tasks, decisions, usage, decideClicks = new Map() }) => {
   const now = Date.now();
   const start = startOfLocalDay(now);
@@ -1033,15 +1054,35 @@ const readToday = async ({ agents, checks, tasks, decisions, usage, decideClicks
   const earlier = records.find((record) => Date.parse(record.deployedAt) < start);
   const deployedTasks = [];
   if (todays.length) {
-    const from = earlier ? Date.parse(earlier.deployedAt) : start;
-    const merges = claimMerges(await mergesAt(todays[0].commit), tasks.values());
-    for (const merge of merges.filter((m) => m.backlogId && Date.parse(m.date) >= from)) {
-      if (!(await isAncestor(merge.sha, todays[0].commit))) continue;
-      if (earlier && await isAncestor(merge.sha, earlier.commit)) continue;
-      deployedTasks.push(merge.backlogId);
+    const merges = claimMerges(await mergesAt(todays[0].commit), tasks.values()).filter((m) => m.backlogId);
+    // With an earlier deploy, one git call names the merges that are in today's deploy and not in that one, whenever they were made.
+    const unsafe = [todays[0].commit, earlier?.commit].some((commit) => String(commit || '').startsWith('-')); // read as an option
+    const range = earlier ? `${earlier.commit}..${todays[0].commit}` : '';
+    const added = earlier && !unsafe ? await mergesInRange(range) : { ok: false };
+    if (added.ok) {
+      const inDeploy = new Set(String(added.out).split('\n').filter(Boolean));
+      deployedTasks.push(...merges.filter((m) => inDeploy.has(m.sha)).map((m) => m.backlogId));
+    } else {
+      const from = earlier ? Date.parse(earlier.deployedAt) : start; // the earlier commit is not known: merges since it was recorded
+      for (const merge of merges.filter((m) => Date.parse(m.date) >= from)) {
+        if (!(await isAncestor(merge.sha, todays[0].commit))) continue;
+        if (earlier && await isAncestor(merge.sha, earlier.commit)) continue;
+        deployedTasks.push(merge.backlogId);
+      }
     }
   }
   return todaySummary({ now, agents, checks, gateRuns: readJson(path.join(STATE_DIR, 'gate-runs.json')), decisions: closed, deploys: records, deployedTasks, usage });
+};
+
+// The «Whole project» panel of the Agents tab (lib/project-totals.js): the gate counter (lib/gate-tally.js), every closed decision (the
+// archive folder is only listed, its files are not read) and the agents, the archived ones counted once per archive run.
+const readProjectTotals = ({ agents, decisions, usage }) => {
+  let archivedDecisions = [];
+  try {
+    const idOfFile = new Map([...decisionFiles(ARCHIVED_DECISIONS_DIR)].map(([id, file]) => [file, id]));
+    archivedDecisions = fs.readdirSync(ARCHIVED_DECISIONS_DIR).filter((file) => file.toLowerCase().endsWith('.md')).map((file) => idOfFile.get(file) || file);
+  } catch { /* no archive folder */ }
+  return projectTotals({ tally: readGateTally(STATE_DIR), decisions, archivedDecisions, agents, archivedAgents: archivedAgentRows, installedAt: usage?.activatedAt || '' });
 };
 
 // Timing data for the working-now panel: median durations of finished workers (by role+model) and of gate runs,
@@ -1053,7 +1094,7 @@ const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-es
 let timingCache = { at: 0, value: null };
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const readTiming = (agents) => {
-  if (timingCache.value && Date.now() - timingCache.at < 4000) return timingCache.value;
+  if (timingCache.value && isRecent(timingCache.at, 4000)) return timingCache.value;
   const buckets = {}, kindBuckets = {}, jobBuckets = {};
   for (const a of Object.values(agents || {})) {
     if (!a || a.status !== 'done' || !a.startedAt || !(a.endedAt || a.updatedAt)) continue;
@@ -1143,10 +1184,17 @@ const reportedProgress = (a) => ({
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
 // A run on the owner's Console credit (lib/credit-claims.js): which of the task's runs is on (build, review, fix) and since when.
+// The reason an agent was started on the subscription past Console credit first ([sub: reason], lib/credit-first.js), for its row (TASK-659).
+const creditReasonOf = (a) => (a.credit !== true && typeof a.creditReason === 'string' && a.creditReason ? { creditReason: a.creditReason.slice(0, 80) } : {});
 const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}), ...(typeof a.notStarted === 'string' ? { notStarted: a.notStarted } : {}) } : {});
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.
 const LOOSE_KEEP_MS = 3 * 60 * 1000;
 const LOOSE_REPORT_MS = 60 * 1000;
+// A recorded time in ms; 0 for a missing or unreadable one (Date.parse(0) is the year 2000, not "no time").
+const timeMs = (value) => Date.parse(value || '') || 0;
+// A 'running' record with a gate behind it: its lock is held, a remote one's waiter lives, or it began a moment ago (the locks are
+// read every 5 seconds).
+const isGateAlive = (c, liveGates, now) => !!c && c.result === 'running' && (liveGates.has(c.task) || gateResult.isLiveRemote(c) || isRecent(timeMs(c.startedAt || c.queuedAt), 20000, now));
 const ancestorCache = new Map();
 const isAncestor = async (a, b) => {
   const key = `${a}|${b}`;
@@ -1167,7 +1215,7 @@ const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map(), taskWaits = {} }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
-  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || gateResult.isLiveRemote(c) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
+  const gateRunning = (c) => isGateAlive(c, liveGates, now);
   // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
   const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
   const fresh = (a) => a.status === 'working' && !isGoneAgent(a, now, agents);
@@ -1181,12 +1229,12 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   for (const t of tasks.values()) if (t.status === 'In Progress') ids.add(String(t.id).toUpperCase());
   // A recent agent brings in a Done task (its finished pipeline stays a while), never a task that is not In Progress: a paused
   // To Do task whose agent was stopped showed as "building".
-  for (const [id, ags] of byTask) if (tasks.get(id)?.status === 'Done' && ags.some((a) => fresh(a) || now - Date.parse(a.updatedAt || 0) < PIPE_RECENT_MS)) ids.add(id);
+  for (const [id, ags] of byTask) if (tasks.get(id)?.status === 'Done' && ags.some((a) => fresh(a) || now - timeMs(a.updatedAt) < PIPE_RECENT_MS)) ids.add(id);
   // A failed run on a task whose status was never moved (To Do, or one of the project's own) shows in red for a day, like a failed gate:
   // it was in no list and no alert. Afterwards «Remaining» still says how the last run ended.
   for (const [id, ags] of byTask) {
     const stage = tasks.has(id) && !['In Progress', 'Done'].includes(tasks.get(id).status) && !ags.some(fresh) ? stageFromRuns(ags) : null;
-    if (stage && stage.state === 'fail' && now - Date.parse(stage.since || 0) < FAILED_RUN_MS) ids.add(id);
+    if (stage && stage.state === 'fail' && now - timeMs(stage.since) < FAILED_RUN_MS) ids.add(id);
   }
   for (const c of Object.values(checks)) if (c && TASK_ID.test(c.task || '') && gateRunning(c)) ids.add(c.task);
   for (const p of deploy.pending || []) if (TASK_ID.test(p.id || '')) ids.add(p.id);
@@ -1199,7 +1247,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const mainStale = !!(main && main.commit && headShort && String(main.commit).slice(0, 7) !== headShort);
   // progress / step: what the agent itself reported (agent.js --progress, the monitor_progress tool); absent when it reported nothing
   // alsoTasks: the agent's tasks beside the one whose row this is
-  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...creditStep(a), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...handedBackOf(a), ...(!handedBackOf(a).handedBack && stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
+  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...creditStep(a), ...creditReasonOf(a), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...handedBackOf(a), ...(!handedBackOf(a).handedBack && stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
   const rows = [];
   const unclosed = new Set(); // merged by hand, status not updated, and nothing of it was run through AgentDesk
   for (const id of ids) {
@@ -1216,11 +1264,11 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const branch = taskBranchOf({ id, names: taskBranchNames(id), task: t, tips: refsCache.tips, agents: ags, worktrees, mainBranch: MAIN_BRANCH });
     const tip = branch ? refsCache.tips.get(branch) || '' : '';
     const putOnTip = t.status !== 'Done' && !!tip && merges.some((m) => m.tip === tip) && await branchPutOnTip(branch, tip);
-    const merge = taskMergeOf({ id, branch, tip, refCommit: t.refCommit || '', merges, task: t, putOnTip });
+    const merge = taskMergeOf({ id, branch, tip, refCommit: t.refCommit || '', merges, task: t, putOnTip, tipMerged: !!branch && isBranchMerged(branch) });
     // An agent that started after the task's merge only names the task (the merge holds its code): it must not pull the row back to
     // "building 1%"; the row stays at the merge step or later.
     // A task reopened after its merge stays at the merge step too (its new work is a new merge once it lands).
-    const afterMerge = (a) => !!merge && Date.parse(a.startedAt || 0) > Date.parse(merge.date || 0);
+    const afterMerge = (a) => !!merge && timeMs(a.startedAt) > timeMs(merge.date);
     const live = work.filter((a) => fresh(a) && !afterMerge(a));
     // Only a builder or a reviewer moves the row's step. A planner or a researcher takes a waiting row only when neither is on it
     // (below); beside one, and always beside a job, it is listed under the row (`also`).
@@ -1233,8 +1281,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const stage = stageFromRuns(work);
     const newestRow = work[0] || null;
     const stoppedRun = (last || newestRow || {}).status === 'stopped';
-    const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
-    const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
+    // a run that only merged main leaves the step alone, but a gate from before it says nothing about the branch as it is now
+    const lastAt = last ? timeMs(buildsAndReviews(work)[0].updatedAt) : 0;
+    const checkAt = check ? timeMs(check.finishedAt) : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
     let fromRun = null; // the run that put the row at its step, when no gate or merge record did
     let queued = false;
@@ -1293,12 +1342,12 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // A wait the coordinator said keeps the row on screen past the idle cut below: the task is not idle, it waits (until that task is Done).
     const saidWait = !!waits.length && waits[0] === taskRefOf(said);
     if (t.status === 'Done') { state = 'done'; step = local ? 2 : 6; agent = null; gate = ''; lane = ''; since = since || (last ? last.updatedAt : '') || t.updated_date || ''; }
-    const lastActivity = Math.max(lastAt, checkAt, ...ags.map((a) => Date.parse(a.updatedAt || 0) || 0), Date.parse(since || 0) || 0);
+    const lastActivity = Math.max(lastAt, checkAt, ...ags.map((a) => timeMs(a.updatedAt)), timeMs(since));
     // A finished pipeline stays on screen for a while, then leaves; so does an idle task nobody touched today.
     if (state === 'done' && now - lastActivity > PIPE_RECENT_MS) continue;
     if (elsewhere && state !== 'done' && !agent && !ags.some(fresh) && !merge && !gateRunning(check)) continue;
     if (state === 'wait' && !agent && !ags.some(fresh) && !merge && !gateRunning(check) && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
-    const starts = ags.map((a) => Date.parse(a.startedAt || 0)).filter(Boolean);
+    const starts = ags.map((a) => timeMs(a.startedAt)).filter(Boolean);
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
@@ -1307,7 +1356,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // A recorded wait is left out once it may have stopped being true: it was set before the row's latest step, it is for a review
     // the row is past, or a gate runs that includes the task (checks.json files a batch under one of its tasks only).
     const onRecord = taskWaits[t.id];
-    const stepAt = Date.parse(since || merge?.date || 0) || 0;
+    const stepAt = timeMs(since || merge?.date);
     const inRunningGate = Object.values(checks).some((c) => gateRunning(c) && (c.task === id || (Array.isArray(c.batch) && c.batch.includes(id))));
     const isOutdated = !onRecord || Date.parse(onRecord.at) < stepAt || (onRecord.on === 'review' && step > 1) || inRunningGate;
     const recordedWait = state === 'wait' && !queued && !staleGate && !isOutdated ? onRecord : undefined;
@@ -1343,7 +1392,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   rows.sort(byUrgency);
   // Agents with no backlog task (coordinator side jobs): live ones, plus ones that finished in the last LOOSE_KEEP_MS
   // so the card can show its last steps (report, then handed over) before it leaves. status + endedAt let the page pick the step.
-  const endedMs = (a) => Date.parse(a.endedAt || a.updatedAt || 0) || 0;
+  const endedMs = (a) => timeMs(a.endedAt || a.updatedAt);
   const justEnded = (a) => ['done', 'failed', 'stopped'].includes(a.status) && now - endedMs(a) < LOOSE_KEEP_MS;
   const loose = list.filter((a) => (fresh(a) || justEnded(a)) && !TASK_ID.test(String(a.task || '').toUpperCase()))
     .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))
@@ -1354,6 +1403,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
 
 // Agents archive: finished entries older than 24h move to state/archive/ (lib/archive-agents.js); checked every 6h.
 let archivedAgentsCount = 0;
+let archivedAgentRows = 0; // of them, the rows that are agents (not job rows): the «Whole project» panel
 // Rows of agents that ended without a stop event (interrupted, dead): closed from the trail their hooks leave (lib/ended-agents.js).
 // The same sweep copies each working agent's last sign of life into its row as lastActivity (lib/agent-activity.js).
 const ENDED_AGENTS_SWEEP_MS = 60 * 1000;
@@ -1364,7 +1414,7 @@ let awakeSince = Date.now();
 let wokeAt = 0; // the second of the two only, for the silence notices: a start of the server is no sleep, and what was silent before it still is
 const runEndedAgentsSweep = async () => {
   const sweptAt = Date.now();
-  if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) awakeSince = wokeAt = sweptAt;
+  if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) { awakeSince = wokeAt = sweptAt; noteAway(STATE_DIR, lastSweepAt, sweptAt); }
   lastSweepAt = sweptAt;
   try { refreshActivity({ stateDir: STATE_DIR }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try {
@@ -1395,7 +1445,7 @@ const runEndedAgentsSweep = async () => {
 const janitorRuns = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader && process.env.AGENTDESK_JANITOR_AUTO !== 'off'
   ? createJanitorRuns({ config, stateDir: STATE_DIR, onChange: () => rebuild() }) : null;
 const runAgentsArchive = () => {
-  try { archiveAgents(); archivedAgentsCount = archivedCount(); } catch (e) { console.error('agents archive failed', e && e.message); }
+  try { archiveAgents(); ({ rows: archivedAgentsCount, agents: archivedAgentRows } = archivedCounts()); } catch (e) { console.error('agents archive failed', e && e.message); }
 };
 // Token usage per model (lib/usage.js): the plugin's hooks write usage.json, the snapshot reads it. A replay instance (MONITOR_STATE_DIR)
 // shows what its folder holds and writes nothing.
@@ -1438,13 +1488,18 @@ const runStateArchive = () => {
     if (archived && readable && pruneIssued(issuedRequests, readJsonl(REQUESTS_FILE, (r) => (r && typeof r === 'object' && typeof r.id === 'string' ? r : null)))) persistIssued();
     return archived;
   });
+  // when a closed decision's file was last written: its closing, for the age of its explanation
+  const decisionChangedAt = () => {
+    const files = decisionFiles(DECISION_DIR);
+    return (id) => { try { return fs.statSync(path.join(DECISION_DIR, files.get(String(id).toLowerCase()))).mtimeMs; } catch { return NaN; } };
+  };
   step('closed user actions', () => archiveDoneUserActions(STATE_DIR, config.archiveDir));
   step('unused scheduler files deleted', () => removeOldFiles(STATE_DIR).length);
   step('old gate logs compressed', () => compressOldLogs(STATE_DIR, { root: config.root }));
   // explanations of cards finished more than 60 days ago move to archive/details-pruned.jsonl; open cards' entries never move
   // a card reopened after its explanation moved comes back first, so the prune below never takes an open card's entry again
   if (snapshot) step('reopened card details', () => restoreDetails(DETAILS_FILE, path.join(config.archiveDir, 'details-pruned.jsonl'), openCards(snapshot.state)).length);
-  if (snapshot) step('old card details', () => pruneDetails(DETAILS_FILE, path.join(config.archiveDir, 'details-pruned.jsonl'), finishedCards(snapshot.state)).length);
+  if (snapshot) step('old card details', () => pruneDetails(DETAILS_FILE, path.join(config.archiveDir, 'details-pruned.jsonl'), finishedCards(snapshot.state, decisionChangedAt())).length);
   // gate records: only once the task list is known, so a record the page still shows is never moved
   if (snapshot) step('old gate records', () => archiveOldChecks(STATE_DIR, config.archiveDir, new Set(['MAIN', ...snapshot.state.tasks.map((t) => t.id)])));
 };
@@ -1528,15 +1583,19 @@ const readTasks = async (worktrees) => {
 // agents.json's rows with each task named as the project stores it; the file itself is not changed.
 const withStoredIds = (rows, storedId) => Object.fromEntries(Object.entries(rows || {}).map(([key, row]) => {
   if (!row || typeof row !== 'object') return [key, row];
-  return [key, { ...row, ...(row.task ? { task: storedId(row.task) } : {}), ...(Array.isArray(row.alsoTasks) ? { alsoTasks: row.alsoTasks.map(storedId) } : {}) }];
+  return [key, { ...row, ...(typeof row.task === 'string' && row.task ? { task: storedId(row.task) } : row.task ? { task: '' } : {}), ...(Array.isArray(row.alsoTasks) ? { alsoTasks: row.alsoTasks.map(storedId) } : {}) }];
 }));
 // The waits that still hold (lib/task-waits.js). A task that was put away counts as Done; a background job is no agent on its task.
 const liveTaskWaits = async (waits, { tasks, archivedTasks, ownStatus, agents, storedId }) => {
-  const tags = Object.values(waits).some((wait) => wait.on === 'release') ? await gitRun(PROJECT, releaseTagArgs(MAIN_BRANCH)) : null;
+  // gone only when every task folder was read and there are tasks at all
+  const isAllRead = tasks.size > 0 && ![...unreadBacklog.keys()].some((dir) => path.basename(dir) !== 'decisions' && dir !== DRAFTS_DIR);
+  // The page's own release list. Before git has answered it is empty, and a shorter list ends no wait.
+  const tags = Object.values(waits).some((wait) => wait.on === 'release') ? (await branchRefs()).shipped.releases.map((release) => release.name) : null;
   const putAway = new Set(archivedTasks.map((task) => task.id));
   const { live, ended } = splitWaits(waits, {
-    now: Date.now(), agents: Object.values(agents).filter((a) => a && typeof a === 'object' && !isJob(a)), tags: tags?.ok ? tagsOf(tags.out) : null,
+    now: Date.now(), agents: Object.values(agents).filter((a) => a && typeof a === 'object' && !isJob(a)), tags,
     statusOf: (id) => tasks.get(storedId(id))?.status || (putAway.has(storedId(id)) ? 'Done' : ''), ownStatusOf: (id) => ownStatus.get(storedId(id)) || '',
+    isGone: (id) => isAllRead && !tasks.has(storedId(id)) && !putAway.has(storedId(id)),
   });
   if (ended.length && SETTLE_ENABLED) try { forgetEnded(STATE_DIR, ended); } catch (e) { console.error('could not remove the ended waits', e && e.message); }
   return live;
@@ -1561,7 +1620,7 @@ const collectState = async () => {
     .map(([id, wait]) => [storedId(id), { ...wait, target: wait.target && storedId(wait.target) }]));
   for (const id of finishedAgentIds) if (!agents[id]) finishedAgentIds.delete(id); // archived: forget it
   const checks = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')));
-  const taskById = (id) => (id && tasks.get(id.toUpperCase())) || null;
+  const taskById = (id) => (id && tasks.get(String(id).toUpperCase())) || null; // a hand-written row may hold a number here
   // Worker rows carry only what the page shows of a task (the full row is in `tasks`).
   const slimTask = (t) => (t ? { id: t.id, title: t.title || '', status: t.status || '' } : null);
   const inProgressByBranch = new Map();
@@ -1602,9 +1661,9 @@ const collectState = async () => {
     // Not a deploy record: a deploy always runs after its task's merge (such a row showed "done" the moment it started). Nor an agent
     // that started after the merge: that is new work which only names the task.
     // The same holds for one that started after the Done task's last change; with no readable date it counts as finished.
-    const startedAfterDone = Date.parse(a.startedAt || 0) > timeOf(taskRow?.updated_date);
+    const startedAfterDone = timeMs(a.startedAt) > timeOf(taskRow?.updated_date);
     const mergeDate = mergeDateOf.get(taskId);
-    const startedAfterMerge = !!mergeDate && Date.parse(a.startedAt || 0) > Date.parse(mergeDate);
+    const startedAfterMerge = !!mergeDate && timeMs(a.startedAt) > Date.parse(mergeDate);
     const taskFinished = a.status === 'working' && TASK_IN.test(taskId) && !/^deploy-/.test(a.id) && a.role !== 'deploy'
       && ((taskRow?.status === 'Done' && !startedAfterDone) || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
     const unconfirmed = !taskFinished && isUnconfirmed(a, PROCESS_STARTED_MS);
@@ -1619,6 +1678,7 @@ const collectState = async () => {
       model: a.model || '',
       ...(isJob(a) ? { kind: 'job' } : {}),
       ...creditStep(a),
+      ...creditReasonOf(a),
       ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}),
       startedAt: a.startedAt || '',
       status: taskFinished ? 'done' : silent ? 'silent' : a.status,
@@ -1629,6 +1689,7 @@ const collectState = async () => {
       ...unknownResult(a),
       ...reportedProgress(a),
       ...(a.verdict ? { verdict: a.verdict } : {}),
+      ...(onlyMergedMain(a) ? { mainMergeOnly: true } : {}),
       // the coordinator said its task waits on nothing: the scheduler then leaves the backlog dependencies aside
       ...(saysNone(a.waitingOn) ? { waitsOnNothing: true } : {}),
       changed: null,
@@ -1728,16 +1789,16 @@ const collectState = async () => {
   const archivedWorkers = all.filter(isArchived).sort(byRecent);
 
   const deferredDecisionIds = deferredDecisions();
-  closeFinishedClicks(tasks);
+  closeFinishedClicks(tasks, merges);
   // A decision the owner answered from the page is closed even while its file still says otherwise (the write is retried).
   const decideClicks = latestClicks('decide');
   const isSpentClick = spentClickCheck();
-  const decisions = (await readMarkdownDir(path.join(BACKLOG_DIR, 'decisions'))).map((d) => {
+  const decisions = (await readMarkdownDir(path.join(BACKLOG_DIR, 'decisions'))).map((row) => (row.id ? { ...row, id: decisionIdOf(row.id) } : row)).map((d) => {
     const click = decideClicks.get(d.id);
     if (click && isClosedStatus(d.status)) noteApplied(click);
     else if (click && d.status) noteReopened(click); // no status read: the file may be half written
     const unsettled = !isClosedStatus(d.status) && !(click && isSpentClick(click)) && isAnswered(click) && ['accepted', 'rejected'].includes(click.choice);
-    if (unsettled && canSettle(d.id)) settleCard(click);
+    if (unsettled && canSettle(click)) settleCard(click);
     const options = decisionOptionLabels(d.id);
     const about = decisionAbout(d.id);
     return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options, ...decisionOptionKinds(d.id, options) } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
@@ -1746,12 +1807,13 @@ const collectState = async () => {
   // history, and the label can have been removed on purpose since).
   for (const [target, click] of latestClicks('to_decision')) {
     const task = tasks.get(target);
-    if (task && task.status === 'To Do' && isFreshOpenRequest(click) && !(task.labels || []).includes(NEEDS_DECISION) && canSettle(target)) settleCard(click);
+    if (task && task.status === 'To Do' && isFreshOpenRequest(click) && !(task.labels || []).includes(NEEDS_DECISION) && canSettle(click)) settleCard(click);
   }
 
   const deploy = await readDeploy(tasks);
   const usage = readUsage();
   const today = await readToday({ agents, checks, tasks, decisions, usage, decideClicks });
+  const wholeProject = readProjectTotals({ agents, decisions, usage });
   const deferredTaskIds = deferredTasks();
   const deferredUserActionIds = deferredUserActions();
 
@@ -1796,8 +1858,8 @@ const collectState = async () => {
   const lastRunByTask = lastRunsOf([...Object.values(agents), ...Object.values(withStoredIds(archivedRows(), storedId))]);
   // a failed gate that no build or review came after: a task never moved from To Do has no row to show it on
   const gateOf = (id) => {
-    const check = checks[id], last = stageRuns(agentsByTask.get(id) || [])[0];
-    return check && (Date.parse(check.finishedAt || 0) || 0) >= (Date.parse((last && last.updatedAt) || 0) || 0) ? check.result || '' : '';
+    const check = checks[id], last = buildsAndReviews(agentsByTask.get(id) || [])[0];
+    return check && timeMs(check.finishedAt) >= timeMs(last && last.updatedAt) ? check.result || '' : '';
   };
   // as on a pipeline row: no wait on a backlog dependency past the gate, or after a run that was stopped
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
@@ -1838,7 +1900,7 @@ const collectState = async () => {
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
-    releases: refsCache.shipped.releases, // version tags v* on main, newest first: [{ name, time }] (lib/shipped.js)
+    releases: refsCache.shipped.releases, // version tags v* whose content is in main, newest first: [{ name, time }] (lib/shipped.js)
     // ownerSettled on each decision, task, step and suggestion: the owner's click settled it, worked out from every request (the page gets
     // only the newest closed ones in "requests", too few to tell)
     decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
@@ -1859,6 +1921,7 @@ const collectState = async () => {
     archivedAgentsCount,
     usage,
     today,
+    projectTotals: wholeProject, // the «Whole project» panel: { since, gatesSince, gatesPassed, gatesFailed, decisionsClosed, agents }
     // what ended since the owner's last message (lib/finished-since.js); null before the first one
     finished: finishedSince({ seen: readJson(path.join(STATE_DIR, SEEN_FILE)), agents, checks, deploy: readJson(DEPLOY_FILE) }),
     feed: readFeed(),
@@ -1916,7 +1979,7 @@ const rebuild = async () => {
   building = (async () => {
     const t0 = Date.now();
     try {
-      const backlogStamp = await readBacklogStamp(); // taken before the read: an edit made during the build shows as a change
+      const backlogStamp = await statBacklogStamp(); // taken before the read: an edit made during the build shows as a change
       const state = await collectState();
       // rev: a fingerprint of everything except the fields that change on every build (machine load, timestamps).
       // The page sends the rev it has (?since=); when nothing changed it gets a ~200-byte answer instead of ~500KB.
@@ -1969,19 +2032,24 @@ const statFingerprint = async (dir) => {
   }, '');
   return `${dir}:${stats.join('/')}`;
 };
+const statBacklogStamp = () => Promise.all(STAMP_DIRS.map(statFingerprint)).then((parts) => crypto.createHash('sha1').update(parts.join('\n')).digest('hex'));
+// Only /api/state's own checks are reused for a second. A rebuild stats afresh and keeps its stamp to itself: a rebuild that began
+// just before an edit (a watched state file, a git ref) used to leave a stamp from before the edit in this cache, and the next
+// /api/state, under a second later, took it, matched the old snapshot and served the old status (TASK-667, test/live-board.test.js).
 const readBacklogStamp = (fresh = false) => {
-  if (!fresh && stampCache.value && Date.now() - stampCache.at < STAMP_EVERY_MS) return stampCache.value;
-  const value = Promise.all(STAMP_DIRS.map(statFingerprint)).then((parts) => crypto.createHash('sha1').update(parts.join('\n')).digest('hex'));
+  if (!fresh && stampCache.value && isRecent(stampCache.at, STAMP_EVERY_MS)) return stampCache.value;
+  const value = statBacklogStamp();
   stampCache = { at: Date.now(), value };
   return value;
 };
 const backlogChangedSinceSnapshot = async (fresh = false) => !!snapshot && (await readBacklogStamp(fresh)) !== snapshot.backlogStamp;
 
-const scheduleSafety = () => { setTimeout(async () => { ensureWatchers(); await rebuild(); scheduleSafety(); }, SAFETY_REFRESH_MS).unref?.(); };
+// One failed tick (a git folder that could not be read for a moment) is logged; the next one still comes.
+const scheduleSafety = () => repeatTick(async () => { ensureWatchers(); await rebuild(); }, SAFETY_REFRESH_MS, { onError: (e) => console.error('safety rebuild failed', e && e.message) });
 let watchTimer = null;
 let waitingSince = 0; // the first change no rebuild was started for yet
 // One rebuild for a burst of changes: each change waits DEBOUNCE_MS for the next, and never past DEBOUNCE_MAX_MS from the first.
-// Without that limit a file written again and again (ready-tasks.json at every pass of the list) puts the rebuild off for good.
+// Without that limit a file written again and again puts the rebuild off for good.
 const kick = () => {
   waitingSince = waitingSince || Date.now();
   clearTimeout(watchTimer);
@@ -1991,7 +2059,7 @@ const kick = () => {
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|ready-tasks|role-line|takeover|auto-gate)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|ready-tasks|role-line|takeover|auto-gate|gate-tally)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
@@ -2015,9 +2083,10 @@ const armWatcher = (spec) => {
     rearmTimers.set(spec.key, setTimeout(() => { rearmTimers.delete(spec.key); armWatcher(spec); kick(); }, 2000));
   };
   let w;
-  const dir = typeof spec.dir === 'function' ? spec.dir() : spec.dir;
-  try { w = spec.recursive ? watchTree(dir, onEvent) : fs.watch(dir, onEvent); }
-  catch { return; } // missing dir: ensureWatchers() retries on the safety tick
+  try {
+    const dir = typeof spec.dir === 'function' ? spec.dir() : spec.dir; // the git folder is looked for here, and that can fail too
+    w = spec.recursive ? watchTree(dir, onEvent) : fs.watch(dir, onEvent);
+  } catch { return; } // missing dir: ensureWatchers() retries on the safety tick
   w.on('error', onError);
   w.on('close', () => { if (watchers.get(spec.key) === w) watchers.delete(spec.key); });
   watchers.set(spec.key, w);
@@ -2027,7 +2096,7 @@ const stopAll = () => { watchers.forEach((_w, k) => closeWatcher(k)); rearmTimer
 // Nothing tells a reader of a change (it has no watchers), so it looks again when what it knows is a few seconds old.
 const READER_AGE_MS = 3000;
 const readAgain = async () => { await refreshMachine(); await rebuild(); };
-const freshState = async () => { if (reader.isReader && !(snapshot && Date.now() - snapshot.at < READER_AGE_MS)) await readAgain(); if (!snapshot) await rebuild(); currentJson(); return snapshot ? snapshot.state : collectState(); };
+const freshState = async () => { if (reader.isReader && !(snapshot && isRecent(snapshot.at, READER_AGE_MS))) await readAgain(); if (!snapshot) await rebuild(); currentJson(); return snapshot ? snapshot.state : collectState(); };
 // A replay or test-state instance shows recorded state: it computes but never writes outside it.
 const WRITES_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
 // What the owner set on the page for starting work. A file that cannot be used is logged once, and the defaults hold.
@@ -2071,7 +2140,7 @@ const isSandboxed = () => {
 // 10 minutes; the last answer stands meanwhile.
 let gitGuard = { at: 0, stale: false };
 const isGitGuardStale = () => {
-  if (Date.now() - gitGuard.at >= 10 * 60 * 1000) {
+  if (!isRecent(gitGuard.at, 10 * 60 * 1000)) {
     gitGuard = { ...gitGuard, at: Date.now() };
     require('./lib/guard-install').staleHookWarningAsync(config).then((text) => { gitGuard = { ...gitGuard, stale: Boolean(text) }; }, () => {});
   }
@@ -2084,7 +2153,7 @@ const healthFacts = async () => {
   // an update deleted the folder this server runs from: the page no longer loads, and the other checks may not either
   if (!fs.existsSync(__filename)) return { now: Date.now(), startedMs: SERVER_STARTED_MS, codeGone: true };
   const state = snapshot.state;
-  if (Date.now() - readyForHealth.at >= READY_FOR_HEALTH_MS) {
+  if (!isRecent(readyForHealth.at, READY_FOR_HEALTH_MS)) {
     try { readyForHealth = { at: Date.now(), list: await scheduler.current() }; } catch (e) { readyForHealth = { at: Date.now(), list: {} }; console.error('health: the ready list failed', e && e.message); }
   }
   const list = readyForHealth.list || {};
@@ -2119,6 +2188,13 @@ const startAutoGate = () => {
   });
   autoGateRun.begin();
 };
+// The owner's picked clicks on each task, for the batch-end line (TASK-664): { TASK-n: ['<id> <type> <target>'] }. A failure names none.
+const openClicksByTask = () => {
+  try {
+    const byTask = clicksByTask({ backlogDir: BACKLOG_DIR, clicks: readRequests(), about: aboutOfDetails(readDetails()) });
+    return Object.fromEntries([...byTask].map(([task, clicks]) => [task, clicks.map((click) => `${click.id} ${click.type} ${click.target}`)]));
+  } catch (e) { console.error('work watch: the open clicks could not be read', e && e.message); return {}; }
+};
 // The coordinator's wake on changes in the running work (lib/work-watch.js, lib/work-events.js, TASK-637): agents of any session,
 // gates, the server's batches, recorded waits and ready work, compared after each rebuild and once a minute. Only the server that writes.
 const autoGateOn = () => { try { return readSwitch(CONFIG_FILE, 'autoGate', false).enabled; } catch { return false; } };
@@ -2134,6 +2210,8 @@ workWatch = WRITES_ENABLED ? require('./lib/work-watch').createWorkWatch({
     return {
       agents: Object.values(readStateJsonOr(path.join(STATE_DIR, 'agents.json'), {}) || {}),
       checks: readStateJsonOr(path.join(STATE_DIR, 'checks.json'), {}) || {},
+      // a killed gate's record is no running gate (until the locks were read once, every record counts)
+      ...(machineCache ? { gateRunning: (check) => isGateAlive(check, new Set(machineCache.gateIds || []), Date.now()) } : {}),
       autoGate: readStateJsonOr(path.join(STATE_DIR, 'auto-gate.json'), {}) || {},
       waits: state.taskWaits || {},
       facts,
@@ -2142,6 +2220,7 @@ workWatch = WRITES_ENABLED ? require('./lib/work-watch').createWorkWatch({
       autoGateOn: autoGateOn(),
       autoGateWhy: autoGateRun ? String(autoGateRun.status().why || '') : '',
       doneTasks: (state.tasks || []).filter((task) => task && task.status === 'Done').map((task) => String(task.id).toUpperCase()),
+      openClicks: openClicksByTask(),
     };
   },
   log: (text) => console.error(text),
@@ -2151,7 +2230,7 @@ const rebuildFresh = async () => { if (building) await building; return rebuild(
 // GET /api/schedule/ready-pass: anything on this computer can ask, so a pass runs at most once in READY_PASS_GAP_MS; a call while one
 // runs, or within that time after it, gets its plan
 const READY_PASS_GAP_MS = 3000;
-const readyPass = lastResult(() => rebuildFresh().then(() => scheduler.current({ fresh: true })), { gapMs: READY_PASS_GAP_MS });
+const readyPass = lastResult(() => rebuildFresh().then(() => scheduler.current({ fresh: true, stamp: true })), { gapMs: READY_PASS_GAP_MS });
 
 const sendJson = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -2211,6 +2290,8 @@ const DRAFT_ID = /^DRAFT-\d{1,6}$/;
 const USER_ACTION_ID = /^[\w.-]{1,64}$/;
 
 const BUSY_ERROR = 'a request for this target is already pending';
+// A «Later» whose request line is written but whose list could not be: the owner clicks again (the list write is the same each time).
+const NOT_APPLIED_ERROR = 'recorded, not applied: click again';
 // Clicks on a decision, user-action or suggestion card carry the card's content fingerprint (`fp`, see cardFingerprint).
 const CARD_FP = /^[0-9a-f]{16}$/;
 const CARD_CHANGED_ERROR = 'card changed';
@@ -2406,26 +2487,35 @@ const ensureDetailsFile = () => {
 };
 
 // Every markdown file in dir whose name is prefix, or starts with "<prefix> ", and whose frontmatter id matches, staying inside dir.
-const findItemFiles = (dir, prefix, id) => {
-  const out = [];
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return out; }
-  let root;
-  try { root = fs.realpathSync(dir); } catch { return out; }
-  for (const name of names) {
-    if (!name.endsWith('.md') || (name !== prefix && !name.toLowerCase().startsWith(`${prefix} `))) continue;
-    let full;
-    try { full = fs.realpathSync(path.join(dir, name)); } catch { continue; }
-    if (!isInFolder(root, full) || !isReadableFile(fs.statSync(full))) continue;
-    let text;
-    try { text = fs.readFileSync(full, 'utf8'); } catch { continue; } // unreadable: the state's warnings say so
-    const meta = parseFrontmatter(text);
-    if (String(meta.id || '').toLowerCase() === id.toLowerCase()) out.push({ full, text, meta });
-  }
-  return out;
+// Read without blocking: one opened drawer looks into every worktree. A file is read again when its time or size changed.
+const itemFileCache = new Map(); // real path -> { stamp, text, meta }
+const ITEM_CACHE_MAX = 2000;
+const ITEM_READS = 8;
+const readItemFile = async (root, file) => {
+  let full, stat;
+  try { full = await fs.promises.realpath(file); stat = await fs.promises.stat(full); } catch { return null; }
+  if (!isInFolder(root, full) || !isReadableFile(stat)) return null;
+  const stamp = `${stat.mtimeMs}|${stat.ctimeMs}|${stat.size}|${stat.ino}`;
+  const cached = itemFileCache.get(full);
+  if (cached && cached.stamp === stamp) return { full, text: cached.text, meta: cached.meta };
+  let text;
+  try { text = await fs.promises.readFile(full, 'utf8'); } catch { return null; } // unreadable: the state's warnings say so
+  const meta = parseFrontmatter(text);
+  if (itemFileCache.size >= ITEM_CACHE_MAX) itemFileCache.clear();
+  itemFileCache.set(full, { stamp, text, meta });
+  return { full, text, meta };
+};
+const findItemFiles = async (dir, prefix, id) => {
+  let names, root;
+  try { names = await fs.promises.readdir(dir); root = await fs.promises.realpath(dir); } catch { return []; }
+  const start = String(prefix).toLowerCase();
+  // "task-12 - Title.md", or a bare "task-12.md" written by hand; a decision's prefix is its whole file name
+  const wanted = names.filter((name) => { const lower = name.toLowerCase(); return lower.endsWith('.md') && (lower === start || lower === `${start}.md` || lower.startsWith(`${start} `)); });
+  const found = await mapLimit(wanted, ITEM_READS, (name) => readItemFile(root, path.join(dir, name)), null);
+  return found.filter((file) => file && String(file.meta.id || '').toLowerCase() === id.toLowerCase());
 };
 
-const findItemFile = (dir, prefix, id) => findItemFiles(dir, prefix, id)[0] || null;
+const findItemFile = async (dir, prefix, id) => (await findItemFiles(dir, prefix, id))[0] || null;
 
 const between = (text, begin, end) => {
   const i = text.indexOf(begin);
@@ -2434,7 +2524,7 @@ const between = (text, begin, end) => {
   return (j < 0 ? text.slice(i + begin.length) : text.slice(i + begin.length, j)).trim();
 };
 
-const parseChecklist = (block) => (block || '').split('\n')
+const parseChecklist = (block) => (block || '').split(/\r?\n/)
   .map((l) => l.match(/^\s*-\s+\[([ xX])\]\s+(?:#\d+\s+)?(.*)$/))
   .filter(Boolean)
   .map((m) => ({ text: m[2].trim(), done: m[1].toLowerCase() === 'x' }));
@@ -2447,7 +2537,9 @@ const parseDod = (body) => {
   return m ? parseChecklist(m[1]) : [];
 };
 
-const stripFrontmatter = (text) => text.replace(/^---\n[\s\S]*?\n---\n?/, '');
+// The body under the front matter, with LF line ends (a file saved with CRLF reads the same). The caller's text is not changed:
+// blobIdOf needs its bytes as they are.
+const stripFrontmatter = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/^---\n[\s\S]*?\n---\n?/, '');
 
 const taskDocOf = (text) => {
   const body = stripFrontmatter(text);
@@ -2479,11 +2571,11 @@ const readTaskLog = (id, merge) => taskLog({
 const readTaskDetails = async (id) => {
   await branchRefs();
   const [main, ...linked] = await listWorktrees();
-  const newest = (dir) => findItemFiles(dir, id.toLowerCase(), id).sort((a, b) => stampOf(b.meta) - stampOf(a.meta))[0] || null;
-  const own = newest(tasksDirOf(main));
-  const completed = newest(COMPLETED_DIR);
-  const away = completed || newest(ARCHIVED_TASKS_DIR);
-  const theirs = linked.map((wt) => ({ wt, file: newest(tasksDirOf(wt)) })).filter(({ file }) => file && file.text !== own?.text);
+  const newest = async (dir) => (await findItemFiles(dir, id.toLowerCase(), id)).sort((a, b) => stampOf(b.meta) - stampOf(a.meta))[0] || null;
+  const own = await newest(tasksDirOf(main));
+  const completed = await newest(COMPLETED_DIR);
+  const away = completed || await newest(ARCHIVED_TASKS_DIR);
+  const theirs = (await mapLimit(linked, ITEM_READS, async (wt) => ({ wt, file: await newest(tasksDirOf(wt)) }), {})).filter(({ file }) => file && file.text !== own?.text);
   const files = await taskBases.filesAt(main.head, theirs.map(({ wt }) => wt.head));
   const copies = theirs.map((copy) => ({ ...copy, blobs: files.get(copy.wt.head)?.get(id) || [] })).filter(({ file, blobs }) => !own || !blobs.includes(blobIdOf(file.text)));
   const olds = await taskBases.readTexts(copies.flatMap(({ blobs }) => blobs.slice(0, 1)));
@@ -2497,7 +2589,7 @@ const readTaskDetails = async (id) => {
   const check = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')))[id] || null;
   const branch = taskBranchNames(id).find((name) => refsCache.tips.has(name)) || '';
   const claimed = claimMerges(await mainMerges(), tasksForClaims(id, created, meta));
-  const merge = taskMergeOf({ id, branch, tip: branch ? refsCache.tips.get(branch) || '' : '', refCommit: taskRefsOf('', meta).refCommit || '', merges: claimed, task: { ...meta, ...(created ? { created_date: created } : {}) } });
+  const merge = taskMergeOf({ id, branch, tip: branch ? refsCache.tips.get(branch) || '' : '', refCommit: taskRefsOf('', meta).refCommit || '', merges: claimed, task: { ...meta, ...(created ? { created_date: created } : {}) }, tipMerged: !!branch && isBranchMerged(branch) });
   return {
     kind: 'task',
     id,
@@ -2519,8 +2611,8 @@ const readTaskDetails = async (id) => {
 // A heading of Backlog.md's decision template with nothing but blank lines up to the next one or the end.
 const EMPTY_DECISION_SECTION = /^##[ \t]+(?:Context|Decision|Consequences)[ \t]*$(?=\s*(?:^##[ \t]|(?![\s\S])))/gim;
 
-const readDecisionDetails = (id) => {
-  const found = findItemFile(DECISION_DIR, decisionFile(BACKLOG_DIR, id) || id, id);
+const readDecisionDetails = async (id) => {
+  const found = await findItemFile(DECISION_DIR, decisionFile(BACKLOG_DIR, id) || id, id);
   if (!found) return null;
   const body = stripFrontmatter(found.text).replace(/^<!-- SECTION:[A-Z_]+:(?:BEGIN|END) -->\n?/gm, ''); // the markers of newer Backlog.md versions are not text
   return { kind: 'decision', id, ...parseFrontmatter(found.text), body: body.replace(EMPTY_DECISION_SECTION, '').trim() };
@@ -2528,9 +2620,9 @@ const readDecisionDetails = (id) => {
 
 // Draft ids are reused after archiving. With asOf (e.g. a feed entry's time), pick the draft that existed then:
 // the newest copy (current or archived) created at or before asOf. Without it, the current draft.
-const readDraftDetails = (id, asOf = '') => {
-  const current = findItemFiles(DRAFTS_DIR, id.toLowerCase(), id).map((f) => ({ ...f, archived: false }));
-  const archivedCopies = findItemFiles(ARCHIVED_DRAFTS_DIR, id.toLowerCase(), id).map((f) => ({ ...f, archived: true }));
+const readDraftDetails = async (id, asOf = '') => {
+  const current = (await findItemFiles(DRAFTS_DIR, id.toLowerCase(), id)).map((f) => ({ ...f, archived: false }));
+  const archivedCopies = (await findItemFiles(ARCHIVED_DRAFTS_DIR, id.toLowerCase(), id)).map((f) => ({ ...f, archived: true }));
   const created = (f) => String(f.meta.created_date || '');
   let found = current[0] || null;
   if (asOf) {
@@ -2574,8 +2666,8 @@ const explainBelongsTo = (extra, item) => {
 const readItemDetails = async (id, asOf = '') => {
   let item = null;
   if (TASK_ID.test(id)) item = await readTaskDetails(id);
-  else if (DRAFT_ID.test(id)) item = readDraftDetails(id, asOf);
-  else if (DECISION_ID.test(id)) item = readDecisionDetails(id);
+  else if (DRAFT_ID.test(id)) item = await readDraftDetails(id, asOf);
+  else if (DECISION_ID.test(id)) item = await readDecisionDetails(id);
   else {
     const step = readUserActions().find((u) => u.id === id);
     if (step) item = { kind: 'user_action', ...step };
@@ -2606,7 +2698,7 @@ const handleItem = async (res, rawId, query = '') => {
 };
 
 // A JSON body from the page or a local tool: refused unless it comes with our origin and the header no other site can send.
-const withJsonBody = (req, res, use) => {
+const withJsonBody = (req, res, use, failCode = 500) => {
   if (!ALLOWED_ORIGINS.has(req.headers.origin) || req.headers['x-agentdesk'] !== '1') return sendJson(res, 403, { error: 'forbidden' });
   // the page's cookie comes with the page; after a server restart its old one is refused and the page asks for the page head again
   if (!tokenMatches(req)) return sendJson(res, 403, { error: 'stale token' });
@@ -2628,7 +2720,11 @@ const withJsonBody = (req, res, use) => {
     if (aborted) return;
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return sendJson(res, 400, { error: 'invalid JSON' }); }
-    use(body);
+    // a handler that rejects still answers: the browser's request hung until its own timeout
+    Promise.resolve().then(() => use(body)).catch((e) => {
+      console.error('request failed', e && e.message);
+      if (!res.headersSent) sendJson(res, failCode, { error: 'internal error' });
+    });
   });
 };
 const handleAction = (req, res) => {
@@ -2671,9 +2767,9 @@ const handleCredit = (req, res, name) => {
   if (!name && req.method === 'GET') return credit.state().then((state) => sendJson(res, 200, state)).catch((e) => { console.error('credit: the state could not be read', (e && e.code) || 'error'); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); });
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
   // from control.js, with the token of local tools: it permits nothing by itself (credit-host.js THE DOOR)
-  if (name === 'restart') return withJsonBody(req, res, async () => sendJson(res, 200, await credit.announce()));
+  if (name === 'restart') return withJsonBody(req, res, async () => sendJson(res, 200, await credit.announce()), 503);
   const proofs = { hasCookie: isSecret(cookieOf(req, PAGE_COOKIE), PAGE_SECRET) };
-  return withJsonBody(req, res, async (body) => { const [code, answer] = await credit.handle(name, body, proofs); sendJson(res, code, answer); });
+  return withJsonBody(req, res, async (body) => { const [code, answer] = await credit.handle(name, body, proofs); sendJson(res, code, answer); }, 503);
 };
 // The clicks behind the clientIds this server took (lib/client-clicks.js); older ones are found by the clientId on their request line.
 const CLIENT_ID = /^[\w-]{8,64}$/;
@@ -2733,6 +2829,9 @@ const runAction = async (action, clientId) => {
   if (error === BLOCK_HELD) await rebuildFresh().catch(() => {}); // block was set in a terminal since the last state: the next /api/state shows it
   if (error) return [400, { error }];
   action = asDeferral(action); // checked above as the click it was
+  // another process may hold the lock of a file this click writes: waited for here, where the page and the hooks still get answers
+  await lockFreed(`${REQUESTS_FILE}.lock`);
+  if (CARD_CLOSING_TYPES[action.type]) await lockFreed(`${USER_ACTIONS_FILE}.lock`);
   if (action.type === READ_ANSWER) {
     const requests = readRequests();
     const note = requests.find((r) => r.type === NOTE_TYPE && r.target === action.target); // the newest one, as in latestNotes
@@ -2759,7 +2858,10 @@ const runAction = async (action, clientId) => {
   let setting = null;
   if (isSettingType(action.type)) {
     try { setting = applySetting(action); }
-    catch (e) { console.error('could not save the setting', e && e.message); return [500, { error: SETTING_ERROR, ...settingFailure(e) }]; }
+    catch (e) {
+      if (e.message === BLOCK_HELD) return [400, { error: BLOCK_HELD }]; // set in a terminal a moment ago
+      console.error('could not save the setting', e && e.message); return [500, { error: SETTING_ERROR, ...settingFailure(e) }];
+    }
     if (!setting.changed) return [200, { ...request, unchanged: true }]; // clicked in a page that was behind: nothing to tell the session
   }
   // Defer/undefer is applied here, so nothing is left for the coordinator; the row is logged as done and the watcher still prints it.
@@ -2767,6 +2869,7 @@ const runAction = async (action, clientId) => {
   // decide / to_decision are settled here too (the backlog write), but stay pending: the coordinator acts on the answer.
   const settlesCard = action.type === 'decide' || action.type === 'to_decision';
   let settled = null;
+  const unvouch = () => { issuedRequests.delete(request.id); persistIssued(); };
   try {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     // written under the requests lock, after one more look at the file: two clicks at once produce one request
@@ -2774,8 +2877,19 @@ const runAction = async (action, clientId) => {
     issuedRequests.set(request.id, issuedCopy(request));
     persistIssued();
     const added = addRequest(REQUESTS_FILE, request, { staleAfterHours: config.requests.staleAfterHours, isOutdated: spentClickCheck() });
-    if (added.busy) { issuedRequests.delete(request.id); setting?.undo(); return [400, { error: BUSY_ERROR }]; }
-    if (action.type === 'defer_decision' && request.comment !== undefined) recordDeferralNote(request, action.fp);
+    if (added.busy) { unvouch(); setting?.undo(); return [400, { error: BUSY_ERROR }]; }
+  } catch (e) {
+    console.error('could not record request', e && e.message);
+    try { unvouch(); } catch { /* logged by persistIssued */ }
+    try { setting?.undo(); } catch (again) { console.error('could not put the setting back', again && again.message); }
+    return [500, { error: 'could not record request' }];
+  }
+  // The request line is written from here on: a step that fails now is logged. A click the server applies itself (a deferral) is then
+  // answered as not applied, so the owner clicks again; any other is answered as recorded: the coordinator acts on its line.
+  if (action.type === 'defer_decision' && request.comment !== undefined) {
+    try { recordDeferralNote(request, action.fp); } catch (e) { console.error('the request is recorded, but applying it here failed', action.type, action.target, e && e.message); }
+  }
+  try {
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
@@ -2788,9 +2902,8 @@ const runAction = async (action, clientId) => {
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);
   } catch (e) {
-    console.error('could not record request', e && e.message);
-    try { setting?.undo(); } catch (again) { console.error('could not put the setting back', again && again.message); }
-    return [500, { error: 'could not record request' }];
+    console.error('the request is recorded, but applying it here failed', action.type, action.target, e && e.message);
+    if (SELF_APPLIED_TYPES.has(action.type)) return [500, { error: NOT_APPLIED_ERROR }];
   }
   if (settlesCard) await settled; // a failed write is logged and retried; the decision is shown closed from the request alone
   // «Done» / «Skip» on a manual step close the card itself at once; the coordinator's later reply only closes the request.
@@ -2833,6 +2946,7 @@ const validArea = (g) => g && g.type === 'FeatureCollection' && Array.isArray(g.
   && ((f.geometry.type === 'Polygon' && validPolygon(f.geometry.coordinates)) || (f.geometry.type === 'MultiPolygon' && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.every(validPolygon))));
 // A save needs the same per-start token as a click: the /map page sets it as the same cookie as the main page.
 const handleAreaSave = (req, res) => {
+  if (!WRITES_ENABLED) return sendJson(res, 403, { error: 'this instance only shows recorded state' });
   if (!ALLOWED_ORIGINS.has(req.headers.origin) || req.headers['x-agentdesk'] !== '1') return sendJson(res, 403, { error: 'forbidden' });
   if (!tokenMatches(req)) return sendJson(res, 403, { error: 'stale token' });
   let size = 0; const chunks = []; let aborted = false;
@@ -2952,12 +3066,31 @@ function handlePicture(req, res, query) {
   res.end(data);
 }
 
+// POST /api/picture/open {picture}: a picture some card lists, opened on this machine in the system's photos app (decision-365).
+// The same proofs as a click (withJsonBody); the text sent is only compared with what the cards store, and the file opened is
+// the real one, checked again under backlog/docs. An SVG is never opened: the page links it to GET /api/picture instead.
+// PICTURE_OPENER: a stand-in program for tests, read once from this server's own start; a request cannot set it.
+const PICTURE_OPENER = path.isAbsolute(process.env.AGENTDESK_PICTURE_OPENER || '') ? process.env.AGENTDESK_PICTURE_OPENER : '';
+const handlePictureOpen = (req, res) => {
+  if (REPLAY) return sendJson(res, 403, { error: 'forbidden' });
+  withJsonBody(req, res, async (body) => {
+    const said = body && typeof body === 'object' ? body.picture : undefined;
+    if (typeof said !== 'string') return sendJson(res, 400, { error: 'picture must be a path' });
+    const file = listedPicture(config, readDetails(), said);
+    if (!file) return sendJson(res, 404, { error: 'not found' });
+    if (!isOpenable(file)) return sendJson(res, 415, { error: 'this picture is not opened on the machine' });
+    if (!await openInViewer(file, { opener: PICTURE_OPENER })) return sendJson(res, 500, { error: 'could not open' });
+    sendJson(res, 200, { ok: true });
+  });
+};
+
 function sendPage(res, file, csp = '') {
   fs.readFile(file, (err, buf) => {
     if (err) return sendJson(res, 500, { error: 'page unavailable' });
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': PAGE_COOKIES, ...(csp ? { 'Content-Security-Policy': csp } : {}) });
+    // read before any header is written: a missing dictionary is a 500, not a second writeHead that ends the server
     let dictionary = '';
     try { dictionary = fs.readFileSync(I18N_FILE, 'utf8'); } catch { return sendJson(res, 500, { error: 'page unavailable' }); }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': PAGE_COOKIES, ...(csp ? { 'Content-Security-Policy': csp } : {}) });
     res.end(fillPage(buf, dictionary));
   });
 }
@@ -2993,8 +3126,14 @@ const route = (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
     return handleAction(req, res);
   }
+  if (pathname === '/api/picture/open') {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    return handlePictureOpen(req, res);
+  }
   if (pathname === '/api/credit' || pathname.startsWith('/api/credit/')) return handleCredit(req, res, pathname.slice('/api/credit/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
+  // another site can start these from the owner's browser, over and over, and many of them rebuild or run a pass; the browser says so
+  if (pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') return sendJson(res, 403, { error: 'forbidden' });
   if (pathname === '/api/picture') return handlePicture(req, res, query);
   if (pathname === '/api/requests/issued') return handleIssued(res, query);
   if (pathname.startsWith('/api/item/')) return handleItem(res, pathname.slice('/api/item/'.length), query).catch(() => sendJson(res, 500, { error: 'internal error' }));
@@ -3064,6 +3203,8 @@ const serve = () => http.createServer((req, res) => {
   // file that exists, but cannot create it. Only made, never locked: a probe would take the lock for a moment and make a gate's poll miss.
   // Only in an AgentDesk folder that is there already: the start writes no ~/.agentdesk of its own.
   require('./lib/machine-lock').ensureFile();
+  // the project's gate counter starts at 0 today when it has not started yet (lib/gate-tally.js); a replay or a reader writes nothing
+  if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader) try { startGateTally(STATE_DIR); } catch (e) { console.error('gate counter start failed', e && e.message); }
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();

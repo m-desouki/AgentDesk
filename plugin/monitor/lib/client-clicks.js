@@ -15,7 +15,9 @@ const createClientClicks = ({ lookup = () => null, max = 500 } = {}) => {
     clicks.set(clientId, new Promise((resolve) => { finish = resolve; }));
     if (clicks.size > max) clicks.delete(clicks.keys().next().value);
     let result;
-    try { result = await run(); } catch { result = [500, { error: 'internal error' }]; }
+    try { result = await run(); } catch { result = null; }
+    // anything else than [status, body] too: the click must end, or every retry waits for it for ever
+    if (!Array.isArray(result)) result = [500, { error: 'internal error' }];
     const ok = result[0] === 200;
     if (!ok) clicks.delete(clientId); // a refused click may be sent again and checked again
     finish(ok ? result[1] : null);

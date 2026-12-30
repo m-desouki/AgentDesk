@@ -196,3 +196,21 @@ test('agent: a task id written in lowercase (task-12) is recorded as TASK-12', (
   assert.equal(out.status, 0, out.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8'))['exec-lower'].task, 'TASK-12');
 });
+
+// A Ctrl-C of a terminal goes to the whole process group: here the group of a wrapper whose input counts as a terminal gets it
+test('TASK-676 P3-F20: a signal from a terminal reaches the command once', { skip: process.platform === 'win32' && 'no process groups', timeout: 30000 }, async () => {
+  const dir = tmpDir();
+  fs.mkdirSync(path.join(dir, 'cli'));
+  fs.mkdirSync(path.join(dir, 'monitor'));
+  fs.copyFileSync(CLI_FILE, path.join(dir, 'cli', 'agentdesk.js'));
+  fs.symlinkSync(path.join(PLUGIN_DIR, 'monitor', 'lib'), path.join(dir, 'monitor', 'lib'));
+  const heard = path.join(dir, 'heard');
+  fs.writeFileSync(path.join(dir, 'monitor', 'usage.js'), `const fs = require('fs'); let timer = null; process.on('SIGINT', () => { fs.appendFileSync(${JSON.stringify(heard)}, 'x'); timer = timer || setTimeout(() => process.exit(0), 700); }); setInterval(() => {}, 1000); process.stdout.write('up\\n');`);
+  const stub = path.join(dir, 'tty.js');
+  fs.writeFileSync(stub, "Object.defineProperty(process.stdin, 'isTTY', { value: true });");
+  const child = spawn(process.execPath, ['-r', stub, path.join(dir, 'cli', 'agentdesk.js'), 'usage'], { detached: true, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  await new Promise((resolve) => { child.stdout.once('data', resolve); });
+  process.kill(-child.pid, 'SIGINT');
+  await new Promise((resolve) => { child.on('exit', resolve); });
+  assert.equal(fs.readFileSync(heard, 'utf8'), 'x');
+});

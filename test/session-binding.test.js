@@ -194,6 +194,10 @@ test('the janitor of the session\'s folder keeps everything while an agent recor
   assert.match(held(folder), /cannot be read/);
   fs.rmSync(target.root, { recursive: true, force: true });
   assert.match(held(folder), /cannot be read/, 'a monitor that is gone means keep');
+  const kept = fs.readFileSync(record, 'utf8');
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(kept), at: '' }));
+  assert.match(held(folder), /cannot be read/, 'a record with no time counts too');
+  fs.writeFileSync(record, kept);
   assert.equal(held(folder, days(8)), '', 'but not for ever');
   binding.noteProcess(process.pid, BOUND, env, { create: true });
   assert.match(held(folder, days(8)), /cannot be read/, 'the session is still running');

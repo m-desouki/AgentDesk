@@ -167,6 +167,24 @@ for (const [name, [steps, deployState, today, waiting]] of Object.entries(AFTER_
   });
 }
 
+test('«deployed today» counts a merge made before the earlier deploy was recorded, when only today\'s deploy holds it', async (t) => {
+  const project = await newProject({ [fileOf(5)]: taskFile(5, 'Done') });
+  const { root } = project;
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const yesterdayAt = (hour) => new Date(midnight.getTime() - (24 - hour) * 3600000).toISOString();
+  const before = git(root, 'rev-parse', 'HEAD');
+  checkout(root, '-b', 'my-work'); commit(root, 'the work');
+  process.env.GIT_COMMITTER_DATE = yesterdayAt(10);
+  try { mergeByHand(root, 'my-work', 'Merge TASK-5: a page'); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  // yesterday 11:00 an older commit (from before the merge) went live; today the merge did
+  const deploy = { deployedAt: new Date().toISOString(), commit: git(root, 'rev-parse', 'HEAD'), history: [{ deployedAt: yesterdayAt(11), commit: before }] };
+  fs.writeFileSync(path.join(project.stateDir, 'deploy.json'), JSON.stringify(deploy));
+  await readTasks(t, project);
+  const state = await (await fetch(`http://127.0.0.1:${project.port}/api/state`)).json();
+  assert.deepEqual(state.today.deployedTasks, ['TASK-5']);
+});
+
 test('work that was reverted and came back with a new merge counts when the task names that merge, not when it names the old one', async (t) => {
   const project = await newProject({ [fileOf(5)]: taskFile(5, 'To Do'), [fileOf(6)]: taskFile(6, 'To Do') });
   const { root } = project;
@@ -307,4 +325,12 @@ test('a revert undoes a commit until it is itself reverted; a short hash counts,
   assert.equal(undoneBy(entry('b', `x\n\nThis reverts commit ${'a'.repeat(7)} (x, 2026-11-20).`))(sha('a')), true);
   assert.equal(undoneBy(entry('b', `x\n\nBefore this, "This reverts commit ${sha('a')}" was wrong`))(sha('a')), false);
   assert.equal(undoneBy('')(sha('a')), false);
+});
+
+// TASK-676 (audit P4-F16): a local branch whose name ends in /main is a branch like any other
+test('only main and a remote\'s main count as main in a fast-forward', () => {
+  const tip = 'a'.repeat(40);
+  const put = (source) => isPutOnTip({ reflog: `${tip}\x1fmerge ${source}: Fast-forward`, branch: 'task-1', tip, main: 'main' });
+  for (const source of ['main', 'refs/heads/main', 'origin/main', 'upstream/main', 'refs/remotes/origin/main']) assert.equal(put(source), true, source);
+  assert.equal(put('team/main'), false);
 });

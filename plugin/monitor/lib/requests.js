@@ -32,6 +32,8 @@ const readText = (file) => { try { return readStateText(file); } catch (e) { if 
 //                         words corrects the answer. `forCard` says it was written by a version that shows it: only such an answer is
 //                         new to the owner (lib/note-answers.js)
 //   asks                  on a note's answer: it is a question to the owner, so the card waits on them again (lib/owner-wait.js)
+//   done after the monitor's done   a click the server closed by itself (by "monitor", lib/finished-clicks.js) takes the coordinator's
+//                         own words once: its message replaces the generated one (TASK-664). Any later close is refused as above
 const closeRequest = (file, { id, status, message = '', by = '', asks = false }, now = new Date()) => withRequestsLock(file, () => {
   if (!CLOSING_STATUSES.includes(status)) throw new RequestError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
   const current = latestRequests(readText(file)).find((row) => row.id === id && row.type);
@@ -39,13 +41,15 @@ const closeRequest = (file, { id, status, message = '', by = '', asks = false },
   const isNoteAnswer = current.type === NOTE_TYPE && status !== 'picked';
   if (isNoteAnswer && !message.trim()) throw new RequestError(`request ${id} is a note of the owner: close it with "message", the answer in your own words. The owner reads it on the card`);
   const isCorrection = isNoteAnswer && ['done', 'rejected'].includes(current.status) && (String(current.message || '').trim() !== message.trim() || (current.asks === true) !== asks);
-  if (CLOSED_STATUSES.includes(current.status) && !isCorrection) {
+  const replacesGenerated = current.status === 'done' && current.by === 'monitor' && status === 'done' && by !== 'monitor' && Boolean(message.trim());
+  if (CLOSED_STATUSES.includes(current.status) && !isCorrection && !replacesGenerated) {
     if (current.status === status) return { appended: false, status, note: `request ${id} was already ${status}` };
     throw new RequestError(`request ${id} is already ${current.status}${current.status === 'superseded' ? ' (the owner clicked again; answer the newer request)' : ''}; it cannot become ${status}`);
   }
   if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${named(current.by)}` : ''} at ${named(current.at || '?')}; do not start it again`);
   appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}), ...(isNoteAnswer ? { forCard: true, asks } : {}) });
-  return { appended: true, status, note: isCorrection ? `the answer to note ${id} was replaced; the owner sees it as new` : `request ${id} marked ${status}` };
+  const note = isCorrection ? `the answer to note ${id} was replaced; the owner sees it as new` : replacesGenerated ? `request ${id} was closed by the monitor; your message replaces its generated one` : `request ${id} marked ${status}`;
+  return { appended: true, status, note };
 });
 
 // What the coordinator is told after it closes a request as done. An answered card leaves the page, and what it started but

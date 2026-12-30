@@ -1,8 +1,10 @@
 // The button watcher's side of the wake on changes in the running work (lib/work-events.js, lib/work-watch.js, TASK-637). The server
 // appends each change to <state>/work-events.jsonl; the watcher sees the file grow (a stat per look, no read) and asks the server for
 // the events after its cursor (/api/work/events). It prints the server's copies only, so a line another process appends is never
-// printed. Its cursor and its last wakes are kept in <state>/work-told.json = { seq, wakes: [ISO] }: events made while no watcher ran
-// (the coordinator was mid-turn) are printed by the next one, which then ends at once.
+// printed. Its cursor and its last wakes are kept in <state>/work-told.json = { seq, epoch, wakes: [ISO] }: events made while no watcher ran
+// (the coordinator was mid-turn) are printed by the next one, which then ends at once. A server whose state was lost numbers its events
+// from 0 again, under another epoch: the cursor starts again too. A streaming watcher (saveEach) saves the cursor after each batch it
+// prints, a --once one at its end.
 //   WORK <kind> <text>            a change that asks for a look: it ends a --once wait (after WORK_SETTLE_MS, so one wake carries a batch end
 //                                 and what it freed)
 //   WORK info <kind> <text>       a change that needs nothing (a start of your own work, an agent of yours that ended): printed, never ends a wait
@@ -11,9 +13,9 @@
 //   WORK folded <text>            more than workWake.maxPerHour wakes in the last hour: only urgent kinds still end a wait
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
 const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
+const { getAnswer } = require('./http-answer');
 
 const TOLD_FILE = 'work-told.json';
 const EVENTS_FILE = 'work-events.jsonl';
@@ -22,22 +24,13 @@ const ASK_AGAIN_MS = 30 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const KIND = /^[a-z-]{2,20}$/;
 
-const askEvents = (port, after, { fresh = false, timeoutMs = ASK_TIMEOUT_MS } = {}) => new Promise((resolve) => {
-  const request = http.get({ host: '127.0.0.1', port, path: `/api/work/events?after=${after}${fresh ? '&fresh=1' : ''}`, timeout: timeoutMs, headers: { Host: `127.0.0.1:${port}` } }, (response) => {
-    let body = '';
-    response.on('data', (chunk) => { body += chunk; });
-    response.on('end', () => {
-      try {
-        const answer = JSON.parse(body);
-        resolve(response.statusCode === 200 && Array.isArray(answer.events) ? answer : null);
-      } catch { resolve(null); }
-    });
-  });
-  const deadline = setTimeout(() => { request.destroy(); resolve(null); }, timeoutMs + 500);
-  request.on('close', () => clearTimeout(deadline));
-  request.on('timeout', () => { request.destroy(); resolve(null); });
-  request.on('error', () => resolve(null));
-});
+const askEvents = (port, after, { fresh = false, timeoutMs = ASK_TIMEOUT_MS } = {}) => getAnswer(
+  { host: '127.0.0.1', port, path: `/api/work/events?after=${after}${fresh ? '&fresh=1' : ''}`, timeout: timeoutMs, headers: { Host: `127.0.0.1:${port}` } },
+  { deadlineMs: timeoutMs + 500 },
+).then(({ status, body }) => {
+  const answer = JSON.parse(body);
+  return status === 200 && Array.isArray(answer.events) ? answer : null;
+}).catch(() => null);
 
 // One line for an event: fixed words, then the server's text (already one cleaned line).
 const lineOf = (event, { folded = false } = {}) => {
@@ -48,7 +41,7 @@ const lineOf = (event, { folded = false } = {}) => {
   return `WORK ${kind} ${text}`;
 };
 
-// opts: { stateDir, port, enabled, maxPerHour, since (ms: print only events after this when there is no cursor yet), print, ask, now }
+// opts: { stateDir, port, enabled, saveEach, maxPerHour, since (ms: print only events after this when there is no cursor yet), print, ask, now }
 const createWorkTail = (opts) => {
   const print = opts.print || ((line) => console.log(line));
   const ask = opts.ask || askEvents;
@@ -57,6 +50,9 @@ const createWorkTail = (opts) => {
   const eventsFile = path.join(opts.stateDir, EVENTS_FILE);
   const told = readStateJsonOr(toldFile, null) || {};
   let cursor = Number.isInteger(told.seq) ? told.seq : null;
+  let epoch = typeof told.epoch === 'string' ? told.epoch : '';
+  let restarted = false; // the numbering started again and the file still holds the old cursor
+  let saved = `${epoch}:${cursor}`;
   let size = -1;
   let askedAt = 0;
   let printed = 0;
@@ -66,6 +62,18 @@ const createWorkTail = (opts) => {
 
   const wakesInHour = () => (Array.isArray(told.wakes) ? told.wakes : []).filter((at) => now() - Date.parse(at) < HOUR_MS).length;
   const isCapped = () => wakesInHour() >= (opts.maxPerHour || 12);
+
+  const save = ({ wake = false } = {}) => {
+    try {
+      updateJson(toldFile, (stored) => {
+        const wakes = (Array.isArray(stored.wakes) ? stored.wakes : []).filter((at) => now() - Date.parse(at) < HOUR_MS);
+        const isSameNumbering = !restarted && (!stored.epoch || stored.epoch === epoch);
+        return { seq: isSameNumbering ? Math.max(Number(stored.seq) || 0, cursor ?? 0) : cursor ?? 0, ...(epoch ? { epoch } : {}), wakes: wake ? [...wakes, new Date(now()).toISOString()] : wakes };
+      }, {}, { onCorrupt: 'reset' });
+      restarted = false;
+      saved = `${epoch}:${cursor}`;
+    } catch { /* the state folder is unwritable for a moment: the next watcher prints these again */ }
+  };
 
   const take = (answer) => {
     if (!answer) return;
@@ -84,6 +92,23 @@ const createWorkTail = (opts) => {
       if (event.act && !event.settled && !capped) act.push(event);
       cursor = event.seq;
     }
+    if (answer.epoch) epoch = answer.epoch;
+    if (opts.saveEach && cursor !== null && `${epoch}:${cursor}` !== saved) save();
+  };
+
+  // The server's numbering started again (its work-state.json was lost): the cursor belongs to the old one, and would hide every new event.
+  const isRestarted = (answer) => cursor !== null && ((Boolean(epoch && answer.epoch) && answer.epoch !== epoch) || answer.seq < cursor);
+  const pull = async (options) => {
+    let answer = await ask(opts.port, cursor ?? 0, options);
+    if (!answer || answer.off || answer.notYet) return;
+    if (isRestarted(answer)) {
+      print('WORK info change the monitor numbers its work changes from the start again (its saved work state was lost)');
+      cursor = 0;
+      epoch = answer.epoch || '';
+      restarted = true;
+      answer = await ask(opts.port, cursor, options);
+    }
+    take(answer);
   };
 
   // A look: asks the server only when the event file grew (or now and then, for settled marks and a missed growth).
@@ -93,7 +118,7 @@ const createWorkTail = (opts) => {
     try { const stat = fs.statSync(eventsFile, { throwIfNoEntry: false }); const next = stat ? stat.size : 0; grown = next !== size; size = next; } catch { grown = false; }
     if (!force && !grown && now() - askedAt < ASK_AGAIN_MS) return act.length;
     askedAt = now();
-    take(await ask(opts.port, cursor ?? 0));
+    await pull();
     return act.length;
   };
   const hasAct = () => act.length > 0;
@@ -101,15 +126,9 @@ const createWorkTail = (opts) => {
   // The end of a --once wait: what is there now, the line of what is true now, the cursor (and the wake, when work ended it).
   const finish = async ({ wokeByWork = false } = {}) => {
     if (!opts.enabled) return;
-    const answer = await ask(opts.port, cursor ?? 0, { fresh: true });
-    take(answer);
+    await pull({ fresh: true });
     if (printed) print(`WORK now ${String(lastNow || 'the monitor did not answer').replace(/[\r\n]+/g, ' ')}`);
-    try {
-      updateJson(toldFile, (stored) => {
-        const wakes = (Array.isArray(stored.wakes) ? stored.wakes : []).filter((at) => now() - Date.parse(at) < HOUR_MS);
-        return { seq: Math.max(Number(stored.seq) || 0, cursor ?? 0), wakes: wokeByWork ? [...wakes, new Date(now()).toISOString()] : wakes };
-      }, {}, { onCorrupt: 'reset' });
-    } catch { /* the state folder is unwritable for a moment: the next watcher prints these again */ }
+    save({ wake: wokeByWork });
   };
   return { look, hasAct, finish, printedCount: () => printed };
 };

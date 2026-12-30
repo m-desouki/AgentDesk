@@ -206,7 +206,7 @@ test('the hook answers deny, and lets through what it does not refuse or cannot 
 
 test('hooks.json starts the branch guard for Bash', () => {
   const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8'));
-  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" branch; exit 0$/.test(hook.hooks[0].command));
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" pre; exit 0$/.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the branch guard');
   const project = projectOn('main');
   const viaShell = (command) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: eventOf(project, command), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root }) });
@@ -215,4 +215,36 @@ test('hooks.json starts the branch guard for Bash', () => {
   assert.equal(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision, 'deny');
   const ordinary = viaShell('npm test');
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});
+
+test('TASK-642 A6-3: a shortened --no-verify (git takes any unique start of it) is refused too', () => {
+  const project = makeProject({ withGit: true });
+  refused(project, ['git commit --no-verif -m x', 'git commit --no-ver -m x', 'git push --no-v origin task-1', 'git merge --no-veri x']);
+  allowed(project, ['git commit --no-edit -m x', 'git commit -m "a --no-verif b"', 'git commit --no -m x']);
+});
+
+test('TASK-676 P3-F2, F3, F4: a config with a BOM, a push target that is another substitution, and a message that begins with -n', () => {
+  const project = projectOn('task-1');
+  const file = path.join(project.root, '.claude', 'monitor.json');
+  fs.writeFileSync(file, `\uFEFF${JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), protectedBranches: ['release'] })}`);
+  refused(project, ['git push origin release']);
+  refused(projectOn('task-1'), []);
+  for (const command of ['git push origin "HEAD:$(cat .target)"; git branch --show-current', 'git push origin HEAD:$(cat .target) && git rev-parse --abbrev-ref HEAD', 'git push origin "$(git branch --show-current || echo main)"',
+    'git push origin "$(git branch --show-current >/dev/null; echo main)"', 'git push origin "$(git branch --show-current 2>/dev/null || echo main)"',
+    'git push origin "HEAD:$(git rev-parse --abbrev-ref HEAD >/dev/null && echo main)"']) {
+    assert.match(refusal(command, projectOn('task-1').root), /only the shell knows/, command);
+  }
+  allowed(projectOn('task-1'), ['git push origin "$(git branch --show-current 2>/dev/null)"', 'git push origin $(git branch --show-current 2>/dev/null)', 'git push origin "HEAD:$(git -C . branch --show-current)"']);
+  allowed(projectOn('task-1'), ['git commit -m "-n flag removed"', 'git commit -m -nope', 'git commit -am "-n"', 'git commit --message "--no-verify"', 'git commit -F -n.txt']);
+  refused(projectOn('task-1'), ['git commit -m x -n', 'git commit -nm x', 'git commit -m "-n" --no-verify']);
+});
+
+test('TASK-676: a branch only a backtick or a substitution names is refused, in a push and in update-ref', () => {
+  const root = projectOn('task-1').root;
+  for (const command of ['git push origin `git branch --show-current`', 'git push origin "`cat .target`"', 'git push origin HEAD:`cat .target`',
+    'git update-ref refs/heads/$(cat .target) x', 'git update-ref "refs/heads/`cat .target`" x', 'git update-ref -d $REF', 'git update-ref refs/$(cat .target) x']) {
+    assert.match(refusal(command, root), /only the shell knows/, command);
+  }
+  allowed(projectOn('task-1'), ['git update-ref refs/tags/v$(cat .v) x', 'git update-ref refs/heads/$(git branch --show-current) x', 'git commit -m "`date`"']);
+  refused(projectOn('main'), ['git update-ref refs/heads/$(git branch --show-current) x']);
 });

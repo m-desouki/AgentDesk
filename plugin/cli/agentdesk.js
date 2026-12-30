@@ -59,8 +59,11 @@ if (!command) {
   process.exit(0);
 }
 
-const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit' });
-for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { try { child.kill(signal); } catch { /* already gone */ } });
+const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit', windowsHide: true });
+// A Ctrl-C or a closed terminal reaches the whole process group, so the child has it already: a copy would make it stop twice. The handler
+// stays all the same, so that this process does not end before the child. Without a terminal, and for SIGTERM, the signal is handed on.
+const fromTerminal = (signal) => signal !== 'SIGTERM' && process.stdin.isTTY;
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { if (fromTerminal(signal)) return; try { child.kill(signal); } catch { /* already gone */ } });
 child.on('error', (e) => { console.error(`agentdesk: could not start ${command.script}: ${e.message}`); process.exit(1); });
 child.on('close', (status, signal) => {
   if (signal) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }

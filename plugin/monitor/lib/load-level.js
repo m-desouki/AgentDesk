@@ -14,6 +14,9 @@ const DANGER_PER_CORE = 3;
 const ENTER_MS = 60 * 1000;
 const LEAVE_MS = 2 * 60 * 1000;
 const LEAVE_FACTOR = 0.8;
+// Two readings further apart than this (the server samples every 5 s) mean the machine slept, or the server was held up: that time is
+// not time in (or out of) danger. The load average is not updated asleep, so the first reading after a wake says nothing new.
+const SLEEP_GAP_MS = 30 * 1000;
 const LEVELS = ['safe', 'high', 'danger'];
 
 const coreCount = () => {
@@ -38,14 +41,23 @@ const levelOf = (one, limits) => {
 
 // The danger state over time. step({ one, at, limits }) -> { level, danger, since, change }: level is what every reader shows (a reading
 // above 3n that has not lasted ENTER_MS yet shows as high), danger the state, since when it started (ms), change 'enter' | 'leave' | ''.
-const createTracker = ({ enterMs = ENTER_MS, leaveMs = LEAVE_MS, leaveFactor = LEAVE_FACTOR } = {}) => {
+// A gap over SLEEP_GAP_MS moves since, aboveSince and belowSince forward by the gap (TASK-672, audit P4-F9).
+const createTracker = ({ enterMs = ENTER_MS, leaveMs = LEAVE_MS, leaveFactor = LEAVE_FACTOR, sleepGapMs = SLEEP_GAP_MS } = {}) => {
   let danger = false;
   let since = null;
   let aboveSince = null;
   let belowSince = null;
+  let lastAt = null;
   const step = ({ one, at, limits }) => {
     const load = Number(one) || 0;
     let change = '';
+    const gap = lastAt === null ? 0 : at - lastAt;
+    lastAt = at;
+    if (gap > sleepGapMs) {
+      if (since !== null) since += gap;
+      if (aboveSince !== null) aboveSince += gap;
+      if (belowSince !== null) belowSince += gap;
+    }
     if (!danger) {
       aboveSince = load > limits.danger ? (aboveSince ?? at) : null;
       if (aboveSince !== null && at - aboveSince >= enterMs) { danger = true; since = at; belowSince = null; change = 'enter'; }
@@ -62,4 +74,4 @@ const createTracker = ({ enterMs = ENTER_MS, leaveMs = LEAVE_MS, leaveFactor = L
 // Half the cores for a test run (at least 1): `node --test --test-concurrency=<this>`.
 const testConcurrency = (cores = coreCount()) => Math.max(1, Math.floor((Number(cores) || 1) / 2));
 
-module.exports = { coreCount, limitsOf, levelOf, createTracker, testConcurrency, LEVELS, ENTER_MS, LEAVE_MS, LEAVE_FACTOR, DANGER_PER_CORE };
+module.exports = { coreCount, limitsOf, levelOf, createTracker, testConcurrency, LEVELS, ENTER_MS, LEAVE_MS, LEAVE_FACTOR, DANGER_PER_CORE, SLEEP_GAP_MS };

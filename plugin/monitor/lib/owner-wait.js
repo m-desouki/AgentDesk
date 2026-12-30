@@ -85,7 +85,7 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
 const suggestionSettled = (suggestion, request, { now = Date.now(), staleAfterMs }) => {
   if (!settledByOwner(request, { now, staleAfterMs })) return false;
   const draftedAt = timeOf(suggestion.created_date);
-  const clickedAt = Date.parse(request.createdAt || 0);
+  const clickedAt = Date.parse(request.createdAt || '');
   return Number.isNaN(draftedAt) || Number.isNaN(clickedAt) || clickedAt >= draftedAt;
 };
 

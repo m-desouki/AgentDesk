@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, execFile } = require('node:child_process');
-const { createShipped } = require('../plugin/monitor/lib/shipped');
+const { createShipped, readReleases } = require('../plugin/monitor/lib/shipped');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shipped-'));
 test.after(() => { if (!process.env.AGENTDESK_KEEP_TEMP) fs.rmSync(root, { recursive: true, force: true }); });
@@ -187,6 +187,27 @@ test('a tag that is not on main is no release', async () => {
   r.git('tag', 'not-a-version');
   r.git('checkout', '-q', 'main');
   assert.deepEqual((await read(r)).releases.map((x) => x.name), ['v0.1.0']);
+});
+
+test('a release made as one squashed commit off main: its tag counts, lightweight or annotated, for the page and for a wait', async () => {
+  const r = repo();
+  const base = r.git('rev-parse', 'HEAD');
+  r.commit('work');
+  // the same content as main's tip, in one commit of its own on the old base: what a public release branch holds
+  const squashed = r.git('commit-tree', '-p', base, '-m', 'Release', 'HEAD^{tree}');
+  r.git('tag', 'v1.0.0', squashed);
+  r.git('tag', '-a', '-m', 'annotated', 'v1.0.1', squashed);
+  r.git('checkout', '-q', '-b', 'foreign', base);
+  const foreign = r.commit('never-on-main');
+  r.git('tag', 'v2.0.0', foreign);
+  r.git('tag', '-a', '-m', 'annotated', 'v2.0.1', foreign);
+  r.git('tag', 'v3.0.0', 'main^{tree}'); // a tag on a tree, no commit: no release
+  r.git('checkout', '-q', 'main');
+  r.commit('later'); // main went on: the released tree is in its history, not at its tip
+  const names = (releases) => releases.map((x) => x.name).sort();
+  assert.deepEqual(names((await read(r)).releases), ['v1.0.0', 'v1.0.1']);
+  assert.deepEqual(names(await readReleases({ run: r.run })), ['v1.0.0', 'v1.0.1']);
+  await assert.rejects(readReleases({ run: r.run, main: 'nowhere' }), /git failed/);
 });
 
 test('kept until a branch or tag moves; a failing or slow git keeps the old answer; git gets no argument it could read as an option', async () => {

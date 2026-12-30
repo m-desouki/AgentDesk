@@ -110,6 +110,32 @@ test('text that only mentions a kill is not a kill: quotes, here-documents, comm
   blocked('true && { killall node; }');
 });
 
+// TASK-672 (audit P3-F14): a here-document a shell runs is the script, not data.
+test('a here-document that a shell runs is read as commands; one that is written to a file stays data', () => {
+  blocked("bash <<'EOF'\npkill -f chrome\nEOF");
+  blocked('sh -s <<EOF\nkillall node\nEOF');
+  blocked("zsh <<-'X'\n\tkill 104\n\tX");
+  blocked("cat <<'EOF' | bash\npkill chrome\nEOF");
+  blocked("sudo bash <<'EOF'\npkill chrome\nEOF");
+  allowed("cat > run.sh <<'EOF'\npkill -f chrome\nEOF");
+  allowed("bash <<'EOF'\necho fine\nEOF\necho done");
+  allowed("git commit -F - <<'EOF'\nnever pkill chrome\nEOF");
+});
+
+// TASK-672 (audit P3-F15): a wrapper's own options hid the kill (`sudo -n pkill` took -n for the tool).
+test('the options of sudo, env, nice, command and exec do not hide the kill after them', () => {
+  blocked('sudo -n pkill -f chrome');
+  blocked('sudo -u me killall node');
+  blocked('env -u DEBUG killall node');
+  blocked('env -i PATH=/bin pkill chrome');
+  blocked('nice -n 5 pkill node');
+  blocked('command -p kill -9 100');
+  blocked('exec -a x pkill chrome');
+  blocked('sudo -- pkill chrome');
+  allowed('command -v pkill');
+  allowed('sudo -n kill 300');
+});
+
 test('without a process list (ps not allowed) the generic names are still refused, and nothing else is', () => {
   assert.notDeepEqual(verdict('pkill -f chrome', []), []);
   assert.deepEqual(verdict('pkill -f qa-fixture-server.js', []), []);
@@ -189,7 +215,7 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   const project = makeProject();
   const running = await startGate(project);
   t.after(running.stop);
-  const viaShell = (command, env = {}) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
+  const viaShell = (command, env = {}, cwd = project.root) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
   const refused = viaShell('pkill -f "chrome" && echo \'it\\\'s done\'');
   assert.equal(refused.status, 0, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
@@ -199,7 +225,8 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   // a plugin root with only the shell filter would make node fail loudly: an ordinary command never gets that far
   const filterOnly = filterOnlyRoot(t);
   assert.match(JSON.parse(viaShell('pkill -f chrome', { CLAUDE_PLUGIN_ROOT: filterOnly }).stdout).hookSpecificOutput.permissionDecisionReason, /could not check this command/);
-  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnly });
+  // no word of any check of the entry (`npm` is one of the push guard's; a temp folder in the event, the temp warning's)
+  const ordinary = viaShell('ls -la', { CLAUDE_PLUGIN_ROOT: filterOnly }, '/project');
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 

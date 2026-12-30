@@ -8,7 +8,8 @@
 # (~/.agentdesk/settings): warn (the default) only writes a warning; block refuses (exit 1); off does nothing. Without node the setting
 # cannot be read, so the push goes on with a note.
 [ -n "$CLAUDE_CODE_SESSION_ID" ] || exit 0
-# git push --dry-run (-n, -un …) runs this hook too, and publishes nothing: the words of git push itself are read below. A command
+# git push --dry-run (-n, -un …) runs this hook too, and publishes nothing: only the flags of git push itself, after `push`, are read
+# below (lib/push-approval.js isDryRunPush). A command
 # sandbox may hide that process: with no words this hook never refuses, it only warns.
 PUSH_WORDS=$(ps -o args= -p "$PPID" 2>/dev/null)
 CONFIG_FILE=''
@@ -36,7 +37,7 @@ const ZERO = /^0+$/;
 let mode = "warn";
 try {
   if (approval.isLocalRemote(url || remote)) process.exit(0);
-  if (/(?:^|\s)(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)/.test(pushWords || "")) process.exit(0);
+  if (approval.isDryRunPush(pushWords)) process.exit(0);
   const root = path.dirname(path.dirname(configFile));
   const home = approval.homeFor(process.env, root);
   mode = approval.modeIn(home, root);
@@ -52,7 +53,8 @@ try {
   const entry = approval.lastPrompt(home, session);
   if (approval.approves(entry, "push")) process.exit(0);
   const why = !entry ? "no message of the owner is on record for this session" : !entry.owner ? "the last message of this turn was not typed by the owner" : "the owner\u0027s last message does not name a push";
-  const what = `git push to ${remote} (${[...targets].join(", ")})`;
+  // a password or token in a remote URL (any userinfo) is not written or shown
+  const what = `git push to ${String(remote).replace(/(:\/\/)[^\/@\s]*@/, "$1***@")} (${[...targets].join(", ")})`;
   try {
     let stateDir = ".monitor/state";
     try { const raw = JSON.parse(fs.readFileSync(configFile, "utf8").replace(/^\uFEFF/, "")); if (raw && typeof raw.stateDir === "string") stateDir = raw.stateDir; } catch { /* the default */ }

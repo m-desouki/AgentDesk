@@ -24,8 +24,8 @@ const main = () => {
     config = loadConfigIfPresent({ cwd: process.cwd(), env: process.env, forHook: true, ignoreBinding: true });
     if (config && config.usage.enabled) recordUsage(config, answers, { version: versionOf(process.env) });
   } catch (error) {
-    if (isBrokenConfig(error)) return; // the start of the session says it (record-agent.js)
-    if (config) logFailure(config, error);
+    // a broken config: not written, so the module keeps the counts; the start of the session says it (record-agent.js)
+    if (config && !isBrokenConfig(error)) logFailure(config, error);
     process.exitCode = 1;
   }
 };

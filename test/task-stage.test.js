@@ -34,6 +34,17 @@ test('stage: executor and reviewer runs move the task, a stopped or failed run s
   assert.equal(stageFromRuns([]), null);
 });
 
+// TASK-653: the auto gate marks a build that only merged main into the reviewed branch
+test('stage: a build marked as a merge of main only leaves the task at its gate, until it is resumed or fails', () => {
+  const after = (extra, status = 'done') => stepAndState([run('executor', 'done', 90, 80), run('reviewer', 'done', 70, 60, { verdict: 'pass' }), run('executor', status, 50, 40, extra)]);
+  assert.deepEqual(after({}), [1, 'wait', true]);
+  assert.deepEqual(after({ mainMergeOnly: at(39) }), [2, 'wait', false]);
+  assert.deepEqual(after({ mainMergeOnly: true }), [2, 'wait', false], 'as the page names it');
+  assert.deepEqual(after({ mainMergeOnly: at(39), resumedAt: at(30) }), [1, 'wait', true]);
+  assert.deepEqual(after({ mainMergeOnly: at(55) }), [1, 'wait', true], 'started again after the mark');
+  assert.deepEqual(after({ mainMergeOnly: at(39) }, 'failed'), [0, 'fail', false]);
+});
+
 test('stage: the latest run is the one that started last; a builder row that closes after its reviewer asks for no new review', () => {
   const runs = [run('executor', 'done', 60, 5), run('reviewer', 'done', 30, 10)];
   assert.deepEqual(stepAndState(runs), [2, 'wait', false]);

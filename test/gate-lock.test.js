@@ -114,7 +114,7 @@ test('8 processes racing over a stale lock never hold it together', async () => 
 // liveGateHolders: a live pid is not enough, the process must be the one that wrote the lock.
 test('liveGateHolders ignores a lock whose pid was reused by another process', () => {
   const dir = tmp();
-  const write = (name, body) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ space, ...body }));
+  const write = (name, body) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ space, ...(body.procStart && { startFormat: 'C UTC' }), ...body }));
   const START = 'Wed Nov 18 22:00:00 2026';
   write('id-TASK-1.lock', { pid: 101, procStart: START, task: 'TASK-1' }); // same process
   write('id-TASK-2.lock', { pid: 102, procStart: START, task: 'TASK-2' }); // pid reused: started later
@@ -152,4 +152,113 @@ test('liveGateHolders with the real ps: our own start time matches, a wrong one 
   if (!body.procStart) return; // ps blocked in this environment: pid is trusted
   fs.writeFileSync(mine.file, JSON.stringify({ ...body, procStart: 'Mon Jan  1 00:00:00 2001' }));
   assert.deepEqual(lock.liveGateHolders(dir), []);
+});
+
+// R10: a start time is read in C and UTC by everyone, so a holder and a waiter in different languages or zones agree; a lock of an older
+// version, written in its holder's own language and zone, is not taken from a live holder.
+test('a lock written in another zone or language by an older version is kept while its holder lives', () => {
+  const dir = tmp();
+  const file = lock.lockFile('id-OLD', dir);
+  const now = { alive: () => true, startOf: () => 'Tue Dec 29 12:27:03 2026' }; // read now, C and UTC
+  const write = (procStart, at = new Date().toISOString()) => fs.writeFileSync(file, JSON.stringify({ pid: process.pid, space, procStart, task: 'OLD', at }));
+  write('Tue Dec 29 14:27:03 2026'); // the same moment, read in UTC+2
+  assert.equal(lock.acquire('id-OLD', { dir, probes: now }).ok, false, 'another zone');
+  write('Tue 29 Dec 14:27:03 2026');
+  assert.equal(lock.acquire('id-OLD', { dir, probes: now }).ok, false, 'en_GB');
+  write('Di. 29 Dez. 14:27:03 2026');
+  assert.equal(lock.acquire('id-OLD', { dir, probes: now }).ok, false, 'another language: not known, so alive');
+  write('Di. 29 Dez. 14:27:03 2026', new Date(Date.now() - lock.MAX_UNVERIFIED_HOLD_MS - 1000).toISOString());
+  const awake = (() => { let ms = 0; return () => (ms += lock.AGED_CONFIRM_MS); })(); // each look one renewal period of awake time later
+  assert.equal(lock.acquire('id-OLD', { dir, waitMs: 2000, pollMs: 20, probes: { ...now, mono: awake } }).ok, true, '...until older than any gate, and not renewed while this waiter watched');
+  write('Tue Dec 29 12:27:41 2026');
+  assert.equal(lock.acquire('id-OLD', { dir, probes: now }).ok, true, 'another process on that pid');
+});
+
+// TASK-672 (audit P4-F5): a holder in another container cannot be judged from here; after a 4-hour sleep its lock looked stale on wake,
+// before its renewal timer (which runs on awake time) had run, and a second gate started beside it.
+test('a lock stale by age alone is broken only when it stayed unrenewed for a renewal period of the waiter\'s awake time', () => {
+  const dir = tmp();
+  const file = lock.lockFile('id-MAIN', dir);
+  const body = JSON.stringify({ pid: 4242, space: 'linux-elsewhere', task: 'MAIN', at: new Date(Date.now() - 4 * 3600 * 1000).toISOString() });
+  fs.writeFileSync(file, body);
+  const asleepJustNow = lock.acquire('id-MAIN', { dir, waitMs: 300, pollMs: 20, probes: { mono: () => 1000 } });
+  assert.equal(asleepJustNow.ok, false, 'not at once after a wake');
+  assert.equal(fs.readFileSync(file, 'utf8'), body, 'the holder keeps its lock');
+  let ms = 0;
+  const watched = lock.acquire('id-MAIN', { dir, waitMs: 2000, pollMs: 20, probes: { mono: () => (ms += lock.AGED_CONFIRM_MS / 2) } });
+  assert.equal(watched.ok, true, 'unrenewed for longer than a renewal period: left behind');
+  lock.release('id-MAIN', { dir });
+});
+
+// Review of TASK-672: the watch lived inside one acquire(), so callers that only try (waitMs 0, in a loop: the machine lock, verify.js)
+// started it again at every call and never broke a lock stale by age alone.
+test('the watch of a lock stale by age alone goes on across tries with no wait', () => {
+  const dir = tmp();
+  const file = lock.lockFile('id-TRY', dir);
+  fs.writeFileSync(file, JSON.stringify({ pid: 4242, space: 'linux-elsewhere', task: 'TRY', at: new Date(Date.now() - 4 * 3600 * 1000).toISOString() }));
+  let ms = 0;
+  const probes = { mono: () => ms };
+  assert.equal(lock.acquire('id-TRY', { dir, probes }).ok, false, 'first try: the watch starts');
+  ms += lock.AGED_CONFIRM_MS / 2;
+  assert.equal(lock.acquire('id-TRY', { dir, probes }).ok, false, 'not yet');
+  ms += lock.AGED_CONFIRM_MS / 2;
+  assert.equal(lock.acquire('id-TRY', { dir, probes }).ok, true, 'a renewal period later, over three tries');
+  lock.release('id-TRY', { dir });
+});
+
+test('liveGateHolders shows a gate whose lock holds a start time of an older version, in any language', () => {
+  const dir = tmp();
+  const write = (name, body) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ space, ...body }));
+  write('id-TASK-1.lock', { pid: 101, procStart: 'Di. 29 Dez. 14:27:03 2026', task: 'TASK-1' });
+  write('id-TASK-2.lock', { pid: 102, procStart: 'Tue Dec 29 14:27:03 2026', task: 'TASK-2' });
+  write('id-TASK-3.lock', { pid: 103, procStart: 'Tue Dec 29 12:27:44 2026', task: 'TASK-3' });
+  const table = new Map([101, 102, 103].map((pid) => [pid, { start: 'Tue Dec 29 12:27:03 2026', command: 'node verify.js x' }]));
+  assert.deepEqual(lock.liveGateHolders(dir, { alive: () => true, inspect: () => table }).map((h) => h.id).sort(), ['TASK-1', 'TASK-2']);
+});
+
+const psWorks = () => require('../plugin/monitor/lib/platform').startOf(process.pid) !== '';
+const LOCALES = [{ LC_ALL: 'de_DE.UTF-8', TZ: 'Asia/Tokyo' }, { LC_ALL: 'ar_EG.UTF-8', TZ: 'UTC' }, { LC_ALL: 'en_GB.UTF-8' }, { LANG: '', LC_ALL: '' }];
+test('with the real ps: a holder and a waiter in different languages and zones never hold one lock together', { skip: !psWorks() && 'ps is blocked here (a sandbox)' }, async () => {
+  const dir = tmp();
+  const gateLock = JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'gate-lock.js'));
+  const holder = spawn(process.execPath, ['-e', `
+    const lock = require(${gateLock});
+    if (!lock.acquire('id-ENV', { dir: ${JSON.stringify(dir)}, info: { task: 'ENV' } }).ok) process.exit(3);
+    process.stdout.write('held\\n'); setTimeout(() => {}, 60000);`], { env: { ...process.env, ...LOCALES[0] }, stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', reject); });
+    for (const env of LOCALES.slice(1)) {
+      const { status, stdout } = require('child_process').spawnSync(process.execPath, ['-e', `
+        const lock = require(${gateLock});
+        const got = lock.acquire('id-ENV', { dir: ${JSON.stringify(dir)}, info: { task: 'W' } });
+        process.stdout.write(JSON.stringify({ ok: got.ok, live: lock.liveGateHolders(${JSON.stringify(dir)}).map((h) => h.pid) }));`], { env: { ...process.env, ...env }, encoding: 'utf8' });
+      assert.equal(status, 0);
+      assert.deepEqual(JSON.parse(stdout), { ok: false, live: [holder.pid] }, JSON.stringify(env));
+    }
+  } finally { holder.kill(); }
+});
+
+// R13: a holder that cannot be checked from here (ps blocked, another sandbox) keeps its lock while it waits for another one.
+test('a holder that waits keeps its own locks fresh, so they are not taken over as too old', () => {
+  const dir = tmp();
+  const blind = { alive: () => true, startOf: () => '' };
+  assert.equal(lock.acquire('id-A', { dir, probes: blind }).ok, true);
+  const file = lock.lockFile('id-A', dir);
+  const taken = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const later = Date.now() + lock.MAX_UNVERIFIED_HOLD_MS + 60000; // the gate still waits, past the limit
+  assert.equal(lock.holderAlive(taken, { ...blind, now: later }), false, 'without a refresh it would be taken');
+  lock.refreshHeld({ force: true, now: later - 1000 }); // what a wait does every few minutes
+  const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(body.at, taken.at, 'at stays: it says since when');
+  assert.equal(body.seenAt, new Date(later - 1000).toISOString());
+  assert.equal(lock.holderAlive(body, { ...blind, now: later }), true);
+  // a lock taken over meanwhile by somebody else is not written, and is no longer ours to renew
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid + 1, space, task: 'other', at: taken.at }));
+  lock.refreshHeld({ force: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).seenAt, undefined);
+  // a released one neither
+  assert.equal(lock.acquire('id-C', { dir, probes: blind }).ok, true);
+  lock.release('id-C', { dir });
+  lock.refreshHeld({ force: true });
+  assert.ok(!fs.existsSync(lock.lockFile('id-C', dir)));
 });

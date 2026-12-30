@@ -59,28 +59,24 @@ test("a title of the project's own stays in words beside the icon", { skip: SKIP
   assert.equal(await run("document.getElementById('brand-name').textContent"), 'Night shift');
 });
 
-test('one mark for the state of the page: healthy, the number of alerts, or disconnected with the time of the last update', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('one line for the state of the page, at the top of the alert strip: healthy, the most important alert, or disconnected with the time of the last update', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, size, load } = await openPage(t);
-  await size(570, 700); await load();
-  const MARK = "(() => { const mark = document.getElementById('verdict'); return { text: mark.innerText.trim(), label: mark.getAttribute('aria-label'), tip: mark.dataset.tip, lost: document.body.classList.contains('lost') }; })()";
+  await size(1200, 800); await load();
+  const MARK = "(() => { const mark = document.getElementById('as-top'); return { text: mark.innerText.trim(), label: mark.getAttribute('aria-label'), tip: mark.dataset.tip, lost: document.body.classList.contains('lost') }; })()";
   const at = (time) => `lastOk = new Date(2026, 0, 2, ${time}).getTime()`;
   const FRESH = "Date.now = () => lastOk + 1000; showFreshness(); renderHealth()";
   assert.equal(await run("document.getElementById('live')"), null);
-  const healthy = await run(`(() => { lastState.stateWarnings = []; lastState.machine = {}; ${at('14, 48, 5')}; ${FRESH}; const first = ${MARK}; lastOk += 5000; showFreshness(); return [first, ${MARK}]; })()`);
+  assert.equal(await run("document.getElementById('verdict')"), null, 'no pill in the header');
+  const healthy = await run(`(() => { lastState.stateWarnings = []; lastState.machine = {}; lastState.net = null; ${at('14, 48, 5')}; ${FRESH}; const first = ${MARK}; lastOk += 5000; showFreshness(); return [first, ${MARK}]; })()`);
   assert.deepEqual(healthy[0], { text: 'Healthy', label: 'Healthy · Nothing needs attention', tip: 'Nothing needs attention · Last update from the monitor: 14:48:05', lost: false });
   // the next answer moves the time in the tooltip, and nothing that a screen reader reads out
   assert.deepEqual(healthy[1], { ...healthy[0], tip: healthy[0].tip.replace(':05', ':10') });
-  const alerts = await run(`(() => { lastState.stateWarnings = ['decisions.json']; ${at('14, 48, 10')}; ${FRESH}; return ${MARK}; })()`);
-  assert.equal(alerts.text, '1 alert');
+  const alerts = await run(`(() => { lastState.stateWarnings = [{ name: 'decisions.json', from: 'none' }]; ${at('14, 48, 10')}; ${FRESH}; return ${MARK}; })()`);
+  assert.match(alerts.text, /decisions\.json/, 'the alert itself, not a count');
   assert.match(alerts.tip, / · Last update from the monitor: 14:48:10$/);
   assert.doesNotMatch(alerts.label, /14:48/);
   const lose = `(() => { lastState.stateWarnings = []; ${at('14, 48, 10')}; ${FRESH}; Date.now = () => lastOk + 61000; showFreshness(); return ${MARK}; })()`;
   const lost = await run(lose);
   assert.deepEqual([lost.text, lost.label, lost.lost], ['Disconnected · last update 14:48', 'Disconnected · last update 14:48 · The monitor is not updating', true]);
-  await size(479, 700); assert.equal((await run(lose)).text, 'Disconnected · 14:48');
-  await size(379, 700);
-  const narrow = await run(lose);
-  assert.equal(narrow.text, 'Disconnected');
-  assert.match(narrow.tip, /14:48:10$/);
   assert.equal((await run(`(() => { ${FRESH}; return ${MARK}; })()`)).text, 'Healthy', 'an answer brings it back');
 });

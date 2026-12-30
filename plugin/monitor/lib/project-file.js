@@ -25,12 +25,12 @@ const readPlainFile = (file) => {
 };
 
 const HEAD_BYTES = 4096;
-const readHead = (file) => {
+const readHead = (file, bytes = HEAD_BYTES) => {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)); // opening a pipe does not wait for its other end
   try {
     if (!fs.fstatSync(fd).isFile()) throw Object.assign(new Error('it is not a plain file'), { code: 'ENOTFILE' });
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, HEAD_BYTES, 0));
+    const buffer = Buffer.alloc(bytes);
+    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, bytes, 0));
   } finally { fs.closeSync(fd); }
 };
 

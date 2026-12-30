@@ -8,12 +8,12 @@ const { SKIP, openPage } = require('./support/browser-page');
 // requestAnimationFrame): three frames see both done, without a fixed wait per width.
 const SETTLED = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))';
 const STEPS = ['', 'tight', 'tight snug', 'tight snug icons', 'wrap', 'wrap tight', 'wrap tight snug', 'wrap tight snug icons'];
-// Big counts, an alert chip of the given words and an open tab, all set and read in one go, so that no answer from the server comes in between.
-const fit = (tab, alert) => `(async () => {
-  const row = document.querySelector('.topbar .hrow'), mark = document.getElementById('verdict');
+// Big counts and an open tab, all set and read in one go, so that no answer from the server comes in between. The alerts are in the strip
+// under the header (TASK-665): the header has no words of an alert to fit any more.
+const fit = (tab) => `(async () => {
+  const row = document.querySelector('.topbar .hrow');
   document.querySelector('#tabs [data-go="${tab}"]').click();
   document.getElementById('all-tasks-count').textContent = '477';
-  mark.querySelector('span').textContent = ${JSON.stringify(alert)};
   await ${SETTLED};
   const open = document.querySelector('#tabs .on');
   return { high: row.getBoundingClientRect().height, step: [...row.classList].filter((name) => ['tight', 'snug', 'icons', 'wrap'].includes(name)).join(' '), past: row.scrollWidth - row.clientWidth,
@@ -26,13 +26,12 @@ for (const language of ['ar', 'en']) {
   test(`the header makes room step by step and keeps one row from 560px, whichever tab is open (${language})`, { skip: SKIP, timeout: 180000 }, async (t) => {
     const { run, size, load } = await openPage(t, { language });
     await load();
-    const alert = language === 'ar' ? 'تنبيهان' : '12 alerts';
     for (const tab of ['now', 'feed', 'team']) {
       let last = 0;
       for (const width of [1280, 900, 700, 660, 643, 628, 600, 560, 540, 520, 519, 375, 320]) {
         await size(width, 700);
         await run(SETTLED);
-        const { high, step, past, named } = await run(fit(tab, alert));
+        const { high, step, past, named } = await run(fit(tab));
         const at = `${tab} at ${width}px: ${step}`;
         assert.ok(past <= 0, `${at}, ${past}px past the edge`);
         assert.ok(high < 100, `${at}: never a third line, ${high}px high`);
@@ -84,7 +83,7 @@ test('a window resize raises no page error', { skip: SKIP, timeout: 120000 }, as
   assert.deepEqual(await run('heard'), []);
 });
 
-test("the deploy cell keeps last year's release tag whole, and the day beside it gives way", { skip: SKIP, timeout: 120000 }, async (t) => {
+test("the deploy cell keeps last year's release tag whole", { skip: SKIP, timeout: 120000 }, async (t) => {
   const { project, run, size, load, eventually } = await openPage(t);
   process.env.GIT_COMMITTER_DATE = '2025-11-24T12:00:00Z';
   try { git(project.root, 'tag', '-a', 'v1.8.0', '-m', 'v1.8.0'); } finally { delete process.env.GIT_COMMITTER_DATE; }
@@ -95,12 +94,10 @@ test("the deploy cell keeps last year's release tag whole, and the day beside it
   for (const width of [481, 1200, 1440]) {
     await size(width, 700);
     await run(SETTLED);
-    const cell = await run(`(() => { const tag = ${TAG}, day = tag.nextElementSibling, box = tag.parentElement.getBoundingClientRect(), own = tag.getBoundingClientRect();
-      return { cut: tag.scrollWidth - tag.clientWidth, out: own.left < box.left - 0.5 || own.right > box.right + 0.5, day: day.textContent, tail: getComputedStyle(day).textOverflow, title: tag.closest('.hc').title }; })()`);
+    const cell = await run(`(() => { const tag = ${TAG}, box = tag.parentElement.getBoundingClientRect(), own = tag.getBoundingClientRect();
+      return { cut: tag.scrollWidth - tag.clientWidth, out: own.left < box.left - 0.5 || own.right > box.right + 0.5, title: tag.closest('.hc').title }; })()`);
     assert.equal(cell.cut, 0, `${width}px: the tag is whole`);
     assert.equal(cell.out, false, `${width}px: the tag is inside the cell`);
-    assert.match(cell.day, /24 November 2025/);
-    assert.equal(cell.tail, 'ellipsis', `${width}px`);
     assert.match(cell.title, /v1\.8\.0.*24\/11\/2025/);
   }
 });

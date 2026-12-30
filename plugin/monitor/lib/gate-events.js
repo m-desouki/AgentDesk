@@ -8,7 +8,7 @@
 // No TAP parser package is used: a failure line is one regular expression, and a parser would still need the title index below.
 const fs = require('fs');
 const path = require('path');
-const { parseRunnerLine } = require('./test-summary');
+const { parseRunnerLine, inClosingList } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
 const { inQuotes, named } = require('./plain-name');
 
@@ -64,6 +64,7 @@ const createEmitter = ({ lane, locate = () => '', write }) => {
     if (RE_SUMMARY_START.test(line)) { step('summary'); return; }
     if (/^✖ failing tests:/.test(line)) { inSummary = true; return; }
     let m;
+    if (inSummary && !inClosingList(line)) inSummary = false; // the next runner of the same lane begins
     if (inSummary) { // the closing list repeats each failure; a name not seen before is still reported
       if ((m = RE_NODE_FAIL.exec(line))) fail(m[1]);
       return;

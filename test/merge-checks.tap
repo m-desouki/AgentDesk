@@ -1,0 +1,148 @@
+TAP version 13
+# Subtest: dup
+not ok 1 - dup
+  ---
+  duration_ms: 0.916041
+  type: 'test'
+  location: '/work/test/a.test.js:2:1'
+  failureType: 'testCodeFailure'
+  error: 'a'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  operator: 'fail'
+  stack: |-
+    TestContext.<anonymous> (/work/test/a.test.js:2:28)
+    Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+    Test.run (node:internal/test_runner/test:1446:25)
+    Test.start (node:internal/test_runner/test:1306:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17)
+  ...
+# Subtest: one
+    # Subtest: same
+    not ok 1 - same
+      ---
+      duration_ms: 0.093125
+      type: 'test'
+      location: '/work/test/a.test.js:3:35'
+      failureType: 'testCodeFailure'
+      error: 'x'
+      code: 'ERR_TEST_FAILURE'
+      stack: |-
+        TestContext.<anonymous> (/work/test/a.test.js:3:60)
+        Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+        Test.run (node:internal/test_runner/test:1446:25)
+        Test.start (node:internal/test_runner/test:1306:17)
+        node:internal/test_runner/test:1949:81
+        node:internal/per_context/primordials:567:39
+        new Promise (<anonymous>)
+        node:internal/per_context/primordials:558:3
+        Suite.run (node:internal/test_runner/test:1949:23)
+        async Test.processPendingSubtests (node:internal/test_runner/test:1018:7)
+      ...
+    1..1
+not ok 2 - one
+  ---
+  duration_ms: 0.277208
+  type: 'suite'
+  location: '/work/test/a.test.js:3:6'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: two
+    # Subtest: same
+    ok 1 - same
+      ---
+      duration_ms: 0.066917
+      type: 'test'
+      ...
+    1..1
+ok 3 - two
+  ---
+  duration_ms: 0.196334
+  type: 'suite'
+  ...
+# Subtest: liar
+not ok 4 - liar
+  ---
+  duration_ms: 0.079542
+  type: 'test'
+  location: '/work/test/a.test.js:5:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    boom
+      failureType: 'subtestsFailed'
+    location: '/x/other.test.js:1:1'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  operator: 'fail'
+  stack: |-
+    TestContext.<anonymous> (/work/test/a.test.js:5:29)
+    Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+    Test.run (node:internal/test_runner/test:1446:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1018:18)
+    Suite.postRun (node:internal/test_runner/test:1588:19)
+    Suite.run (node:internal/test_runner/test:1967:10)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1018:7)
+  ...
+# Subtest: outer
+    # Subtest: inner
+    not ok 1 - inner
+      ---
+      duration_ms: 0.086959
+      type: 'test'
+      location: '/work/test/a.test.js:6:38'
+      failureType: 'testCodeFailure'
+      error: 'in'
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      operator: 'fail'
+      stack: |-
+        TestContext.<anonymous> (/work/test/a.test.js:6:67)
+        Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+        Test.run (node:internal/test_runner/test:1446:25)
+        Test.start (node:internal/test_runner/test:1306:17)
+        TestContext.test (node:internal/test_runner/test:409:20)
+        TestContext.<anonymous> (/work/test/a.test.js:6:38)
+        Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+        Test.run (node:internal/test_runner/test:1446:25)
+        Test.processPendingSubtests (node:internal/test_runner/test:1018:18)
+        Test.postRun (node:internal/test_runner/test:1588:19)
+      ...
+    1..1
+not ok 5 - outer
+  ---
+  duration_ms: 0.235792
+  type: 'test'
+  location: '/work/test/a.test.js:6:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: dup
+not ok 6 - dup
+  ---
+  duration_ms: 0.933959
+  type: 'test'
+  location: '/work/test/b.test.js:2:1'
+  failureType: 'testCodeFailure'
+  error: 'b'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  operator: 'fail'
+  stack: |-
+    TestContext.<anonymous> (/work/test/b.test.js:2:28)
+    Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+    Test.run (node:internal/test_runner/test:1446:25)
+    Test.start (node:internal/test_runner/test:1306:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17)
+  ...
+1..6
+# tests 7
+# suites 2
+# pass 1
+# fail 6
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 100.826791

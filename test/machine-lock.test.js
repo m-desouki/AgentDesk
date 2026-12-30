@@ -269,6 +269,21 @@ test('give-up: a budget of 1 s behind a live holder runs and says so; a holder p
   await hung.exited;
 });
 
+// TASK-672 (audit P4-F10): a full gate holds the lock 10 minutes into its 60-minute cap, the machine sleeps 2 hours; on wake a waiter saw
+// it past its cap, gave up and ran beside it. The time both slept is no time the holder held past its cap.
+test('a holder is not past its cap by the time the machine slept while the waiter waited', { ...SLOW, skip: !POSIX }, async () => {
+  const ctx = setup();
+  const first = holder(ctx, { INFO: JSON.stringify({ project: 'one', task: 'MAIN', maxSeconds: 3600 }) });
+  await first.result();
+  let clock = Date.now();
+  let polls = 0;
+  const woke = takeHere(ctx, { budgetMs: 1000, pollMs: 100, secondLevel: false, now: () => clock, sleep: () => { polls += 1; clock += polls === 1 ? 2 * 3600 * 1000 : 100; } });
+  assert.equal(woke.state, 'gave-up');
+  assert.equal(woke.gaveUp.reason, 'budget', 'not past its cap: it slept as long as the waiter');
+  go(ctx);
+  await first.exited;
+});
+
 test('second-level lock: two runs that gave up on a hung holder do not run together', { ...SLOW, skip: !POSIX }, async () => {
   const ctx = setup();
   const hung = holder(ctx, { INFO: JSON.stringify({ project: 'hung', task: 'MAIN', maxSeconds: 1 }) });
@@ -537,14 +552,26 @@ for (const [label, poll, isFreedFirst] of [
   });
 }
 
-test('a full gate claims the next turn while it waits for the load: not while the load guard holds it, nor after 10 minutes', { ...SLOW, skip: !POSIX }, async (t) => {
+// TASK-676: the claim counts awake time, as the other waits do (TASK-672)
+test('the claim\'s time is the time the machine was awake: a sleep counts as one turn', () => {
+  let clock = 1000;
+  const claimed = ml.awakeClock({ now: () => clock, maxStepMs: 5000 });
+  clock += 1000;
+  assert.equal(claimed(), 1000);
+  clock += 2 * 3600 * 1000;
+  assert.equal(claimed(), 6000);
+  clock -= 60000;
+  assert.equal(claimed(), 6000, 'a clock set back counts nothing');
+});
+
+test('a full gate claims the next turn while it waits for the load: not while the load guard holds it, nor after 10 minutes', { timeout: 150000, skip: !POSIX }, async (t) => {
   const ctx = setup();
   const lane = { command: 'node -e 0', machineLock: true };
   const project = makeProject({ withGit: true, config: { name: 'claim', gate: { lanes: { full: lane, fast: lane } } } });
-  // the gate's clock is 11 minutes ahead from the moment this file is there
+  // the gate's clock jumps 11 minutes ahead (a sleep) from the moment this file is there; the claim lasts 30 s here, not 10 minutes
   const later = path.join(ctx.dir, 'later');
   const clock = path.join(ctx.dir, 'clock.js');
-  fs.writeFileSync(clock, `const fs = require('fs');\nconst real = Date.now;\nDate.now = () => real() + (fs.existsSync(${JSON.stringify(later)}) ? 11 * 60000 : 0);\n`);
+  fs.writeFileSync(clock, `const fs = require('fs');\nconst real = Date.now;\nDate.now = () => real() + (fs.existsSync(${JSON.stringify(later)}) ? 11 * 60000 : 0);\nrequire(${JSON.stringify(MODULE)}).CLAIM_MS = 30000;\n`);
   const gate = startScript(project, 'verify.js', ['TASK-7'], { env: {
     ...ctx.env, NODE_OPTIONS: `--require ${JSON.stringify(clock)}`, VERIFY_NO_PREFLIGHT: '1', VERIFY_NO_CAFFEINATE: '1', VERIFY_NO_CACHE: '1',
     VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '3600', VERIFY_LOAD_POLL_S: '1',
@@ -567,7 +594,8 @@ test('a full gate claims the next turn while it waits for the load: not while th
   await waitFor(claimed, { what: 'the claim again' });
 
   fs.writeFileSync(later, '');
-  await waitFor(() => !claimed(), { what: 'no claim after 10 minutes' });
+  for (let i = 0; i < 10; i += 1) { await pause(200); assert.equal(claimed(), true, 'a sleep does not end the claim'); }
+  await waitFor(() => !claimed(), { timeoutMs: 60000, what: 'no claim after its awake time' });
   await staysUnclaimed();
   assert.equal(gate.child.exitCode, null, 'the gate still waits for the load');
 });

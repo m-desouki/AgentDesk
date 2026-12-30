@@ -62,11 +62,13 @@ const baseName = (dir) => String(dir || '').split(/[\\/]/).filter(Boolean).pop()
 // an older merge); a branch that is gone (deleted after a pull request) by the merge subject that names it.
 // putOnTip: the branch has no commit of its own at its tip (lib/merge-proof.js), so only a merge that names the task counts.
 // A merge that was reverted (merge.undone) holds nothing.
-const taskMergeOf = ({ id, branch = '', tip = '', refCommit = '', merges: all = [], task = null, putOnTip = false }) => {
+const taskMergeOf = ({ id, branch = '', tip = '', refCommit = '', merges: all = [], task = null, putOnTip = false, tipMerged = false }) => {
   const merges = all.filter((m) => !m.undone);
   const named = refCommit ? merges.find((m) => m.sha.startsWith(refCommit) || (m.tip || '').startsWith(refCommit)) : null;
   if (named) return named;
-  if (tip) return merges.find((m) => m.tip === tip && (!putOnTip || m.backlogId === id)) || null;
+  // a task a batch merge carried (carriedTasksOf) has no tip of its own on main: its row of that merge holds it
+  const carried = () => merges.find((m) => m.carried && m.backlogId === id && mergeFitsTask(m, task)) || null;
+  if (tip) return merges.find((m) => m.tip === tip && (!putOnTip || m.backlogId === id)) || (tipMerged ? carried() : null); // a tip that is not in main is new work: not merged
   const byName = branch ? merges.find((m) => mergedBranchOf(m.subject) === branch && mergeFitsTask(m, task)) : null;
   return byName || merges.find((m) => m.backlogId === id && mergeFitsTask(m, task)) || null;
 };
@@ -85,17 +87,22 @@ const mergeFitsTask = (merge, task) => {
 // says; that merge then belongs to that task alone, and a task that names a commit gets no other merge by id. Any other merge keeps
 // the backlog id it was given, cleared when that task was created after the merge (the branch number ran ahead of the backlog).
 // Rows stay, so a merge still shows as a commit; it just names no task. tasks: iterable of backlog rows ({ id, created_date, refCommit }).
+// The tasks a batch merge brought in along with its own (lib/merge-batch.js: a stacked branch has no merge commit of its own).
+const CARRIED = /^Merge TASK-\d+(?:\.\d+)*: branch \S+ \(with (TASK-\d+(?:\.\d+)*(?:, TASK-\d+(?:\.\d+)*)*)\)$/i;
+const carriedTasksOf = (subject) => ((CARRIED.exec(String(subject || '')) || [])[1] || '').toUpperCase().split(', ').filter(Boolean);
+
 const claimMerges = (merges, tasks) => {
   const all = [...tasks];
   const byId = new Map(all.map((t) => [String(t.id || '').toUpperCase(), t]));
   const named = all.filter((t) => t.refCommit);
-  return merges.map((m) => {
+  const rows = merges.flatMap((m) => [m, ...carriedTasksOf(m.subject).map((id) => ({ ...m, branchId: id, backlogId: id, annotated: false, carried: true }))]);
+  return rows.map((m) => {
     if (m.undone) return { ...m, backlogId: '' };
-    const owner = named.find((t) => m.sha.startsWith(t.refCommit) || (m.tip || '').startsWith(t.refCommit));
+    const owner = !m.carried && named.find((t) => m.sha.startsWith(t.refCommit) || (m.tip || '').startsWith(t.refCommit));
     if (owner) return { ...m, backlogId: String(owner.id).toUpperCase(), claimed: true };
     const task = m.backlogId ? byId.get(m.backlogId) : null;
     return task && (task.refCommit || !mergeFitsTask(m, task)) ? { ...m, backlogId: '' } : m;
   });
 };
 
-module.exports = { taskIdOfBranch, mergeFitsTask, claimMerges, taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, validBranch, validCommit };
+module.exports = { taskIdOfBranch, mergeFitsTask, claimMerges, carriedTasksOf, taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, validBranch, validCommit };

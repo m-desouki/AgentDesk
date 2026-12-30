@@ -70,3 +70,15 @@ test('the last full gate stays in the list, however many task gates ended after 
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(JSON.parse(res.stdout), ['TASK-1', 'TASK-2', 'TASK-3', 'MAIN']);
 });
+
+// TASK-676 (audit L-E): a running record stamped ahead of the clock is not "started a moment ago"
+test('a killed gate whose record is dated in the future is not listed as running', { skip: process.platform === 'win32' && 'runs a script in a project in the temp folder, not tried on Windows' }, () => {
+  const project = makeProject();
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const at = (ms) => new Date(Date.now() + ms).toISOString();
+  const record = (task, startedAt) => ({ task, lane: 'full', result: 'running', startedAt });
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-1': record('TASK-1', at(2 * 86400000)), 'TASK-2': record('TASK-2', at(-1000)) }));
+  const res = spawnSync(process.execPath, ['-e', `console.log(JSON.stringify(require(${JSON.stringify(path.join(root, 'lib', 'gate-live.js'))}).snapshot([]).running.map((one) => one.id))); process.exit(0)`], { cwd: project.root, env: projectEnv(project), encoding: 'utf8', timeout: 30000 });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout), ['TASK-2']);
+});

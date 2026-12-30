@@ -23,7 +23,9 @@ class FolderWatcher extends EventEmitter {
     const dir = path.join(this.root, rel);
     const watcher = fs.watch(dir, (type, name) => this.seen(rel, type, name));
     watcher.on('error', () => (rel ? this.drop(rel) : this.fail(new Error(`${dir} cannot be watched any more`))));
-    this.folders.set(rel, { ino: fs.statSync(dir).ino, watcher });
+    let ino;
+    try { ino = fs.statSync(dir).ino; } catch (e) { watcher.close(); throw e; } // gone since the watch was set
+    this.folders.set(rel, { ino, watcher });
     // read after the watch is set, so nothing created in between is missed
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const child = path.join(rel, entry.name);

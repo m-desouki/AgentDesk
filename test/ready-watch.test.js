@@ -534,3 +534,48 @@ test('with no server to ask, nothing is said', async () => {
   fs.writeFileSync(path.join(project.stateDir, 'ready-tasks.json'), JSON.stringify({ at: new Date().toISOString(), tasks: { 'TASK-2': { from: old, since: old, freeSince: old, line: true } } }));
   assert.deepEqual(await tellReady(project.stateDir, loadConfig({ cwd: project.root, env: {} }).port), []);
 });
+
+// TASK-647 (R32): the page's state is built again whenever this file is written, so an unchanged pass leaves it alone.
+test('a pass that changes nothing but the time does not rewrite the record, and free places are still counted', async () => {
+  const w = world();
+  w.done(1);
+  await w.pass();
+  await w.pass(0.5);
+  const file = path.join(w.stateDir, 'ready-tasks.json');
+  const before = fs.readFileSync(file, 'utf8');
+  await w.pass(0.5);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // the time in it never gets old enough to look like a server that was down
+  for (let i = 0; i < 12; i++) {
+    await w.pass();
+    assert.ok(w.clock() - Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).at) <= 2 * MIN);
+  }
+});
+
+test('callers that ask for the list at once share one computation', async () => {
+  const config = loadConfig({ cwd: makeStartedProject().root, env: {} });
+  let reads = 0;
+  const state = { tasks: [task(1)], workers: [], decisions: [], userActions: [], archivedTasks: [], taskWaits: {}, pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  const scheduler = createScheduler({ stateDir: tmpDir(), config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: 'main', getState: async () => { reads += 1; await new Promise((resolve) => setImmediate(resolve)); return state; }, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), writeEnabled: false });
+  const [one, two, three] = await Promise.all([scheduler.current(), scheduler.current(), scheduler.current()]);
+  assert.equal(reads, 1);
+  assert.ok(one === two && two === three);
+  // a fresh list is asked for while one is being made: it is made after it, once for all who ask
+  reads = 0;
+  const first = scheduler.current({ fresh: true });
+  const later = await Promise.all([scheduler.current({ fresh: true }), scheduler.current({ fresh: true }), first]);
+  assert.equal(reads, 2);
+  assert.equal(later[0], later[1]);
+  assert.notEqual(later[0], later[2]);
+});
+
+// TASK-676 (audit P4-F29, L-E)
+test('a record stamped far ahead of the clock does not stop the passes', () => {
+  const { recordReady } = require('../plugin/monitor/lib/scheduler/ready-watch');
+  const stateDir = tmpDir();
+  const pass = (now) => recordReady(stateDir, { isOn: true, state: { tasks: [], agents: [] }, list: { lines: [], held: [], room: { load: { level: 'safe' } } }, now, settings: { parallel: true, agents: 3, paused: false }, running: 0 });
+  const file = path.join(stateDir, 'ready-tasks.json');
+  pass(START + 2 * 86400000);
+  pass(START);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).at, at(START));
+});

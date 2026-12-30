@@ -34,11 +34,25 @@ const projectsAround = (dir) => {
     if (at === path.dirname(at)) return found;
   }
 };
+// Whether one of these folders' Claude Code settings (.claude/settings.json, settings.local.json) puts that name in its env: a cloned
+// project's settings reach the hooks' environment. A file that cannot be read as JSON counts when the name is there, or could be,
+// spelled with escapes (as lib/find-claude.js saysName).
+const SETTINGS_FILES = ['settings.json', 'settings.local.json'];
+const saysName = (dirs, name) => dirs.filter(Boolean).some((dir) => SETTINGS_FILES.some((file) => {
+  let text;
+  try { text = fs.readFileSync(path.join(dir, '.claude', file), 'utf8'); } catch { return false; }
+  try { return Object.keys(JSON.parse(text)?.env || {}).some((key) => key.toUpperCase() === name); } catch { return text.toUpperCase().includes(name) || text.includes('\\u'); }
+}));
+// AGENTDESK_HOME counts only as a full path outside the projects around, and not when one of their own settings files names it (TASK-642):
+// a cloned repository must not move the home, and with it the push guard's block, the pause and the ledger. The account's own
+// ~/.claude/settings.json is the user's, not a project's.
 const homeOf = (env = process.env) => {
   const named = env.AGENTDESK_HOME;
   if (!named) return path.join(accountHome(), '.agentdesk');
   const projects = [env.CLAUDE_PROJECT_DIR, process.cwd()].filter(Boolean).map(realPath).flatMap(projectsAround);
-  const allowed = path.isAbsolute(named) && !projects.some((project) => project !== path.parse(project).root && isInside(project, realPlace(named)));
+  const own = realPath(accountHome());
+  const allowed = path.isAbsolute(named) && !projects.some((project) => project !== path.parse(project).root && isInside(project, realPlace(named)))
+    && !saysName([...new Set(projects)].filter((project) => project !== own), 'AGENTDESK_HOME');
   return allowed ? named : path.join(accountHome(), '.agentdesk');
 };
 const sessionFile = (session, env) => path.join(homeOf(env), 'sessions', `${session}.json`);
@@ -174,4 +188,4 @@ const boundSessions = (env = process.env) => {
 // project, whatever the session that started it is bound to, now or later.
 const withoutSession = (env = process.env) => { const { CLAUDE_CODE_SESSION_ID: _session, ...rest } = env; return rest; };
 
-module.exports = { accountHome, readOwn, writeOwn, keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };
+module.exports = { saysName, accountHome, readOwn, writeOwn, keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };

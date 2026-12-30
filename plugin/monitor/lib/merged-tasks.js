@@ -5,7 +5,7 @@
 // commits: [{ subject, date }]; createdOf(id) -> ISO/"YYYY-MM-DD HH:mm" string or ''; the date rule is mergeFitsTask (lib/task-refs.js). Returns { ids, skipped: [{ id, reason }] }.
 const MERGE_SUBJECT = /^Merge (?:task\/)?TASK-(\d+(?:\.\d+)*)/i;
 const MARKER = /backlog id TASK-(\d+(?:\.\d+)*)/i;
-const { mergeFitsTask } = require('./task-refs');
+const { mergeFitsTask, carriedTasksOf } = require('./task-refs');
 
 // refCommits: Map(id -> sha prefix) of tasks whose own `commit:` names a commit. That commit closes that task, whatever its subject
 // says, and a task that names a commit is not closed by another merge's subject. commits may carry sha and tip (second parent).
@@ -14,6 +14,11 @@ const closableTaskIds = (commits, createdOf = () => '', refCommits = new Map()) 
   const skipped = [];
   const add = (id) => { if (!ids.includes(id)) ids.push(id); };
   for (const { subject = '', date = '', sha = '', tip = '' } of commits) {
+    for (const id of carriedTasksOf(subject).map((task) => task.slice('TASK-'.length))) {
+      if (refCommits.get(id)) skipped.push({ id, reason: 'names another commit' });
+      else if (!mergeFitsTask({ date, annotated: false }, { created_date: createdOf(id) })) skipped.push({ id, reason: 'created after the merge' });
+      else add(id);
+    }
     const owner = [...refCommits].find(([, ref]) => ref && ((sha && sha.startsWith(ref)) || (tip && tip.startsWith(ref))));
     if (owner) { add(owner[0]); continue; }
     const m = subject.match(MERGE_SUBJECT);

@@ -48,7 +48,7 @@ class LateError extends Error {}
 // lsof ends with 1 when it found nothing. Rejects with LateError when execFile killed it because its time was up
 const output = (file, args, ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) { resolve(''); return; }
-  const child = execFile(file, args, { env: { PATH: '/usr/bin:/bin' }, cwd: '/', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+  const child = execFile(file, args, { env: { PATH: '/usr/bin:/bin' }, cwd: '/', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
     if (error?.killed && error.code == null && !signal?.aborted) reject(new LateError()); // a code: it wrote too much, or was not started
     else resolve(error ? '' : stdout);
   });

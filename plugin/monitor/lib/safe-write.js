@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { withFileLock } = require('./file-lock');
 const { shownPath } = require('./cli-command');
-const { appendStateText, checkWritable, openStateFile, readStateJson, readStateText } = require('./state-file');
+const { appendStateText, checkWritable, fitsState, openStateFile, readStateJson, readStateText } = require('./state-file');
 
 const MAX_LINE = 3800; // keep one append under ~4KB so O_APPEND stays atomic
 
@@ -105,34 +105,38 @@ const reportCorrupt = (file, outcome) => {
   if (!fs.existsSync(feed)) return copy;
   const name = path.basename(file);
   // required here, not at the top: config.js itself is loaded through this file's users
-  const language = require('./config').loadConfigIfPresent()?.language;
+  let language;
+  try { language = require('./config').loadConfigIfPresent()?.language; } catch { /* a config that cannot be used: the default words */ }
   const text = require('./i18n-safe').translate(language, `server.state.${outcome}`, { name, copy: path.basename(copy) });
   try { appendFeedLine(feed, { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text }); } catch { /* the feed is best effort */ }
   return copy;
 };
 
-// What to start from: the file, or - when it does not parse - its last good copy. A broken file with no good copy throws
+// What to start from: the file, or - when it does not parse, or holds what no state file does (lib/state-file.js) - its last good copy. A broken file with no good copy throws
 // (CorruptStateError) unless onCorrupt is 'reset': silently starting from {} once wiped every agent row, and the janitor then
 // saw no working agents. A refused file (lib/state-file.js) throws whatever onCorrupt says.
-const readCurrent = (file, fallback, onCorrupt) => {
+const readCurrent = (file, fallback, onCorrupt, anyShape) => {
   const empty = () => (typeof fallback === 'function' ? fallback() : fallback);
   let text;
   try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { value: empty(), existed: false }; throw e; }
-  try { return { value: JSON.parse(text), existed: true }; } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  const shape = empty();
+  try { const value = JSON.parse(text); if (anyShape || fitsState(value, shape)) return { value, existed: true }; } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   let previous;
   try { previous = readStateJson(prevFile(file)); } catch { previous = undefined; }
+  if (!fitsState(previous, shape)) previous = undefined;
   const copy = reportCorrupt(file, previous !== undefined ? 'restored' : onCorrupt === 'reset' ? 'reset' : 'broken');
   if (previous !== undefined) return { value: previous, existed: false };
-  if (onCorrupt === 'reset') return { value: empty(), existed: false };
+  if (onCorrupt === 'reset') return { value: shape, existed: false };
   throw new CorruptStateError(file, copy);
 };
 
 // read-modify-write under a lock file. mutate(current) may mutate in place or return a new value.
 // options.onCorrupt: 'throw' (default) or 'reset' (for caches and scratch files that may start again from the fallback).
-const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', waitMs, mode } = {}) => {
+// options.anyShape: mutate is handed whatever JSON the file holds, null too: for a caller that keeps only what it knows of it.
+const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', anyShape = false, waitMs, mode } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return withFileLock(`${file}.lock`, () => {
-    const { value: cur, existed } = readCurrent(file, fallback, onCorrupt);
+    const { value: cur, existed } = readCurrent(file, fallback, onCorrupt, anyShape);
     const out = mutate(cur);
     const next = out === undefined ? cur : out;
     if (existed) keepPrevious(file);
@@ -141,4 +145,10 @@ const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', waitMs, 
   }, { what: file, waitMs });
 };
 
-module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, appendFeedLine, updateJson, reportCorrupt, CorruptStateError };
+// What updateJson would read, read under its lock and nothing written: throws where updateJson would, before a step that cannot be undone.
+const checkJson = (file, fallback = {}, { waitMs } = {}) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  withFileLock(`${file}.lock`, () => { readCurrent(file, fallback, 'throw', false); }, { what: file, waitMs });
+};
+
+module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, appendFeedLine, updateJson, checkJson, reportCorrupt, CorruptStateError };

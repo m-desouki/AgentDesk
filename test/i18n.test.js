@@ -71,7 +71,7 @@ const pluralSets = (value, name) => {
 const NO_ZERO_YET = {
   ar: [
     'more', 'notify.waitingMany', 'gear.parallelSub', 'gear.limit', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
-    'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts', 'ops.creditWorking',
+    'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'ops.creditWorking',
     'ops.creditLimit', 'remaining.count', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
     'remaining.actions', 'remaining.approvals', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
     'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
@@ -90,9 +90,12 @@ test('every plural set has each category its language uses', () => {
 });
 
 test('Arabic text: Arabic letters, no diacritics, Western digits; English text has no Arabic', () => {
+  assert.equal(DIACRITIC.test('حارسـ'.replace(/لـ(?= [A-Za-z])/g, 'ل')), true, 'a tatweel elsewhere still fails');
   for (const [key, value] of Object.entries(ar)) {
     for (const text of leaves(value)) {
-      assert.equal(DIACRITIC.test(text), false, `${key}: no diacritics or tatweel in "${text}"`);
+      // One tatweel is allowed: «الـ» / «لـ» before an English term (decision-368: «حارس الـ push», «مطابق لـ main»).
+      const bare = String(text).replace(/لـ(?= [A-Za-z])/g, 'ل');
+      assert.equal(DIACRITIC.test(bare), false, `${key}: no diacritics or tatweel in "${text}"`);
       assert.equal(NON_WESTERN_DIGIT.test(text), false, `${key}: Western digits only in "${text}"`);
       assert.equal(/"/.test(text), false, `${key}: no double quote (the text goes into attributes)`);
     }
@@ -216,9 +219,11 @@ test('the server sends the page in the project language, with the dictionary ins
 
 test('Arabic plurals say the number once and agree with it', () => {
   const p = (key, n, vars) => i18n.plural('ar', key, n, vars);
-  assert.equal(p('server.janitor.removed', 1, { list: 'x' }), '🧹 المنظف أزال نسخة عمل واحدة منتهية (مدمجة ونظيفة، أو رابطها مكسور): x');
-  assert.match(p('server.janitor.removed', 3, { list: 'x' }), /أزال 3 نسخ عمل/);
-  assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 نسخة عمل/);
+  assert.equal(p('server.janitor.removed', 1, { list: 'x' }), '🧹 المنظف أزال worktree واحدا منتهيا (مدمجا ونظيفا، أو رابطه مكسور): x');
+  assert.match(p('server.janitor.removed', 2, { list: 'x' }), /أزال اثنين من الـ worktrees، كلاهما منته \(مدمج ونظيف/);
+  assert.match(p('server.janitor.removed', 3, { list: 'x' }), /أزال 3 worktrees منتهية \(مدمجة ونظيفة/);
+  assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 worktree منتهيا \(مدمجا ونظيفا/);
+  assert.match(p('server.janitor.removed', 100, { list: 'x' }), /أزال 100 worktree منته \(مدمج ونظيف/);
   assert.equal(p('more', 1), 'واختبار آخر');
   assert.equal(p('more', 4), 'و4 اختبارات أخرى');
   assert.equal(p('notify.waitingMany', 2, { title: 't' }), 'بطاقتان جديدتان، أولاهما: t');
@@ -246,4 +251,31 @@ test('the help window names every button of an idea card, in the words of the bu
     }
     assert.ok(words['help.r5.do'].includes(`«${words['btn.backToSuggestions']}»`), 'and how a parked idea comes back');
   }
+});
+
+test('Arabic page text uses the terms of decision-368 (TASK-662)', () => {
+  const values = [];
+  const walk = (v) => { if (typeof v === 'string') values.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  walk(ar);
+  assert.ok(values.length > 500, 'the Arabic dictionary was read');
+  const text = values.join('\n');
+  for (const old of ['وكيل', 'الوكيل', 'وكلائ', 'السيرفر', 'المراقبة', 'الإيداع', 'إيداع', 'نسخة عمل', 'نسخ عمل', 'نسختي عمل', 'مجلدات العمل', 'نسخ المهام', 'الفرع الرئيسي', 'خطاف', 'الكاش', 'نتيجة محفوظة', 'توكن', 'حارس النشر', 'لا يفحص النشر']) {
+    assert.ok(!text.includes(old), `no «${old}» left in the Arabic texts`);
+  }
+  const t = (key) => i18n.translate('ar', key, {});
+  assert.equal(t('gear.pushGuard'), 'حارس الـ push');
+  assert.equal(t('gear.pushGuardOff'), 'متوقف: لا يفحص الـ push.');
+  assert.equal(t('sec.mergeDeploy'), 'الدمج (merge) والنشر');
+  assert.equal(t('ops.deploys'), 'النشر (deploy)');
+  assert.equal(t('gates.th')[3], 'commit');
+  assert.equal(t('tlog.merge'), 'دمج في main');
+  assert.match(t('server.janitor.ask'), /^🧹 المنظف \(janitor\): worktrees متوقفة/);
+  assert.match(t('server.health.sandbox'), /لوحة المتابعة \(monitor\)/);
+  assert.match(t('server.health.codeGone'), /ملفات الخادم حذفت/);
+  assert.match(t('project.sharesTip'), /^الـ tokens لكل نموذج/);
+  assert.equal(t('server.janitor.needsReview'), 'يحتاج إلى مراجعة');
+  assert.equal(t('server.janitor.card.worktree.keep'), 'إبقاؤه');
+  assert.equal(t('server.janitor.card.worktree.finish'), 'إنهاؤه أو إزالته');
+  assert.equal(t('server.janitor.card.worktree.recommend'), 'إنهاؤه أو إزالته');
+  assert.match(t('server.janitor.card.worktree.finishEffect'), /^يفحص المنسق ما فيه أولا/);
 });

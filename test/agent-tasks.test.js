@@ -176,6 +176,15 @@ test('one agent on two tasks: one row in Live operations, and neither task is le
   assert.deepEqual(board.ready.filter((id) => id !== 'TASK-4'), []);
 });
 
+// TASK-659: a build started past the credit with [sub: reason] carries the reason to the page, on its task row and in the workers
+test('an agent started past the credit with [sub: reason] brings its reason to the page', async (t) => {
+  const board = await boardOf(t, { 1: 'In Progress', 2: 'In Progress' }, [row('exec-a', 'executor', 'TASK-1', { creditReason: 'needs a browser' }), row('exec-b', 'executor', 'TASK-2')]);
+  const agentOf = (id) => board.state.pipeline.rows.find((r) => r.id === id).agent;
+  assert.equal(agentOf('TASK-1').creditReason, 'needs a browser');
+  assert.equal(agentOf('TASK-2').creditReason, undefined);
+  assert.deepEqual(board.state.workers.map((w) => [w.taskId, w.creditReason]).sort(), [['TASK-1', 'needs a browser'], ['TASK-2', undefined]]);
+});
+
 test('the main task is closed first: the agent goes on under the other one and is not shown as finished', async (t) => {
   const board = await boardOf(t, { 1: 'Done', 2: 'In Progress' }, [row('exec-a', 'executor', 'TASK-1', { alsoTasks: ['TASK-2'] })]);
   const second = board.state.pipeline.rows.find((r) => r.id === 'TASK-2');

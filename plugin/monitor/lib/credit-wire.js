@@ -18,6 +18,7 @@
 //   the key, a higher limit or a new yes opens a window of the system, and the tasks, the pause and the clicks the host reads itself, from the
 //   project. The server has looked for the page's cookie before it hands a click on; the host cannot know that, and nothing may be built on it.
 const { creditChangeText } = require('./credit-changes');
+const { CREDIT_TASK } = require('./credit-folder');
 
 const MAX_TO_HOST = 16 * 1024;
 const MAX_FROM_HOST = 4 * 1024 * 1024;
@@ -29,7 +30,7 @@ const isId = (value) => Number.isSafeInteger(value) && value > 0;
 const isText = (value, max = 4096) => typeof value === 'string' && value.length <= max;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 const isList = (value, isItem) => Array.isArray(value) && value.length <= 5000 && value.every(isItem);
-const isTask = (value) => isText(value, 100) && /^[A-Za-z]+-[\d.]+$/.test(value);
+const isTask = (value) => isText(value, 100) && CREDIT_TASK.test(value); // the one id a credit folder can have (lib/credit-folder.js)
 const isTasks = (value) => isList(value, isTask);
 
 const isForHost = (message) => (hasOnly(message, ['id', 'call', 'body']) ? isId(message.id) && CALLS.includes(message.call) && isPlain(message.body)

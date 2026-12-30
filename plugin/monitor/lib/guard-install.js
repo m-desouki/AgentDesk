@@ -62,12 +62,12 @@ const warningIn = (config, hooksOut) => {
   } catch { return ''; } // no repository, or no hook
 };
 const staleHookWarning = (config) => {
-  try { return warningIn(config, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return ''; }
+  try { return warningIn(config, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })); } catch { return ''; }
 };
 // The same for the server, which must go on answering while git hangs: '' also when git did not answer in a few seconds. Never rejects.
 const staleHookWarningAsync = (config) => new Promise((resolve) => {
   try {
-    execFile('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }, (e, stdout) => resolve(e ? '' : warningIn(config, stdout)));
+    execFile('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', windowsHide: true }, (e, stdout) => resolve(e ? '' : warningIn(config, stdout)));
   } catch { resolve(''); }
 });
 
@@ -78,7 +78,7 @@ const main = () => {
   let config = null;
   try { config = loadConfig(); } catch (e) { stop(2, e.message); }
   try {
-    const git = (...words) => path.resolve(config.repo, execFileSync('git', ['-C', config.repo, 'rev-parse', ...words], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
+    const git = (...words) => path.resolve(config.repo, execFileSync('git', ['-C', config.repo, 'rev-parse', ...words], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim());
     const shared = git('--git-common-dir');
     // The hook serves every worktree and names one config file, which must not go away with a worktree.
     if (git('--git-dir') !== shared) stop(1, `${config.repo} is a git worktree; run this in the main folder. Nothing was changed`);

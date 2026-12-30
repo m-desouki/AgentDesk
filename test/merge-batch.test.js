@@ -9,6 +9,9 @@ const { CLI_FILE, git, makeProject, projectEnv } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const { LEDGER, guardLedgerOf } = require('../plugin/monitor/lib/merge-guarded');
 const { mergeBatch, pairOf } = require('../plugin/monitor/lib/merge-batch');
+const { closableTaskIds } = require('../plugin/monitor/lib/merged-tasks');
+const { claimMerges, taskMergeOf } = require('../plugin/monitor/lib/task-refs');
+const { mergeFacts } = require('../plugin/monitor/lib/state-claims');
 
 // main, and one branch per task, each adding the file <task>.txt (or `files[task]`). bad: tasks whose file makes the stub gate fail.
 const setUp = ({ tasks = ['TASK-1', 'TASK-2', 'TASK-3'], files = {}, config: extra = {}, guard = false } = {}) => {
@@ -318,7 +321,21 @@ test('each gate runs in a clean worktree of its own: what a gate\'s tests leave 
   assert.equal(project.worktrees(), 1);
 });
 
-test('a gate whose record says the checkout was not clean writes no line and moves nothing', async () => {
+test('a gate whose record says the checkout was not clean before its tests writes no line and moves nothing', async () => {
+  const project = setUp();
+  const runGate = async ({ task, commit }) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ [task]: { task, result: 'passed', commit, dirty: true, dirtyAtStart: true } }));
+    return 'pass';
+  };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.equal(result.outcome, 'not-run');
+  assert.match(result.lines.join('\n'), /not clean before its tests: nothing recorded/);
+  assert.deepEqual([project.head(), project.ledger(), result.pending], [project.base, [], ['TASK-1', 'TASK-2', 'TASK-3']]);
+});
+
+// TASK-644 (A4-9): a suite that leaves an untracked file behind made every batch "not clean", while the single form merged
+test('files the tests left behind (dirty at the end only) do not stop a batch, as they do not stop the single form', async () => {
   const project = setUp();
   const runGate = async ({ task, commit }) => {
     fs.mkdirSync(project.stateDir, { recursive: true });
@@ -326,9 +343,8 @@ test('a gate whose record says the checkout was not clean writes no line and mov
     return 'pass';
   };
   const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
-  assert.equal(result.outcome, 'not-run');
-  assert.match(result.lines.join('\n'), /not clean: nothing recorded/);
-  assert.deepEqual([project.head(), project.ledger(), result.pending], [project.base, [], ['TASK-1', 'TASK-2', 'TASK-3']]);
+  assert.equal(result.outcome, 'merged', result.lines.join('\n'));
+  assert.equal(project.ledger().length, 1);
 });
 
 test('a task the bisect did not blame loses the failed record of the whole batch; a stop lists the tasks not tried', async () => {
@@ -343,4 +359,44 @@ test('a task the bisect did not blame loses the failed record of the whole batch
   const checks = project.checks();
   assert.equal(checks['TASK-3'], undefined, 'TASK-3 was in the failing batch, but not to blame');
   assert.equal(checks['TASK-2'].result, 'failed');
+});
+
+// TASK-676 (audit P4-F11): TASK-2's branch is an ancestor of TASK-1's (a stacked branch)
+const stacked = () => {
+  const project = setUp({ tasks: ['TASK-2'] });
+  const { root } = project;
+  git(root, 'checkout', '-q', '-b', 'task-1', 'task-2');
+  fs.writeFileSync(path.join(root, 'TASK-1.txt'), 'TASK-1\n');
+  git(root, 'add', '--', 'TASK-1.txt');
+  git(root, 'commit', '-q', '-m', 'TASK-1.txt');
+  git(root, 'checkout', '-q', 'main');
+  return project;
+};
+
+test('a branch an earlier merge of the batch brought in goes with that merge, not "already in the protected branch"', async () => {
+  const project = stacked();
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: gateStub(project).run });
+  assert.deepEqual([result.outcome, result.merged, result.left], ['merged', ['TASK-1', 'TASK-2'], []]);
+  assert.equal(project.checks()['TASK-2'].result, 'passed');
+  // TASK-2 has no merge commit of its own: the carrier's subject names it, and every reader of merges finds it there
+  const subject = 'Merge TASK-1: branch task-1 (with TASK-2)';
+  assert.deepEqual(project.subjects(project.base), [subject]);
+  assert.deepEqual(closableTaskIds([{ subject, date: '2026-12-30T10:00:00Z' }]).ids, ['2', '1']);
+  const rows = claimMerges([{ sha: 'a'.repeat(40), tip: 'b'.repeat(40), subject, date: '2026-12-30T10:00:00Z', backlogId: 'TASK-1', branchId: 'TASK-1' }], [{ id: 'TASK-1' }, { id: 'TASK-2' }]);
+  assert.deepEqual(rows.map((row) => row.backlogId), ['TASK-1', 'TASK-2']);
+  assert.equal(mergeFacts(project.config, 'TASK-2').merged, true);
+  // its branch is still there, at a tip that is no merge's second parent
+  const asked = (id, tipMerged) => taskMergeOf({ id, branch: id.toLowerCase(), tip: 'c'.repeat(40), merges: rows, tipMerged });
+  assert.equal(asked('TASK-2', true)?.subject, subject);
+  assert.equal(asked('TASK-2', false), null, 'a new tip that is not in main is work not merged');
+  assert.equal(asked('TASK-3', true), null);
+  const server = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'server.js'), 'utf8');
+  assert.equal(server.match(/tipMerged: !!branch && isBranchMerged\(branch\)/g)?.length, 2, 'the pipeline row and the task detail say it');
+});
+
+test('when that merge fails its gate, the branch inside it is tried again by itself', async () => {
+  const project = stacked();
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: gateStub(project, ['TASK-1']).run });
+  assert.deepEqual([result.failed, result.merged, result.left, result.pending], [['TASK-1'], ['TASK-2'], [], []]);
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-2: branch task-2']);
 });

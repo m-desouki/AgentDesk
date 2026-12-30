@@ -41,7 +41,7 @@ test('the line: up to three marks with the first one lit, the count, and no mode
     const line = page.schedRowHtml(busy, NOW);
     assert.match(line, /^<button type="button" class="sg" id="sched-open" aria-haspopup="dialog" aria-label="[^"]+" title="[^"]+">/);
     assert.deepEqual([count(line, 'class="sg-chip'), count(line, 'class="sg-chip first"')], [3, 1]);
-    assert.equal(textOf(line), `|${i18n.translate(language, 'sched.ui.title')}|TASK-31|TASK-33|TASK-35|4|`);
+    assert.equal(textOf(line), `|${i18n.translate(language, 'sched.ui.title')}|TASK-31|TASK-33|TASK-35|4|${i18n.translate(language, 'sched.ui.go')}|`, 'the count, then «Open» as on the other rows of the alert strip');
     assert.equal(/mdot|Sonnet|sg-warn/.test(line), false);
   }
   assert.match(PAGES.en.schedRowHtml(busy, NOW), /title="TASK-31 · title of TASK-31 · Review: the build finished 6m ago · 3 tasks wait on it"/);
@@ -50,7 +50,7 @@ test('the line: up to three marks with the first one lit, the count, and no mode
 test('the line is calm when nothing is fresh and free, hidden when there is no open work or the scheduler is off', () => {
   const calm = scheduleOf([item('TASK-1', 'start-build', { blocked: { code: 'owner' } }), item('TASK-2', 'start-build', { readyAt: NOW - 9 * HOUR })]);
   assert.match(PAGES.en.schedRowHtml(calm, NOW), /class="sg calm"/);
-  assert.equal(textOf(PAGES.en.schedRowHtml(calm, NOW)), '|Ready now|Nothing is ready now · 1 waiting on other work · 1 not moving|');
+  assert.equal(textOf(PAGES.en.schedRowHtml(calm, NOW)), '|Ready now|Nothing is ready now · 1 waiting on other work · 1 not moving|Open|');
   assert.equal(PAGES.en.schedRowHtml(scheduleOf([]), NOW), '');
   assert.equal(PAGES.en.schedRowHtml({ status: 'off', ready: [], idle: [], waiting: [] }, NOW), '');
   assert.match(html, /const markup = schedData \? schedRowHtml\(schedData, Date\.now\(\), state\) : '';\s+box\.hidden = !markup;/, 'no gap or border when it is empty');
@@ -167,14 +167,15 @@ test('a long waiting list keeps its tail under a closed fold', () => {
 
 test('view only: the line opens the drawer and nothing else; one GET, no POST, no tabs', () => {
   const code = between('// ---- The scheduler («Ready now»)', '// ---- The report drawer');
-  assert.deepEqual(code.match(/fetch\([^)]*\)/g), ["fetch('/api/schedule', { cache: 'no-store' })"]);
+  assert.deepEqual(code.match(/(?:fetch|timedRead)\([^)]*\)/g), ["timedRead('/api/schedule')"]); // a GET with a time limit (timedRead)
   assert.equal(/postAction|sendAction|actButton|method:|class="act\b|data-type=/.test(code), false);
   assert.equal(count(PAGES.en.schedBodyHtml(busy, NOW), '<button'), 0);
   assert.match(code, /if \(e\.target\.closest\('#sched-open'\)\) openSched\(\);/);
-  // inside the health section, the last of the lines under its cards (their panel closes, then the section)
-  assert.match(html, /id="health" [^\n]*<div class="alerts" id="alerts" role="list"><\/div><div class="pausebar creditbar" .*<\/div><div class="pausebar" .*<\/div><div id="sched" hidden><\/div><\/div><\/section>/);
+  // an info row of the alert strip under the header (TASK-665): after the coordinator role, before the last full gate
+  assert.match(html, /id="as-rows-info"><div id="alerts-info"><\/div><div id="roleline" hidden><\/div><div id="sched" hidden><\/div><div id="phase0line" hidden><\/div><\/div>/);
   const drawer = between('<aside class="drawer sched-drawer" id="sched-drawer" role="dialog"', '</aside>');
   assert.equal(/role="tab/.test(drawer), false);
   assert.match(drawer, /class="sd-foot">.*data-i18n="sched\.ui\.foot"/);
-  assert.match(html, /page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !gearOpen/, 'the page never reloads itself under an open drawer');
+  assert.match(html, /page !== pageVersion && !holdsReload\(\)/, 'the page never reloads itself under an open drawer');
+  assert.match(html, /const holdsReload = \(\) => Boolean\(drawerId \|\| schedOpen \|\| dockOpen \|\| gearOpen/);
 });

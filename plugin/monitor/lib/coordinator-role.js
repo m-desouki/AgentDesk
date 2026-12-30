@@ -45,7 +45,8 @@ const compactInstructions = () => [
 // ---- the border -----------------------------------------------------------------------------------------------------------
 // A link that points nowhere yet is followed too: a write through it lands where it points. After 40 links (a loop) the answer is ''.
 const real = (target, links = 0) => {
-  try { return fs.realpathSync(target); } catch { /* not there yet: its folder may be */ }
+  // .native gives the names as the disk spells them: on a disk that does not mind the case, another spelling is the same folder
+  try { return fs.realpathSync.native(target); } catch { /* not there yet: its folder may be */ }
   try {
     const to = fs.readlinkSync(target);
     return links < 40 ? real(path.resolve(path.dirname(target), to), links + 1) : '';

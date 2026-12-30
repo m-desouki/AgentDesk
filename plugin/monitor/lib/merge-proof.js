@@ -17,8 +17,10 @@ const isPutOnTip = (facts) => tipVerdictOf(facts) === 'put';
 
 // What the reflog says of the tip: 'put' (only put there, as above), 'made' (a commit, merge or rebase of its own made it there and
 // nothing says otherwise), or '' (it says nothing clear).
-const tipVerdictOf = ({ reflog, branch, tip, main, upstreamOf = () => '' }) => {
-  const isMain = (source) => source === main || source.endsWith(`/${main}`);
+// remotes: the names of the remotes whose main counts as main. A local branch whose name ends in /main is a branch like any other.
+const tipVerdictOf = ({ reflog, branch, tip, main, upstreamOf = () => '', remotes = ['origin', 'upstream'] }) => {
+  const names = new Set([main, `refs/heads/${main}`, ...remotes.flatMap((remote) => [`${remote}/${main}`, `remotes/${remote}/${main}`, `refs/remotes/${remote}/${main}`])]);
+  const isMain = (source) => names.has(source);
   const isUnclear = (source) => source === 'FETCH_HEAD' || source.startsWith('@{u') || (source !== branch && source.endsWith(`/${branch}`));
   const actions = String(reflog || '').split('\n').map((line) => line.split('\x1f')).filter(([sha]) => sha === tip).map(([, action = '']) => action);
   const verdictOf = (action) => {

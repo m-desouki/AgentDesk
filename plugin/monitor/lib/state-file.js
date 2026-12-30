@@ -59,10 +59,16 @@ let say = (error) => console.error(`state file: ${error.message}`);
 const onRefused = (work) => { say = work; };
 const sayRefused = (error) => { if (said.has(error.refused)) return; said.add(error.refused); say(error); };
 
+// JSON that parses and is not what a state file holds: null anywhere, or anything but an object where an object is expected. fallback: what
+// the reader starts from without the file.
+const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const fitsState = (value, fallback) => value !== null && (!isPlain(fallback) || isPlain(value));
+
 // For a reader that can do without the file: the fallback when it is missing, broken or refused. A refused one is said, never dropped in
 // silence. Whoever writes what it read must not use these.
 const orElse = (read) => (file, fallback) => { try { return read(file); } catch (e) { if (isRefused(e)) sayRefused(e); return fallback; } };
-const readStateJsonOr = orElse(readStateJson);
+const readJsonOr = orElse(readStateJson);
+const readStateJsonOr = (file, fallback) => { const value = readJsonOr(file, fallback); return fitsState(value, fallback) ? value : fallback; };
 const readStateTextOr = orElse(readStateText);
 
 const writeOpened = ({ fd }, text, sync) => { try { fs.writeFileSync(fd, text); if (sync) fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
@@ -91,4 +97,4 @@ const endOnRefusal = (command) => process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
-module.exports = { MAX_JSON_BYTES, MAX_LINES_BYTES, maxBytesOf, isRefused, openStateFile, readStateText, readStateJson, readStateJsonOr, readStateTextOr, appendStateText, openToAppend, emptyStateFile, checkWritable, onRefused, sayRefused, endOnRefusal };
+module.exports = { MAX_JSON_BYTES, MAX_LINES_BYTES, maxBytesOf, isRefused, openStateFile, readStateText, readStateJson, readStateJsonOr, readStateTextOr, fitsState, appendStateText, openToAppend, emptyStateFile, checkWritable, onRefused, sayRefused, endOnRefusal };

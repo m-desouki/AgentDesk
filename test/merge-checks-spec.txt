@@ -1,0 +1,38 @@
+TAP version 13
+not ok 1 - X
+  ---
+  location: '/w/test/a.test.js:1:1'
+  failureType: 'testCodeFailure'
+  ...
+# tests 1
+# pass 0
+# fail 1
+# cancelled 0
+✖ real break (0.805708ms)
+✔ printer (0.222ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 94.647875
+
+✖ failing tests:
+
+test at test/a.test.js:2:1
+✖ real break (0.805708ms)
+  AssertionError [ERR_ASSERTION]: broken by the branch
+      at TestContext.<anonymous> (/work/test/a.test.js:2:35)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: 'fail',
+    diff: 'simple'
+  }

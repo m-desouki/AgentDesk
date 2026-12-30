@@ -120,7 +120,9 @@ test('a gate lock from another container: waited for, listed as running elsewher
   assert.deepEqual(gateLock.liveGateHolders(dir, { inspect: () => new Map() }), [{ pid: DEAD_PID, id: 'MAIN', elsewhere: true, file }]);
   write(Date.now() - gateLock.MAX_UNVERIFIED_HOLD_MS - 1000);
   assert.deepEqual(gateLock.liveGateHolders(dir), []);
-  assert.equal(gateLock.acquire('id-MAIN', { dir }).ok, true);
+  // taken once it stayed unrenewed for a renewal period of this waiter's awake time (TASK-672, P4-F5)
+  let ms = 0;
+  assert.equal(gateLock.acquire('id-MAIN', { dir, waitMs: 2000, pollMs: 20, probes: { mono: () => (ms += gateLock.AGED_CONFIRM_MS) } }).ok, true);
 });
 
 test('a lock names the process space of its writer; one without it is local everywhere but on Linux', () => {

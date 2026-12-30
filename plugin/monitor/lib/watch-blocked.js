@@ -5,7 +5,7 @@
 const path = require('path');
 const { pidAlive } = require('./pid-alive');
 const { pidIsLocal } = require('./file-lock');
-const { startOf } = require('./platform');
+const { startOf, sameStart } = require('./platform');
 const { readStateText } = require('./state-file');
 
 const BLOCKED_EXIT = 3;
@@ -20,7 +20,7 @@ const serverProcessRuns = (stateDir, { alive = pidAlive, startTime = startOf } =
   try { record = JSON.parse(readStateText(path.join(stateDir, 'run', 'server.json'))); } catch { return false; }
   if (!record || !Number.isInteger(record.pid) || record.pid <= 0 || !pidIsLocal(record) || !alive(record.pid)) return false;
   const now = record.procStart ? startTime(record.pid) : '';
-  return !(now && now !== record.procStart);
+  return sameStart(record.procStart, now, record.startFormat) !== false; // a record of an older version in another language: not known, counts
 };
 
 // check (what lib/issued-check.js answered) with its reason in words true of what is known: a refused connection to a server whose

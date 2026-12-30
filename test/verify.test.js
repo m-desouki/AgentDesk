@@ -112,6 +112,7 @@ test('a gate on a dirty checkout says so in its record, and a git status that fa
   assert.equal(dirty.status, 0);
   assert.equal(checksOf(project)['TASK-1'].result, 'passed');
   assert.equal(checksOf(project)['TASK-1'].dirty, true);
+  assert.equal(checksOf(project)['TASK-1'].dirtyAtStart, true, 'the file was there before the tests (TASK-644)');
   assert.match(dirty.stdout, /\+ uncommitted changes/);
   assert.ok(!dirty.stdout.includes('from the gate cache'), 'a dirty checkout never comes from the cache');
   // the gate script dirties the checkout itself: flagged too
@@ -120,6 +121,7 @@ test('a gate on a dirty checkout says so in its record, and a git status that fa
   git(self.root, 'add', '-A'); git(self.root, 'commit', '-q', '-m', 'gate script');
   assert.equal(runScript(self, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0);
   assert.equal(checksOf(self).MAIN.dirty, true);
+  assert.equal(checksOf(self).MAIN.dirtyAtStart, undefined, 'only the tests left a file behind: `merge` does not count it');
 
   // git status cannot run (an index that git refuses): unknown is treated as dirty, so nothing is served from or written to the cache
   const broken = gateProject('node gate.js');
@@ -163,4 +165,12 @@ test('a gate that runs past its time limit is stopped, fails and frees its locks
   assert.equal(check.result, 'failed');
   assert.match(check.note, /ran longer than 1s/);
   assert.deepEqual(fs.readdirSync(path.join(project.stateDir, 'locks')).filter((name) => name.endsWith('.lock')), []);
+});
+
+test('a gate asked for as task-12 is recorded as TASK-12, where the page and merge read it', () => {
+  const project = gateProject('node gate.js');
+  const run = runScript(project, 'verify.js', ['task-12', project.root], { env: { ...GATE_ENV, AGENTDESK_GATE_LANE: 'full' } });
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(checksOf(project)), ['TASK-12']);
+  assert.ok(fs.existsSync(path.join(project.stateDir, 'logs', 'TASK-12.log')));
 });

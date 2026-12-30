@@ -30,6 +30,7 @@ const { settledByOwner } = require('./owner-wait');
 const { tasksOf } = require('./agent-tasks');
 const { isJob } = require('./job-host');
 const { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
+const { keyOf, sameTask, taskIn } = require('./task-id');
 
 const GROUP_ORDER = ['owner', 'review', 'notStarted', 'stalled', 'deferred'];
 
@@ -54,6 +55,8 @@ const ownerCards = ({ decisions, userActions, waits }) => {
   return byTask;
 };
 
+// liveTaskIds as the agent rows spell them: TASK-3 there is the task whose file says TASK-003 (lib/task-id.js).
+const liveCheck = (liveTaskIds) => { const keys = new Set([...liveTaskIds].map(keyOf).filter(Boolean)); return (id) => liveTaskIds.has(id) || keys.has(keyOf(id)); };
 const dependenciesOf = (task) => (Array.isArray(task.dependencies) ? task.dependencies : String(task.dependencies || '').split(',')).map(taskRefOf).filter(Boolean);
 
 // stopped: name only what the coordinator said, no backlog dependency (lib/waiting-on.js).
@@ -78,7 +81,7 @@ const startReason = (task, { tasksById, saidByTask }) => {
   const waits = waitsOfTask(task, { tasksById, saidByTask });
   if (waits.waitingOn) return { kind: 'dep', reason: 'dep', ...waits };
   if (needsMockup(task)) return { kind: 'mock', reason: 'mockup' };
-  const back = saysNone(said) ? '' : dependenciesOf(task).find((ref) => ref !== id && tasksById.has(ref) && tasksById.get(ref).status !== 'Done');
+  const back = saysNone(said) ? '' : dependenciesOf(task).find((ref) => !sameTask(ref, id) && taskIn(tasksById, ref) && taskIn(tasksById, ref).status !== 'Done');
   return back ? { kind: 'idle', reason: 'cycle', cycleWith: back } : { kind: 'idle', reason: 'notStarted' };
 };
 
@@ -102,10 +105,11 @@ const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, cr
 // waits(card): the card still waits on the owner.
 const waitContext = ({ tasks, decisions = [], userActions = [], liveTaskIds = new Set(), saidByTask = new Map(), waits }) => {
   const byTask = ownerCards({ decisions, userActions, waits });
+  const isLive = liveCheck(liveTaskIds);
   return {
     cardsByTask: byTask,
     // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
-    awaitsApproval: (task) => task.status === 'To Do' && needsDecision(task) && !task.asked && !liveTaskIds.has(task.id) && waits(task),
+    awaitsApproval: (task) => task.status === 'To Do' && needsDecision(task) && !task.asked && !isLive(task.id) && waits(task),
     tasksById: new Map(tasks.filter(Boolean).map((t) => [taskRefOf(t.id), t])),
     saidByTask,
   };
@@ -117,8 +121,8 @@ const startHold = (task, context) => {
   if (start.reason === 'mockup') return { code: 'mockup' };
   if (start.reason !== 'dep' && start.reason !== 'cycle') return isOwnStatus(task) ? { code: 'status', status: String(task.status) } : null;
   const id = taskRefOf(task.id);
-  const isOpen = (ref) => ref !== id && context.tasksById.has(ref) && context.tasksById.get(ref).status !== 'Done';
-  const waitsBack = (ref) => dependenciesOf(context.tasksById.get(ref)).includes(id);
+  const isOpen = (ref) => !sameTask(ref, id) && Boolean(taskIn(context.tasksById, ref)) && taskIn(context.tasksById, ref).status !== 'Done';
+  const waitsBack = (ref) => dependenciesOf(taskIn(context.tasksById, ref)).some((dep) => sameTask(dep, id));
   const open = [...new Set(dependenciesOf(task))].filter(isOpen);
   if (start.reason === 'cycle') return { code: 'cycle', on: open };
   const others = open.filter((ref) => !waitsBack(ref));
@@ -169,6 +173,7 @@ const remainingTasks = ({ tasks = [], decisions = [], userActions = [], liveTask
   const putOffByCard = new Set(decisions.filter((d) => d.deferred && d.open !== false).flatMap(askedTasksOf));
   const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults, putOffByCard };
   const work = { lastRunByTask, finishedParts: partsDone([...tasks, ...putAway]) };
+  const isLive = liveCheck(liveTaskIds);
   const shownId = (id) => normalId(id) || String(id || '');
   const live = new Set([...shownTaskIds, ...pipelineRows.map((row) => row.id)].map(shownId));
   const open = tasks.filter((t) => t && t.status !== 'Done' && shownId(t.id));
@@ -186,7 +191,7 @@ const remainingTasks = ({ tasks = [], decisions = [], userActions = [], liveTask
       // a wait or a missing mockup keeps its reason, and the failed check is said beside it: neither hides the other
       const beside = task.checkFailed && ((task.status === 'To Do' && ['dep', 'mockup', 'cycle'].includes(settled.reason)) || (settled.reason === 'idle' && !!settled.waitingOn));
       // a To Do task that was begun and that nobody is on is not «not started»
-      const begun = shownStatus(task) === 'To Do' && !liveTaskIds.has(task.id) && !['deferred', 'credit'].includes(settled.reason) && hasBegun(task, work);
+      const begun = shownStatus(task) === 'To Do' && !isLive(task.id) && !['deferred', 'credit'].includes(settled.reason) && hasBegun(task, work);
       const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}), ...(begun ? { begun: true } : {}) };
       return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why) };
     })

@@ -345,7 +345,7 @@ test('a background deploy, MAIN gate, bulk-approve or systemd-run becomes a work
   const agents = readJson(path.join(project.stateDir, 'agents.json'));
   const deploy = agents['deploy-1a2b3c4'];
   assert.deepEqual([deploy.status, deploy.note, deploy.task, deploy.agentId, deploy.recordedBy], ['working', 'نشر النسخة 1a2b3c4 إلى الموقع', 'TASK-44', 'bg12345', 'hook-job']);
-  assert.equal(agents['job-gate-main-bgmain01'].note, 'الفحص الكامل للفرع الرئيسي');
+  assert.equal(agents['job-gate-main-bgmain01'].note, 'الفحص الكامل على main');
   assert.equal(agents['job-bulk-approve-bgbulk01'].note, 'اعتماد جماعي (bulk-approve) على الخادم');
   assert.equal(agents['job-systemd-bgsysd01'].note, 'مهمة إنتاج على الخادم (rebuild-index)');
   const feed = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8');
@@ -392,7 +392,7 @@ test('the shell\'s task notification settles the row when it reaches the session
   assert.deepEqual([agents['deploy-1a2b3c4'].status, agents['deploy-1a2b3c4'].step], ['done', 'انتهى بنجاح']);
   assert.deepEqual([agents['job-gate-main-bgfail'].status, agents['job-gate-main-bgfail'].step], ['failed', 'فشل (رمز الخروج 1)']);
   assert.equal(agents['job-systemd-bgkill'].status, 'stopped');
-  assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /فشل: الفحص الكامل للفرع الرئيسي/);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /فشل: الفحص الكامل على main/);
 });
 
 test('a job whose result comes late ended when a turn first ended without it, not when the result came', () => {
@@ -436,7 +436,8 @@ test('hooks.json routes UserPromptSubmit, Stop and background Bash to the guard'
   assert.match(hooks.UserPromptSubmit[0].hooks[0].command, /session-guard\.js/);
   assert.match(hooks.Stop[0].hooks[0].command, /session-guard\.js/);
   const bashPost = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash');
-  assert.match(bashPost.hooks[0].command, /on-bash\.sh" background; exit 0$/);
+  assert.match(bashPost.hooks[0].command, /on-bash\.sh" post; exit 0$/);
+  assert.match(hooks.PostToolUseFailure.find((entry) => entry.matcher === 'Bash').hooks[0].command, /on-bash\.sh" failed; exit 0$/);
   const filter = fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), 'utf8');
   assert.match(filter, /background\)\n.*run_in_background.*session-guard\.js/);
 });
@@ -1546,4 +1547,62 @@ test('(TASK-523) a number given on an earlier turn does not count for a card ope
   nudges.cards.one = { ...nudges.cards.one, at: minutesAgo(30), mattersAt: minutesAgo(30) }; // as card.js action-open leaves it: no PostToolUse this turn
   fs.writeFileSync(file, JSON.stringify(nudges));
   assert.equal(stopWith(project, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'), null);
+});
+
+// ---- TASK-664: picked clicks whose work ended ------------------------------------------------------------------------------
+const picked = (id, extra = {}) => [{ ...click(id, { createdAt: minutesAgo(45), ...extra }), status: 'pending' }, { id, status: 'picked', at: minutesAgo(44), by: extra.by || 's1' }];
+const writeTask = (project, id, { status = 'Done', label = '', created = minutesAgo(10) } = {}) => {
+  const dir = path.join(project.root, 'backlog', 'tasks');
+  fs.mkdirSync(dir, { recursive: true });
+  const date = created.slice(0, 16).replace('T', ' ');
+  fs.writeFileSync(path.join(dir, `${id.toLowerCase()} - t.md`), `---\nid: ${id}\ntitle: t\nstatus: ${status}\n${label ? `labels:\n  - ${label}\n` : ''}created_date: '${date}'\nupdated_date: '${date}'\n---\n\n## Description\n\nx\n`);
+};
+
+test('Stop names a picked click whose labelled task is Done, and one with no task after 30 minutes; twice each at most, never while stop_hook_active', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  writeTask(project, 'TASK-70', { label: 'decision-7' });
+  writeRequests(project, [...picked('aaaaaaaa11'), ...picked('bbbbbbbb22', { target: 'decision-8', note: 'أضف السطرين' })]);
+  assert.equal(fire(project, { hook_event_name: 'Stop', stop_hook_active: true }).output, null);
+  const first = fire(project, { hook_event_name: 'Stop' }).output;
+  assert.equal(first.decision, 'block');
+  assert.match(first.reason, /decision-7 \(decide «الخيار الأول», request aaaaaaaa11\) clicked 45 min ago: its work ended: TASK-70 Done/);
+  assert.match(first.reason, /decision-8 \(decide «أضف السطرين», request bbbbbbbb22\) clicked 45 min ago: no task is linked to it/);
+  assert.match(fire(project, { hook_event_name: 'Stop' }).output.reason, /aaaaaaaa11/, 'asked a second time');
+  assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null, 'then never again');
+  const rows = fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8');
+  assert.doesNotMatch(rows, /"status":"done"/, 'the hook closes nothing');
+});
+
+test('a click that becomes ended after it was asked about as unlinked is asked about again', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  writeRequests(project, picked('aaaaaaaa11'));
+  fire(project, { hook_event_name: 'Stop' });
+  fire(project, { hook_event_name: 'Stop' });
+  assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null);
+  writeTask(project, 'TASK-70', { label: 'decision-7' });
+  assert.match(fire(project, { hook_event_name: 'Stop' }).output.reason, /its work ended: TASK-70 Done/);
+});
+
+test('no reminder: work still running, a click under 30 minutes with no task, another session\'s click, or coordinatorReminders off', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  writeTask(project, 'TASK-70', { label: 'decision-7', status: 'In Progress' });
+  writeRequests(project, [...picked('aaaaaaaa11'), ...picked('bbbbbbbb22', { target: 'decision-8', createdAt: minutesAgo(10) }), ...picked('cccccccc33', { target: 'decision-9', by: 's2' })]);
+  assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null);
+  const off = makeProject({ config: { coordinatorReminders: false } });
+  aliveWatcher(off);
+  writeRequests(off, picked('aaaaaaaa11'));
+  assert.equal(fire(off, { hook_event_name: 'Stop' }).output, null);
+});
+
+test('TASK-676 P3-F22, F23, F24: a fence inside a line, a request word in Arabic, and the phrase as it is written', () => {
+  const { ownerAsksOf } = require('../plugin/monitor/lib/owner-asks');
+  const inline = 'I put the output in a ``` block below. TASK-7 needs your decision.\n\n```\nok 1\n```\n';
+  assert.deepEqual(ownerAsksOf(inline).map((ask) => ask.kind), ['waits']);
+  for (const line of ['طلب الدمج محتاج موافقتك.', 'لماذا وقف: محتاج قرارك.']) assert.deepEqual(ownerAsksOf(line).map((ask) => ask.kind), ['waits'], line);
+  for (const line of ['هطلبك لما أحتاج موافقتك.', 'بعد الاختبارات هحتاج موافقتك.']) assert.deepEqual(ownerAsksOf(line), [], line);
+  assert.deepEqual(ownerAsksOf('I need your ok: type "Ship_v1.4" to release.').map((ask) => ask.phrase), ['Ship_v1.4']);
+  assert.deepEqual(ownerAsksOf('The prototype "x" needs your approval.').map((ask) => ask.phrase), ['']);
 });

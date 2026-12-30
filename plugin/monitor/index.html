@@ -27,8 +27,6 @@
     /* one colour per model family */
     --m-fable: #ff5c6c; --m-opus: #b388ff; --m-sonnet: #6aa0ff; --m-haiku: #e2e05a;
     --hover: rgba(255,255,255,.03); --shadow: rgba(0,0,0,.5); --scrim: rgba(0,0,0,.6); --tip-bg: #2b2b28; --tip-text: #eceae4;
-    /* the picture viewer is dark in both themes */
-    --view-bg: rgba(8,9,12,.92); --view-text: #f4f3ee; --view-btn: #1b2130; --view-hover: #2a3245; --view-line: #6b7180; --view-mark: #4d8dff;
     /* a panel's edge: one soft ring in dark, a ring and a small lift in light */
     --card: 0 0 0 1px rgba(255,255,255,.08);
     --robot-edge: none; /* the white robot in the header needs an edge on the light page only */
@@ -47,7 +45,6 @@
       --on-amber: #ffffff; --on-green: #ffffff; --on-red: #ffffff; --on-blue: #ffffff; --on-teal: #ffffff; --on-amber-soft: #3d2900;
       --m-fable: #c8102e; --m-opus: #7a28c8; --m-sonnet: #1a4fd0; --m-haiku: #666100;
       --hover: rgba(31,30,27,.04); --shadow: rgba(31,30,27,.16); --scrim: rgba(31,30,27,.38); --tip-bg: #2b2b28; --tip-text: #f4f3ee;
-      --view-bg: rgba(8,9,12,.92); --view-text: #f4f3ee; --view-btn: #1b2130; --view-hover: #2a3245; --view-line: #6b7180; --view-mark: #4d8dff;
       --card: 0 0 0 1px rgba(31,30,27,.08), 0 1px 2px -1px rgba(31,30,27,.08), 0 2px 6px rgba(31,30,27,.05);
       --robot-edge: drop-shadow(0 0 .5px rgba(30,35,60,.75));
     }
@@ -346,6 +343,8 @@
   .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; gap: 2px; height: 21px; }
   .ilegend > .il-models { gap: 4px; }
   .il-models::before { content: ''; width: 1px; height: 12px; background: var(--line); } /* the divider is the clouds' own: it moves with them */
+  [dir="rtl"] .il-models { margin-right: auto; direction: ltr; } /* at the far left, Fable → Haiku from left to right */
+  [dir="rtl"] .il-models::before { order: 1; }
   .il-models > span { display: inline-flex; align-items: center; gap: 3px; direction: ltr; unicode-bidi: isolate; }
   .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
   .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
@@ -374,16 +373,33 @@
   .fails ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
   .file { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
-  /* "Today": compact. One row of six small stats when the card is wide enough, else 3 x 2 (the card is the container, so the side rail and a phone both work). */
-  #today-sec { container-type: inline-size; }
-  #today-sec .ph { margin-bottom: 8px; }
-  .today { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  @container (min-width: 420px) { .today { grid-template-columns: repeat(6, minmax(0, 1fr)); } .today:not(:has(> :nth-child(6))) { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-  .today-cell { display: flex; flex-direction: column; justify-content: center; gap: 0; min-height: 50px; padding: 4px 8px; border-radius: 8px; background: var(--sunk); min-width: 0; }
-  .today-cell b { font: 600 17px/1.25 var(--mono); font-variant-numeric: tabular-nums; }
-  .today-cell span { font-size: 11.5px; color: var(--muted); line-height: 1.25; }
-  @container (min-width: 420px) and (max-width: 560px) { .today-cell { padding-inline: 4px; } .today-cell b { font-size: 14px; } .today-cell span { font-size: 11px; } }
-  .today-cell.good b { color: var(--green); } .today-cell.bad b { color: var(--red); }
+  /* «Whole project» on the Agents tab: the whole width above the two columns; four number cells and the share bar in one row when the
+     panel is wide enough, else the bar takes a row of its own (the panel is the container). */
+  .view[data-view="team"] > #project-sec { grid-column: 1 / -1; }
+  #project-sec { container-type: inline-size; padding: 12px 16px 14px; }
+  #project-sec[hidden] { display: none; }
+  .pc-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+  .pc-h h2 { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; }
+  .pc-h h2 > svg { width: 17px; height: 17px; color: var(--muted); align-self: center; }
+  .pc-sub { color: var(--muted); font-size: 11.5px; }
+  .pc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .pc-grid .pc-share { grid-column: 1 / -1; }
+  @container (max-width: 640px) { .pc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (min-width: 900px) { .pc-grid:has(> .pc-share) { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr); } .pc-grid .pc-share { grid-column: auto; } }
+  .pc-cell { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 54px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); }
+  .pc-cell > svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+  .pc-cell.good > svg { color: var(--green); } .pc-cell.bad > svg { color: var(--red); }
+  .pc-v { display: flex; flex-direction: column; min-width: 0; }
+  .pc-v b { font: 600 19px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+  .pc-cell.good .pc-v b { color: var(--green); } .pc-cell.bad .pc-v b { color: var(--red); }
+  .pc-v > span { color: var(--muted); font-size: 11.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pc-v > .pc-since { font-size: 10.5px; }
+  .pc-share { flex-direction: column; align-items: stretch; justify-content: center; gap: 7px; }
+  .pbar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+  .pbar i { display: block; height: 100%; min-width: 2px; background: var(--um, var(--gray)); }
+  .pc-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); font-size: 11.5px; }
+  .pc-legend > bdi { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+  .pc-legend .u-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--um, var(--gray)); }
 
   #ideas .row { flex-wrap: wrap; gap: 6px 9px; padding: 11px 0; }
   #ideas .row > .dot { display: none; }
@@ -475,26 +491,12 @@
   .md pre code { padding: 0; background: none; }
   .kv .tag { gap: 5px; }
   .kv { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  /* pictures on a card and the viewer over the page (decision-335) */
+  /* a card's pictures: one button each, which opens the picture in the system's photos app */
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .thumb { flex: none; width: 120px; height: 76px; padding: 0; overflow: hidden; border-radius: 8px; background: var(--sunk); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; }
-  .thumb:hover:not(:disabled) { background: var(--sunk); box-shadow: 0 0 0 2px var(--blue); }
-  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-  .dlg.viewer { flex-direction: column; justify-content: stretch; gap: 14px; padding: 14px 20px; background: var(--view-bg); color: var(--view-text); }
-  .vbar { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 14px; }
-  .vname { overflow-wrap: anywhere; }
-  .viewer .vclose, .viewer .vnav { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; background: var(--view-btn); color: var(--view-text); box-shadow: 0 0 0 1px var(--view-line); }
-  .viewer .vclose:hover:not(:disabled), .viewer .vnav:hover:not(:disabled) { background: var(--view-hover); }
-  .viewer .vclose { min-height: 34px; padding: 4px 14px; border-radius: 8px; }
-  .viewer svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  /* the stage takes the room, the picture only its own size: a click beside what is drawn lands on the stage and closes */
-  .vstage { flex: 1; align-self: stretch; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 0 90px; }
-  .vpic { display: block; max-width: 100%; max-height: 100%; }
-  .viewer .vnav { position: absolute; top: calc(50% - 22px); width: 44px; height: 44px; padding: 0; border-radius: 50%; }
-  .viewer .vleft { left: 36px; } .viewer .vright { right: 36px; }
-  .vstrip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-  .vstrip .thumb { width: 96px; height: 60px; cursor: pointer; }
-  .vstrip .thumb[aria-current="true"] { box-shadow: 0 0 0 3px var(--view-mark); }
+  /* a link (an SVG) looks like the buttons beside it */
+  .pics { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--blue); text-decoration: none; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap; }
+  a.pics:hover { background: var(--raise); }
+  .pics svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .help { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
   .help.open { display: flex; }
   .help-link { margin-inline-start: auto; flex: none; padding: 2px 6px; background: none; box-shadow: none; color: var(--blue); font-size: 12px; }
@@ -517,10 +519,6 @@
   .ph h2 { display: inline-flex; align-items: center; gap: 7px; }
   .ph h2 > svg { width: 17px; height: 17px; color: var(--muted); }
   .agoc { font-variant-numeric: tabular-nums; }
-  .today-cell { flex-direction: row; align-items: center; justify-content: center; gap: 6px; min-height: 40px; }
-  .today-cell b { display: inline-flex; align-items: center; gap: 6px; }
-  .today-cell b svg { width: 15px; height: 15px; color: var(--muted); }
-  .today-cell.good b svg { color: var(--green); } .today-cell.bad b svg { color: var(--red); }
   .tag.ic { padding: 0 5px; }
   .tag.result-undelivered { margin-inline-start: 6px; }
   .tag.ic svg { width: 14px; height: 14px; }
@@ -534,7 +532,7 @@
   }
 
   /* ---------- Responsive ---------- */
-  /* Wide window: the work in one column, a side rail (today, deployed, suggestions) beside it. */
+  /* Wide window: the work in one column, a side rail (deployed, changes) beside it. */
   @media (min-width: 1180px) {
     .view[data-view="now"] { grid-template-columns: minmax(0, 1fr) 400px; }
     .view[data-view="team"] { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
@@ -625,15 +623,46 @@
   .meta { gap: 2px; }
   .meta > .arch > summary.btn, .meta > .ibtn { height: 26px; min-width: 28px; padding: 0 7px; border-radius: 6px; background: transparent; box-shadow: none; font-size: 12px; }
   .meta .num, .meta .ibadge { font-size: 12px; }
-  /* The verdict: one word for the whole strip (healthy, n alerts, disconnected); the alerts are its tooltip. Without an answer for a minute it also says when the last one came. */
-  .verdict { --vb: var(--green-bg); display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--vb); box-shadow: none; color: var(--green); font-size: 12px; font-weight: 600; }
-  .verdict:hover:not(:disabled) { background: var(--vb); box-shadow: inset 0 0 0 1px currentColor; }
-  .verdict svg { width: 13px; height: 13px; stroke-width: 2.4; }
-  .verdict.warn { --vb: var(--amber-bg); color: var(--amber); } .verdict.bad { --vb: var(--red-bg); color: var(--red); } .verdict.lost, .verdict.info { --vb: var(--sunk); color: var(--muted); }
-  .verdict > span { white-space: nowrap; }
-  .verdict .v-short { display: none; }
-  @media (max-width: 479px) { .verdict .v-long { display: none; } .verdict .v-short { display: inline; } } /* the time without its words */
-  @media (max-width: 379px) { .verdict .v-short { display: none; } } /* no room: the time is in the tooltip */
+  /* The one alert strip under the header (TASK-665): three counts (critical red, needs you amber, info grey), the most important alert and
+     «All (N)»; opened, every row under its level, each level folding on its own. */
+  .astrip { flex: none; margin-bottom: var(--gap); overflow: hidden; border-radius: var(--r); background: var(--panel); box-shadow: var(--card); }
+  .as-bar { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; }
+  .as-counts { flex: none; display: flex; align-items: center; gap: 6px; }
+  .as-n { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border: 0; border-radius: 13px; box-shadow: none; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .as-n i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .as-n.bad { background: var(--red-bg); color: var(--red); } .as-n.warn { background: var(--amber-bg); color: var(--amber); } .as-n.info { background: var(--sunk); color: var(--text); } .as-n.info i { background: var(--muted); }
+  .as-n.zero { opacity: .55; }
+  .as-n:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
+  .as-sep { flex: none; width: 1px; height: 18px; background: var(--line-2); }
+  .as-live { flex: 1 1 auto; min-width: 0; display: flex; }
+  .as-top { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: var(--green); font-size: 12.5px; font-weight: 600; }
+  .as-top:hover:not(:disabled) { background: none; text-decoration: underline; }
+  .as-top > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .as-top svg { flex: none; width: 14px; height: 14px; }
+  .as-top.bad { color: var(--red); } .as-top.warn { color: var(--amber); } .as-top.lost { color: var(--muted); }
+  .as-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .as-toggle:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  .as-toggle svg, .as-gh svg { width: 14px; height: 14px; transition: transform .15s ease-out; }
+  .as-toggle[aria-expanded="false"] svg, .as-gh[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .as-body { border-top: 1px solid var(--line); }
+  .as-grp + .as-grp { border-top: 1px solid var(--line); }
+  .as-gh { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 4px 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font-size: 12px; font-weight: 600; text-align: start; }
+  .as-gh:hover:not(:disabled) { background: var(--hover); }
+  .as-gh i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .as-gh .lv { color: var(--muted); } .as-gh .num { color: var(--muted); font-weight: 500; }
+  .as-gh svg { margin-inline-start: auto; color: var(--muted); }
+  .as-grp[data-level="bad"] .as-gh i { background: var(--red); } .as-grp[data-level="bad"] .as-gh .lv { color: var(--red); }
+  .as-grp[data-level="warn"] .as-gh i { background: var(--amber); } .as-grp[data-level="warn"] .as-gh .lv { color: var(--amber); }
+  .as-note { margin: 0; padding: 6px 12px 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+  /* the rows: a bar of the level's colour at the start; only a critical row is tinted; the text stays the text colour */
+  .astrip .al, .astrip .rl, .astrip .sg { border-inline-start: 3px solid transparent; }
+  .astrip .al.bad { --ab: var(--red-bg); border-inline-start-color: var(--red); }
+  .astrip .al.warn, .astrip .al.sum { --ab: transparent; border-inline-start-color: var(--amber); }
+  .astrip .al.info { --ab: transparent; }
+  #astrip .al.bad, #astrip .al.warn, #astrip .al.info, #astrip .al.sum { color: var(--text); }
+  #astrip .al.sum > svg { color: var(--amber); }
+  .astrip .al .go, .astrip .rl-show, .astrip .sg-go { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 7px; color: var(--text); font-size: 12px; text-decoration: none; white-space: nowrap; }
+  .astrip .al .go { margin-inline-start: 4px; }
 
   .panel { padding: 10px 12px; }
   .panel.ox { padding: 0; overflow: hidden; }
@@ -670,8 +699,8 @@
   .hc:active:not(:disabled) { transform: none; }
   /* A cell with no panel to jump to (no deploy on record): it only tells. */
   .hc[data-jump=""], .hc[data-jump=""]:hover:not(:disabled) { background: var(--panel); cursor: default; } .hc[data-jump=""]:hover:not(:disabled) .bdg { box-shadow: none; }
-  /* The release cell: the tag stays whole, the day beside it gives way (the tooltip has the full date). */
-  .hc .v > .en { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .hc .v > .en ~ .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* The release cell: the tag stays whole (the tooltip has the full date). */
+  .hc .v > .en { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
   .hc svg { width: 13px; height: 13px; } .hc .bdg svg { width: 16px; height: 16px; }
   .hc .k { display: block; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 17px; }
@@ -684,6 +713,8 @@
   /* One scale for the cards at every width: Arabic words 13px (the page's task titles), numbers and percentages 12px.
      Every card's number is 12px in the page's own face (the mono one is wider and looks heavier), so no card outweighs another. */
   .hc[data-jump="now-sec"] .v .num, .hc[data-jump="tests-sec"] .v .num, .hc[data-jump="health"] .v .num, .hc[data-jump="usage-sec"] .v .num { font-family: var(--font); font-size: 12px; }
+  /* The version on the release card is a name, as the gate's task id is: the page's face at the same size and weight. */
+  .hc[data-jump=""] .v > .en { font-family: var(--font); font-size: 12px; font-weight: 400; }
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
   .ox-pct.num { direction: inherit; }
   .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 13px; }
@@ -803,6 +834,8 @@
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
   .ox-wo { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; color: var(--blue); box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .ox-wo svg { width: 13px; height: 13px; }
+  .ox-wo.cr-sub { gap: 3px; padding: 0 6px; font-size: 11px; font-weight: 600; color: var(--amber); }
+  .ox-wo.cr-sub svg { width: 11px; height: 11px; }
   .cr-mark { display: inline-flex; direction: ltr; align-items: center; gap: 3px; height: 18px; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--amber-bg); color: var(--amber); font-size: 11px; font-weight: 600; vertical-align: middle; }
   [dir="rtl"] .cr-mark { margin: 0 0 0 6px; }
   .cr-mark svg { width: 11px; height: 11px; }
@@ -1031,10 +1064,6 @@
   .ox-feed .ox-fold .ox-t svg { width: 11px; height: 11px; vertical-align: -1px; margin-inline-end: 4px; }
   .ox-feed .ox-sub .ox-t { padding-inline-start: 15px; }
   .ox > .ph .more.imp[aria-pressed="true"] { background: var(--amber-bg); color: var(--amber); }
-  .ox .today { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 5px 10px; }
-  .ox .today-cell { min-height: 20px; padding: 0; background: none; border-radius: 0; }
-  .ox .today-cell b { gap: 5px; font: 500 12px/1.4 var(--mono); }
-  .ox .today-cell b svg { width: 13px; height: 13px; }
 
   /* The Feed tab's kind filter, and the two other tabs in the same density. */
   .fchips { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
@@ -1082,7 +1111,6 @@
     .view[data-view="now"] .col > #remaining-sec, .view[data-view="now"] .col > #since-sec { flex: 0 0 auto; }
   .view[data-view="now"] .col > #remaining-sec .rem-list { max-height: 55vh; overflow: auto; overscroll-behavior: contain; }
     .view[data-view="now"] .col > #shipped-sec { flex: 0 0 auto; max-height: 40%; }
-    .view[data-view="now"] .col > #today-sec { flex: 0 0 auto; }
     .view[data-view="now"] .col > .panel > .ph { flex: none; }
     /* A long "finished since" list can take the whole first column: the list panels under it keep their header (28 px and the ring), and
        the column scrolls to them. The padding and the margin leave room for the panels' rings inside the scroll box. */
@@ -1129,17 +1157,6 @@
   .feed-item, .day { grid-template-columns: var(--tcol) var(--ncol) minmax(0, 1fr) auto; }
   .feed-text { padding-inline-start: 4px; text-align: start; }
   .feed-item > .feed-ref { align-self: start; margin: 1px 0 0; margin-inline-start: 8px; }
-  #today-sec, .view[data-view="now"] .col > #today-sec { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; }
-  #today-sec[hidden] { display: none; }
-  #today-sec > .ph { flex: none; height: auto; padding: 0; border: 0; background: none; }
-  #today-sec .today { flex: none; flex-wrap: nowrap; gap: 10px; padding: 0; }
-  #today-sec .today-cell:nth-child(2):not(.bad) { display: none; }
-  #today-cost { flex: 1 1 auto; min-width: 0; }
-  .tshare { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 26px; padding: 0; border-radius: 4px; background: none; box-shadow: none; }
-  .tshare:hover:not(:disabled) { background: none; } .tshare:active:not(:disabled) { transform: none; }
-  .tshare .tbar { flex: 1 1 auto; min-width: 40px; display: flex; gap: 1px; height: 6px; border-radius: 3px; overflow: hidden; }
-  .tshare .tbar i { display: block; height: 100%; min-width: 2px; background: var(--um, var(--gray)); }
-  .tshare .ttop { flex: none; color: var(--muted); font-size: 11px; }
   .wk-prog { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
   .wk-prog .ox-pct { font-size: 12px; } .wk-prog .ox-bar { width: 64px; }
   .wk .sub .wname { color: var(--muted); }
@@ -1147,36 +1164,27 @@
     .ox-ops { grid-template-columns: 24px minmax(70px, max-content) minmax(48px, 1fr) minmax(104px, 160px) 30px max-content; }
     .ox-ops .ox-th > .ox-end { min-width: 104px; }
   }
-  @media (max-width: 480px) {
-    .tshare .ttop { display: none; }
-  }
   /* ---------- The scheduler («Ready now»): one line closing the health panel, and its drawer (ready, waiting, room).
      Nothing here starts anything; the line opens the drawer and the drawer only shows. ---------- */
-  #sched .sg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; width: 100%; min-height: 32px; padding: 4px 10px; border-radius: 0 0 var(--r) var(--r); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--blue) 5%, transparent); box-shadow: none; font-size: 12px; text-align: start; transition: background-color .15s ease-out; }
-  #sched .sg:hover { background: color-mix(in srgb, var(--blue) 9%, transparent); }
-  #sched .sg:active { transform: none; background: color-mix(in srgb, var(--blue) 13%, transparent); }
+  #sched .sg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; width: 100%; min-height: 32px; padding: 4px 10px; border-radius: 0; border-top: 1px solid var(--line); background: transparent; box-shadow: none; color: var(--text); font-size: 12.5px; text-align: start; transition: background-color .15s ease-out; }
+  #sched .sg:hover { background: var(--hover); }
+  #sched .sg:active { transform: none; background: var(--hover); }
   #sched .sg:focus-visible { outline-offset: -2px; }
-  /* The coordinator's role line: one thin row over «Ready now»; red once the session did work itself. */
-  .rl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-height: 30px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-  .rl svg { width: 14px; height: 14px; flex: none; }
-  .rl .num { color: var(--text); }
-  .rl.bad { color: var(--red); font-weight: 600; background: color-mix(in srgb, var(--red) 7%, transparent); }
-  .rl.bad .num { color: var(--red); }
-  .rl-show { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  /* The coordinator's role row and the last full gate: info rows of the alert strip, grey whatever the counts (decision-371). */
+  .rl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 32px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text); }
+  .rl svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+  .rl-show { margin-inline-start: auto; background: none; box-shadow: none; font: inherit; cursor: pointer; }
+  .rl-show svg { width: 12px; height: 12px; }
   .rl-list { margin: 0; padding: 2px 10px 6px; list-style: none; max-height: 168px; overflow-y: auto; font-size: 11.5px; }
   .rl-list li { display: flex; align-items: baseline; gap: 8px; min-height: 20px; }
   .rl-list .rl-file { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
   .rl-list .rl-mark { flex: none; color: var(--amber); }
   .rl-list .rl-more { color: var(--muted); }
-  /* The role line and the last full gate share one row; the list of own edits opens under both. */
-  #coordline { display: flex; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); }
-  #roleline, #phase0line { display: contents; }
-  #coordline .rl { border-top: 0; }
-  #coordline .rl-list { order: 1; flex-basis: 100%; }
-  #coordline:has(#phase0line:not([hidden])) #roleline .rl { padding-inline-end: 6px; }
-  #roleline:not([hidden]) ~ #phase0line .rl { padding-inline-start: 0; }
-  #roleline:not([hidden]) ~ #phase0line .rl svg { display: none; }
-  #roleline:not([hidden]) ~ #phase0line .rl::before { content: '·'; }
+  .astrip .rl-list { border-inline-start: 3px solid transparent; padding-inline-start: 34px; }
+  .astrip .al.info > svg { color: var(--muted); }
+  .astrip .al.info { color: var(--text); }
+  .astrip .sg-h { font-weight: 400; } .astrip .sg-h svg { color: var(--muted); }
+  .sg-go svg { width: 12px; height: 12px; }
   .sg svg { width: 14px; height: 14px; }
   .sg-h { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
   .sg-h svg { color: var(--blue); }
@@ -1506,8 +1514,7 @@
   .hrow.one.snug .tabs button { padding-inline: 6px; }
   .hrow.one.snug > .hsep { margin-inline: 1px; }
   .hrow.one.snug .spill.where { padding-inline: 3px; }
-  .hrow.one.icons .tabs button > span, .hrow.one.icons .verdict .v-long { display: none; }
-  .hrow.one.icons .verdict .v-short { display: inline; }
+  .hrow.one.icons .tabs button > span { display: none; }
   .hrow.one.wrap { flex-wrap: wrap; }
   .hrow.one.wrap .lgroup { margin-inline-start: auto; }
   .hrow.one.wrap .tabs { order: 3; }
@@ -1522,7 +1529,7 @@
   <div class="hrow meta one">
     <!-- The counters row is not shown; the hidden nodes stay only because the render code writes to them. -->
     <div class="brand"><!-- the middle robot of plugin/.claude-plugin/icon.png, cut out of it (422 x 500 px from 301, 240), at 81 x 96 px for 27 x 32 px on a 3x screen --><img src="data:image/webp;base64,UklGRtgQAABXRUJQVlA4WAoAAAAQAAAAUAAAXwAAQUxQSOwEAAABoHZr2xnJ3tCdqbY1tm3btm3btm3b9jTGPh7btj1VfaqS+0N39CYRMQEw3yttvlJVG7bp2rZh1VL50nrD4qH1ph97R+3vjs+oH2aZ1D1if9DYH3G90ljAUW2Pk2Y699ZwiOXo+ICJyk9jpndrVb9yiTzZ8pSoXL9Vt2nRT2Um+qiLQxyp7AUmdB1pFwFVyUuCanjbOBcTXiovCRK2TSbJh/1TAvDL2Wb2hv2nLz96/ejK6f0b57TN5QcgRd8HJCnvCBci3RWSvNHOFwhoHveJ+j8faRkI+La5RpLXMwhQ4BnJR829gCyD3tLod0OyAl5NHpB8Uci0al/IbyMD4NX3rkwz5Xv9veE/7Cv5raZJZX+TB1ICZS7T/KvlJaTYSzormpLpI3nYD5HrPRTRszEKvjHk56xmrCH/CUHxhxT1cSkE/0muN2Ma7yRH/l8U93chJL3FWSYk2Vk6A4JvU+R7oUhfepfDuC79AKyj2JskoFdPw0Iu+gMVPILJVQDfC2FGDZsEeF+m6Nd8gHGjDAp5lh7oRfH7AWmehxkS/O+P1PB9YYHXfkjx/b8wI2pSyYqWtGJbZJRZz4gZfOWFPy1xAY5nnGvEPzyISI8l5OTYy4sGRMTz9Z8HaM3YP1/RHaWvMS3sIcnmeqK2xVsp0fgdUZr8/6UdXvDX0p/2OEDLVZu4qiFcsQk5XK0w7bKYWi3bqKfW2jbaq3W2jW5qHWyjs1oj22iqVto2yqulsI3UatJTm3gmqWGhTSyCxuwuW3Bm04Lebhv4vwe0l1ilWExZXQy6u38mf1nkB8nFMDKw1rilby3xcen4zSxgSMLVltgAx+mTkmElLVEOfV1FYHiSvy1wwVHVORQmZv0i3Nfs1X8ul8xAM7dgcoeuzqUOmNvGJdbvS/+PSAKza/0QiucrQsBMseJ8XVdegpBS85dCvJ5Q1hfihk/5aNqnaZEQPHz4K1Nej4qABQNKdH1m0IvuJQNhwTTtN1/9ohikfL22pWNaSbC80QrNVuLyiyAVmrBnx4g8QPV4ihhfC8g9fPueiYUkw3KelEnSU9HrMcV85lPWTZLyyVwG1f3GxE8tcwsiLzjGxL/VM6RsPMWXqR5f3gCfe7T2A199zWj1lvqiLRery/uj5T5560ntsZwntZ5stH4OPU1toKUOn1s2cNdPW1faYS9NIa9s4U2olgm0xykaUv3QtK2yWyC56hZNP9OqraTmzjkpct4OmrhO7ZymDxHVhKoV/l7T3yojFC3uJsgnVCE0cWvhmERKu6n1lIRQRSAlEtJxTe6yAKTT1CyPlfBCoLeQRsqaeFYCsni0UemGowKdRBeZ2j1ZgM7U+yPLAoGWZP5BvZ2A6boYPUmgqQeoexYwXh8VgRTqnww0M8DaLYEULltxpQKw1Va2A0DGLzbyJVMCNHAZNLmY2zBPyYkGuRog8TKPjPlUeO3GTVu27dy5e+/+g9Ex0Qf379uzc+e2LZs2riv60ZgnZaEeMvW7EVwB41fQyO/TQqE5ou95p5Lg3jMNi0yYr+HF3QSK849+EdAfWPQ4yUPFFPLSefLPog4THEXPkX9fIJVSe0meKhYIgx3ryPvez8hDOd5zOsydyg+59pEvvG+TG71gfI6vjEV9p9INUdV8TfKtGoXOirMBovk1J8xMXzcQSJ9bgphS7vRAQN300AlWUDggxgsAAFAzAJ0BKlEAYAA+PRiJQyIhoRh7zaQgA8S1AEJvrc+y82OzP5HgrjQ9qv6r7jPnV6GPFI86/1RfQB8CP17/ZX3mfQ9/h/UA/m39R6x39kPYA/ZT02v23+DX9tf2X+AT9c//XnC38Y/DP9APKb/KeEP4t8y/iPyp5J3Qfml/KPwJ+i8tv9l4o++/+s/rHsBfh/84/0X5c8NDMz6hHtP9Y/zH9p/dLzr9VbwF/uvcA/Vr/VcdP5F7Af85/xn+z9mL+j/8H3ae4z85/yX/T/xnwFfyv+o/8n/Bdqn0Q/2Tae/gKobtcH7neKUCCnGWtBY339Hp0/oov7nYy8CgkgaARchmmoi0bjfoc1/mMXi+qSx/k74JiRVfz5bidQ8uAnmxFJ2MHDPTyX/Wleup9kjYS2GMV9+52P55Us6CiBVZvuBDwBgA7K0UtGFkjLBoZp6SVYzvHVjbHRJaz+XodccahGQWsQlXC7/FjAtd00H8uEAlmL1TYZxiMXH0fX08DtPr2LrSOE0hgZaTTXQIHg/3oNyXb4PDCrocw3wN6FyZR7POiJNAAP7Ws1B5l2OBDK7faAyEw3csQenG4o+xOiY/dxcrxmJ9VpHF0Bll/npFeFbFBLL8Eiaqu+6la+o6PhA5Bqy9VJfUx9XoZjphlzjkbGISNMsa9NfIpHdc/MqRTclein5Q59XKuzcMr/0IkY/QnmczKvhKmU/TRZJ4rHc6nTrHAbTrAzbANQdKSRoNsGn/W8xiEqWpEklMur+tUU6mpL9V8FnDiq+t9ppNCGTWFWvHV9j5BsahsLwyScVn4bu0w2QLAztBOXft+49cnlV5wAhgJUI0IFQNfFeny3r6UlQIHZh3/B/gR7kVmKd9xuhPqHwz7llulUFf9IvQqwxij3XynLu6F2zuRRfY9YGAtU4awnfM1/Kzhsed/hgiJlktm2Mm3jlK2UB7stfZVtL+0x5xh17HDnCiua6KrKbe3RD+Q7v2kC0CKMQQ+n2olQ2vXjvv2PEOwIHfeYV44HcxFmfWpv8lFTStTftnR+VCkYAiL6uQBIX+heF3eo8hl9EzvE2QywYWVAavrtz1X6Y/vJUDJ8+7fbYVDNVumqBfcRDhq9WxQthCoThvWdqYkpUH8RdnNfW+ZvqBt/17zJOXeg7H9qb50ub2s44Z9sugo5iQVueCdA62HrrJtX9Xryg8GIb7f//CSqqE3O92kkd87hM8an5s/s4/DdR4+DLtPg+q8F0txCWyJFQU1N4kyd9s3XaCAgNYKSfAPMFKGpo/ykU3ToFLNdPus49tP/8zemM+lvfNvsDSCPgF4B1OqaFA8260fyfIATBSfeCi64ZnsnVeVrs2Bgk2JuV0sCVPLMONawryHLmZNFf+r/NwzLqVidj71PcBBFUXtwaivVZMZUSa76MDeAxKGagnfkhitBAogrDlMSTNMWdl53CqpOQn6NgFWJitE0aHvyFtd8526p7hK/L8sRpy/zxCOsKMy5Z7lekIJBk7/LFdeWGFkW29PR/9CKbLF9PKXxP+mHiCT02tguDQ2dwM6cnMEAqWnQHCmyhCHQdVy4d8/956TOKaAM2aLKMgeC5efHDVmNI0A/2EN6XOQ6g7jURwXgjmp7Vi3xOG5t7pRp+TGnLj3HLV6yDp20s67J6/W0vPsYdbAU+e1CMzkeLt8zENQeqmjlcakKYtHfDKeWBMdOqgK09XNUbgV0VpJotmzGNSfHu5ybri132lkzo86/C2AIAuzew+y7+Iq+/AyFuatJaQnRMHR7FE/8ImwE5lHef0tD3ieVjTMaRO/JRpB+9A8Rlf5UfaBXWkYRf6bIsYXakOVpOoTCw0xfhwSufGpY/+XJra0JnK21lNuYijJPCUbbvxl97p5UXaIus3w4XuTT5KAgBZGU17rMp3rH1vMpM6+AuezOyP3lAh/WuI9Rra/le8hrbZzBB42T1Z3+J31s7uOowKT3xzSz2VoBydbNpfdSqTmurzOLHtZwvScq+iqTnGX4F/iXj+TIg71IpexzG8Ew9DdJs+AiMgJN8mzvG6QY3SRs9Ju82LD+m6QnsHLGJ0mN3y4dcKWmnpePdaKX/II/hoPYABKAMmGUtSJzBXkfcIC0NQ4PAZlNG0lr2YQBAGrw2eAbvhUYUL5XAjZQHPXiWdscnEcspSyJrF92K+1OecIrzTPvGP5Tk3pjvN4Ia1eVljnXRV5I/P56ik9rFEzXAzyWUVX8d9dpnaCjHFnsvpeS8ZrYK+yg8hYtMV9cAyteMJAAOGquZym7st/qrv262y5oxVGnU2tOXPEtS674D2JPJ5yi4XQKzXsNgXwn3LPZT1nKGnHOHzGY4FjZ4/+xWLmsefMZYfGTmC430RRDTdTfvZgKFZ466KfdYC8z37DfXtELMwOnm+vwFnpC9teebvd1op3YNtIhrw2IHEZHRWTA9vzb2YjT4CwszVZ1U+/SgWnwXE1t1gF7Kkd+KKlOlxwYQ11pbIqQhgR63n9+Vl9schVQEKmfXV7uwWe6YPqIDoWTSU5YR54O5OSkjyHL/i3lYOCIaJRaUlfJTbmIXMCShSYTR4foyCMP2+T5lNlW0ILXSsjj1eZbKjLRxnECpSAMJeSKNmy8Ya2OA0ZpXwgqpLYA0RRvDAoUPhFRQ3BPxSl/8MuJ3hNbSjEuZlJLqcOa390b4D8fpPOO2r58Qv7v/GD8O3pL5SAqim4nhUIHUq6AJVio74AT+GHYPDD0v/8Nzh5cERbCQ00pXi9PvUKV25euJDWgC0719mM0ExdfVjpdYncrWKo6gp9FK+oJX3D7tgzV7kqxc0fKkmosVd9BxiZnWKmFJB7iKsfiIoiyOjQ7XRxZDo3OYi1KEYgvQLkWltjfeLOw2FQZ1zqpyk4I8fmgKZHBRRRPgCH3jOF9018Dl+JpwIEoWAO2RUe96lYT5hYVj5EvMR+eYue9v3ZKd7CZcvZOoNApQwaq3lBXZhnfpQxjuBKVlh5+5uNOuUkMfw7bhiy0RhmxX8pylh6nanXOFy0/nb/UVA0CHqP727H34OB8kaW9RLhY/T+MBdZJMxzfBGk0RZcNLN5ijomiv+//V+ucPMNriO7wI78ZUqllRfjzH7oVl+LzcLt+dQ8ZjGTcWR6NWCd7F8NjKbuJClZErWN5jfsUh9eFMiAd2ORgI0Zz0d6ONmKF+UltBDFoT2/9O8oQQ7Yj3oLR87NgAdPBr5yKyNVRh1aXGhExXF7mxQ0q9+NDfHvcuD3A4APu52qC6CMkkVuSrkW4qhFc9aaHkOXgbx0rftH+qzZ5cDHIQ7/0uN5rE/ZicqJfIQbya/wypzVXgF4fDMWME1GWjnZzvkOu6qEY298uWtttFC9XN8sZwAAdIxyM+S1/rtMtvrjb9/wjvIerIhyY3H0WB9d/mwW1VTp2rNMXoZrrJxgloAuhONKJgLV3x1xvF7ClkvsrE1uNgtvCmC8M5xxYn/QzBcNDtHLYdYWQ7L9Hr2kGIS9p+jbApAe6kEzAGpz3td2ZlttGhdZgjf62v8dZ9nFzWhxCxfPoyCWM2gO6x169n2KVq1CG+ZRnkLVp9ujJOBissACt/pVwOS9KuOxsP12GXS0wGPPrF5htnU81tGNUD6oLSLE3ubGeF/6cDadX2cufJicFbEzygCFVDTWH42KBu1iyJQ9gv/V7Jl+THjY4ntyiSzR+T739cOt2FQe8C8wRbL+4JGGWDzqk3WaSuFbksvherxtHDoyQQCfcxsBgkpPoAXQycelapoPzAdEd41UwW1fp+HVF35R/4O+1yu8OUze19LYgF7vh/yX0KMv/0PbPV+vy+ekzKAKz+pTB58nkkxkZsdkR3/xZcVpZF3erkw+fJAIRfCclJ12uY85xTXIvTEDq3dCdpwuG9PwpMkQvXy/GDLsncncZRNk0yqLmG4uSnN1MVSFoVNfmyQ6fjV9YNhmEFVmWWQmrr0VWhIm8T1SS970L8UzsHqcUvewNNgN7sTtWu9/Y0Y68p7fsg+6yUx9bPcb/jN7tCRY17SgAAA" width="27" height="32" id="brand-icon"><b id="brand-name"></b><span id="brand-project"></span></div>
-    <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button></div>
+    <div class="statusrow"></div>
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now" data-i18n-title="tab.now" data-i18n-aria-label="tab.now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed" data-i18n-title="tab.feed" data-i18n-aria-label="tab.feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team" data-i18n-title="tab.team" data-i18n-aria-label="tab.team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
     <details class="arch" id="all-tasks-box"><summary class="btn" data-i18n-title="alltasks" data-i18n-aria-label="alltasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg><span class="num" id="all-tasks-count">0</span></summary><div class="pop" id="all-tasks"></div></details>
     <details class="arch" id="archive-box"><summary class="btn" data-i18n-title="archive" data-i18n-aria-label="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></summary><div class="pop" id="archive"></div></details>
@@ -1535,9 +1542,11 @@
 <div class="stalebar" id="stalebar" role="status" hidden></div>
 
 <main class="page">
+  <!-- Every alert of the page in one strip (TASK-665): three counts, the most important alert and «All (N)»; opened, every row under its level. -->
+  <section class="astrip" id="astrip" tabindex="-1" data-i18n-aria-label="strip.aria"><div class="as-bar"><span class="as-counts" id="as-counts"></span><span class="as-sep" aria-hidden="true"></span><span class="as-live" role="status"><button type="button" class="as-top ok" id="as-top" aria-controls="alerts"></button></span><button type="button" class="as-toggle" id="as-toggle" aria-expanded="false" aria-controls="alerts" hidden></button></div><div class="as-body alerts" id="alerts" hidden><div class="as-grp" data-level="bad" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-bad"></button><div class="as-rows" id="as-rows-bad"><div id="alerts-bad"></div></div></div><div class="as-grp" data-level="warn" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-warn"></button><div class="as-rows" id="as-rows-warn"><div id="alerts-warn"></div></div></div><div class="as-grp" data-level="info" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-info"></button><div class="as-rows" id="as-rows-info"><div id="alerts-info"></div><div id="roleline" hidden></div><div id="sched" hidden></div><div id="phase0line" hidden></div></div></div><p class="as-note" data-i18n="strip.note"></p></div></section>
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="coordline" hidden><div id="roleline" hidden></div><div id="phase0line" hidden></div></div><div id="sched" hidden></div></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="pausebar" id="takeoverbar" role="status" hidden><span data-i18n="takeover.line"></span></div><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
@@ -1547,13 +1556,13 @@
     <div class="col" id="dc2">
       <section class="panel ox" id="shipped-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg><span data-i18n="ops.deploys"></span></h2></div><div class="list" id="shipped"></div></section>
       <section class="panel ox" id="changes-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="ops.changes"></span></h2><span class="cnt" id="changes-cnt"></span><button type="button" class="more tail imp" id="changes-important" data-i18n-title="ops.importantTip"><span data-i18n="ops.important"></span></button><button type="button" class="more" data-jump="tab:feed"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="changes"></div></section>
-      <section class="panel ox" id="today-sec" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span data-i18n="today.title"></span></h2></div><div class="today" id="today"></div><div id="today-cost"></div></section>
     </div>
   </div>
   <div class="view" data-view="feed">
     <section class="panel" id="feed-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="feed.title"></span></h2><span class="fchips" id="feed-kinds" role="group" data-i18n-aria-label="feed.kinds"></span></div><div class="list tl" id="feed"></div></section>
   </div>
   <div class="view" data-view="team">
+    <section class="panel" id="project-sec" hidden></section>
     <div class="col">
       <section class="panel fold" data-fold="workers"><h2><span data-i18n="workers.title" data-i18n-sp></span><small data-i18n="workers.window"></small></h2><div class="list" id="workers"></div></section>
     </div>
@@ -1697,8 +1706,6 @@ const ICON = {
   eraser: '<path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"/><path d="m5.082 11.09 8.828 8.828"/>',
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
   squareCheck: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>',
-  vleft: '<path d="m15 18-6-6 6-6"/>',
-  vright: '<path d="m9 18 6-6-6-6"/>',
   cornerUpLeft: '<path d="M20 20v-7a4 4 0 0 0-4-4H4"/><path d="M9 14 4 9l5-5"/>',
   sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
@@ -1757,6 +1764,7 @@ const ICON = {
   chev: '<path d="m15 18-6-6 6-6"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   circleDashed: '<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>',
   wifi: '<path class="arc" d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M12 20h.01"/>',
@@ -1797,13 +1805,15 @@ $('langsw').addEventListener('click', (e) => {
 const whenMs = (value) => { const text = String(value || '').trim(); const bare = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)$/.exec(text); return Date.parse(bare ? `${bare[1]}T${bare[2]}Z` : text); };
 /* when:end */
 const ago = (iso) => {
-  if (!iso) return '—';
-  const s = Math.max(0, (Date.now() - whenMs(iso)) / 1000);
+  const s = iso ? secondsSince(iso) : NaN;
+  if (!Number.isFinite(s)) return '—';
   if (s < 60) return tx('ago.seconds');
   if (s < 3600) return txn('ago.min', Math.floor(s / 60));
   if (s < 86400) return txn('ago.hour', Math.floor(s / 3600));
   return txn('ago.day', Math.floor(s / 86400));
 };
+// The seconds since a time, or NaN for one that cannot be read (a cut-off or foreign text): said with the dash, as a missing time is.
+const secondsSince = (iso) => Math.max(0, (Date.now() - whenMs(iso)) / 1000);
 // A line that joins the owner's or an agent's text with the page's own words: each part keeps its own direction, so Arabic text
 // before "2 minutes ago" does not pull the number over (and the other way round). isolated: the same for plain text (a tooltip).
 const bdi = (html) => `<bdi>${html}</bdi>`;
@@ -1826,16 +1836,16 @@ const agoI = (iso) => bdi(ago(iso));
 const isolated = (text) => `\u2068${text}\u2069`;
 // The compact form ("56m"): the full phrase is the tooltip.
 const agoC = (iso) => {
-  if (!iso) return '—';
-  const s = Math.max(0, (Date.now() - whenMs(iso)) / 1000);
-  const short = s < 60 ? tx('ago.c.now') : s < 3600 ? tx('ago.c.min', { n: Math.round(s / 60) }) : s < 86400 ? tx('ago.c.hour', { n: Math.round(s / 3600) }) : txn('ago.c.day', Math.round(s / 86400));
+  const s = iso ? secondsSince(iso) : NaN;
+  if (!Number.isFinite(s)) return '—';
+  const short = s < 60 ? tx('ago.c.now') : s < 3600 ? tx('ago.c.min', { n: Math.floor(s / 60) }) : s < 86400 ? tx('ago.c.hour', { n: Math.floor(s / 3600) }) : txn('ago.c.day', Math.floor(s / 86400));
   return `<time class="agoc" title="${esc(ago(iso))}">${short}</time>`;
 };
 // How long a held row has been waiting, said in full in the row ("5 min ago", never a bare "5m" that reads like a duration).
 const sinceC = (iso) => {
-  if (!iso) return '—';
-  const s = Math.max(0, (Date.now() - whenMs(iso)) / 1000);
-  const short = s < 60 ? tx('ago.c.now') : s < 3600 ? tx('ago.s.min', { n: Math.round(s / 60) }) : s < 86400 ? tx('ago.s.hour', { n: Math.round(s / 3600) }) : txn('ago.day', Math.round(s / 86400));
+  const s = iso ? secondsSince(iso) : NaN;
+  if (!Number.isFinite(s)) return '—';
+  const short = s < 60 ? tx('ago.c.now') : s < 3600 ? tx('ago.s.min', { n: Math.floor(s / 60) }) : s < 86400 ? tx('ago.s.hour', { n: Math.floor(s / 3600) }) : txn('ago.day', Math.floor(s / 86400));
   return `<time class="agoc since" title="${esc(ago(iso))}">${short}</time>`;
 };
 
@@ -1846,6 +1856,8 @@ const errText = (e, status) => {
   const known = tx('errors');
   if (e !== undefined && e !== null && e !== '' && known[String(e)]) return known[String(e)];
   if (/^note must be/.test(String(e))) return tx('err.noteTooLong');
+  const longNote = /^comment must be up to (\d+) chars$/.exec(String(e));
+  if (longNote) return tx('err.commentTooLong', { n: longNote[1] });
   if (status && known[String(status)]) return known[String(status)];
   return tx('err.generic', { e: e || status || '' });
 };
@@ -2008,7 +2020,7 @@ const beep = () => {
   if (!soundOn) return;
   try {
     audio = audio || new AudioContext();
-    if (audio.state !== 'suspended') { playBeep(); return; }
+    if (audio.state === 'running') { playBeep(); return; } // Safari also has 'interrupted' (a call, a sleep): resume() below brings it back
     // A browser keeps audio suspended until the page gets its first click or key press (again after every reload). The alerts that
     // come before that are kept as ONE sound, played the moment the audio is let through: never one beep per missed alert at once.
     if (beepHeld) return;
@@ -2016,10 +2028,10 @@ const beep = () => {
     audio.resume().then(() => { beepHeld = false; if (soundOn && audio.state === 'running') playBeep(); }).catch(() => { beepHeld = false; });
   } catch {}
 };
-// Unlock the audio on the first click or key press anywhere on the page, so every later alert is heard.
+// Unlock the audio on the first click or key press anywhere on the page, so every later alert is heard. The listeners stay: audio that a call or
+// a sleep has stopped is started again by the next one.
 const unlockAudio = () => {
-  try { audio = audio || new AudioContext(); if (audio.state === 'suspended') audio.resume().catch(() => {}); } catch {}
-  if (audio && audio.state === 'running') { document.removeEventListener('pointerdown', unlockAudio, true); document.removeEventListener('keydown', unlockAudio, true); }
+  try { audio = audio || new AudioContext(); if (audio.state !== 'running') audio.resume().catch(() => {}); } catch {}
 };
 document.addEventListener('pointerdown', unlockAudio, true);
 document.addEventListener('keydown', unlockAudio, true);
@@ -2032,8 +2044,9 @@ const checkTag = (c, task) => {
     const said = esc(tx('gate.tipWait', { ids: c.task || task?.id || '' }));
     return `<span class="tag ic" style="border-color:var(--amber);color:var(--amber)" title="${said}${c.commit ? ` · commit ${esc(c.commit)}` : ''}" role="img" aria-label="${said}">${ico('hourglass')}</span>`;
   }
-  const label = tx('check')[c?.result] || tx('check.none');
-  const color = CHECK_COLOR[c?.result] || 'var(--line)';
+  const isStopped = c?.result === 'stopped';
+  const label = isStopped ? haltedText(c) : tx('check')[c?.result] || tx('check.none');
+  const color = isStopped ? 'var(--gray)' : CHECK_COLOR[c?.result] || 'var(--line)';
   const title = c?.commit ? ` title="commit ${esc(c.commit)}"` : '';
   const icon = { passed: 'shieldCheck', failed: 'shieldX', running: 'flask' }[c?.result];
   if (!icon) return `<span class="tag" style="border-color:${color}"${title}>${label}</span>`;
@@ -2239,7 +2252,7 @@ const settledByOwner = (request, { now, staleAfterMs }) => {
 const suggestionSettled = (suggestion, request, freshness) => {
   if (!settledByOwner(request, freshness)) return false;
   const draftedAt = whenMs(suggestion.created_date);
-  const clickedAt = Date.parse(request.createdAt || 0);
+  const clickedAt = Date.parse(request.createdAt || '');
   return Number.isNaN(draftedAt) || Number.isNaN(clickedAt) || clickedAt >= draftedAt;
 };
 // Settled now: the server's answer (item.ownerSettled), worked out from every request. The page itself gets only the
@@ -2254,6 +2267,12 @@ const splitWaiting = (items, requestsByTarget, freshness) => {
   return { waiting, inProgress };
 };
 /* waiting-split:end */
+// The open decision cards, newest first (the owner's rule, TASK-665): by the card's date, then by its number. The server lists them in the
+// order of their files in the folder, which put a new card at the end. The groups of the waiting panel stay as they are.
+/* decision-order:begin */
+const decisionNumber = (d) => Number(/(\d+)$/.exec(String(d.id || ''))?.[1] || 0);
+const newestDecisionsFirst = (decisions) => [...decisions].sort((a, b) => String(b.date || b.created_date || '').localeCompare(String(a.date || a.created_date || '')) || decisionNumber(b) - decisionNumber(a));
+/* decision-order:end */
 
 // A click no session picked up within the same age says so, and what helps.
 const pendingMark = (r) => (r.status === 'pending' && Date.now() - Date.parse(r.updatedAt || r.createdAt || 0) >= staleRequestHours * 3600 * 1000
@@ -2313,7 +2332,10 @@ const decisionButtons = (id, options, combinable = false, kinds = undefined) => 
   const on = ticked.get(id);
   const chosen = wanted.filter((label) => on?.has(label));
   const boxes = wanted.map((label) => `<button type="button" class="act pick tick" role="checkbox" aria-checked="${chosen.includes(label)}" data-target="${esc(id)}" data-tick="${esc(label)}" data-note="${esc(label)}"${isBusy(id) ? ' disabled' : ''}><span class="box" aria-hidden="true"></span><span>${ownText(label)}</span></button>`).join('');
-  const send = actButton(tx('decision.sendPicked', { n: chosen.length }), 'decide', id, 'accepted', 'ok', false, chosen.length ? listNote(tx('decision.chosen'), chosen) : '', ' data-tick-send', !chosen.length);
+  // the server refuses a longer note, so the button is off with the reason the server would give, as "All" is left out
+  const pickedNote = chosen.length ? listNote(tx('decision.chosen'), chosen) : '';
+  const isTooLong = pickedNote.length > COMBINED_NOTE_LIMIT;
+  const send = actButton(tx('decision.sendPicked', { n: chosen.length }), 'decide', id, 'accepted', 'ok', false, isTooLong ? '' : pickedNote, ` data-tick-send${isTooLong ? ` title="${esc(tx('err.noteTooLong'))}"` : ''}`, !chosen.length || isTooLong);
   const allNote = listNote(tx('decision.all'), wanted);
   const all = allNote.length <= COMBINED_NOTE_LIMIT ? actButton(tx('decision.all'), 'decide', id, 'accepted', 'pick all', false, allNote) : '';
   const noes = labels.filter(isNo).map(pick).join('');
@@ -2488,7 +2510,7 @@ const fitAnswers = () => document.querySelectorAll('.qa-t.cut').forEach((el) => 
 // "Read": a click like the others for the server (token, origin), but it asks nothing of the coordinator. It shows at once and is taken back when it fails.
 // From the inbox list, a "Read" that arrived also closes the list, as an option click does.
 const readAnswer = async (target, fp, inList) => {
-  const redraw = () => { if (rawState) render(rawState); };
+  const redraw = redrawAfterClick;
   readNow.set(target, fp);
   openAnswers.delete(fp);
   redraw();
@@ -2527,88 +2549,38 @@ document.addEventListener('click', (e) => {
   if (b && !b.disabled) sendNote(b.dataset.noteSend, !!b.closest('.dock'));
 });
 // The note typed in the same card as an option button, for that click ('' when the card has no note field or it is empty).
+// A button of the details drawer is in no card: what was typed on the card still goes with it.
 const noteFor = (btn, target) => {
   const field = btn.closest('.row')?.querySelector('textarea.dnote');
-  return field ? String(noteDrafts.get(target) ?? field.value ?? '').trim() : '';
+  return String(noteDrafts.get(target) ?? field?.value ?? '').trim();
 };
 
 // The card shows a command on one line: a mark stands where each line of it ends.
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
 /* pictures:begin */
-// The pictures a card names: thumbnails on the card, each a button that opens it large in a viewer over the page
-// (decision-335). The server serves only the files a card lists (/api/picture); the card carries their names and addresses.
-const pictureThumbs = (id, pictures) => (pictures?.length ? `<div class="thumbs">${pictures.map(({ name, src }, i) => `<button type="button" class="thumb" data-view-pictures="${esc(id)}" data-n="${i}" data-key="${esc(`picture:${id}:${i}`)}" title="${esc(name)}" aria-label="${esc(tx('pic.open', { name }))}"><img data-picture src="${esc(src)}" alt="" decoding="async"></button>`).join('')}</div>` : '');
+// The pictures a card names: one button each. The server opens the file itself in the system's photos app (/api/picture/open);
+// the page only names it as the card holds it. An SVG is never handed to the system: it is a link to the sandboxed picture.
+const pictureThumbs = (id, pictures) => (pictures?.length ? `<div class="thumbs">${pictures.map(({ name, src }, i) => {
+  const label = `${ico('external')}${esc(tx('pic.n', { n: i + 1 }))}`;
+  const svg = /\.svg$/i.test(name);
+  const attrs = `class="pics" data-key="${esc(`picture:${id}:${i}`)}" title="${esc(name)}" aria-label="${esc(svg ? tx('pic.openTab', { name }) : tx('pic.openIn', { name }))}"`;
+  return svg ? `<a ${attrs} href="${esc(src)}" target="_blank" rel="noopener">${label}</a>`
+    : `<button type="button" ${attrs} data-open-picture="${esc(new URLSearchParams(src.split('?')[1]).get('p'))}">${label}</button>`;
+}).join('')}</div>` : '');
 /* pictures:end */
-// The viewer: one picture large over the page, with the card's other pictures under it. Esc or a click beside them closes it.
-// It is a `.dlg`, so the panel behind stays open and the page does not reload under it.
-const cardPictures = (id) => [...(lastState?.decisions || []), ...(lastState?.userActions || [])].find((card) => card.id === id)?.pictures || [];
-let closeViewer = null;
-const openViewer = (id, start) => {
-  const pictures = cardPictures(id);
-  if (!pictures.length || closeViewer) return;
-  const root = document.createElement('div');
-  root.className = 'dlg viewer';
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-modal', 'true');
-  root.setAttribute('aria-label', tx('pic.viewer'));
-  const many = pictures.length > 1;
-  const arrow = (side, step, label) => `<button type="button" class="vnav ${side}" data-step="${step}" title="${esc(label)}" aria-label="${esc(label)}">${ico(side === 'vleft' ? 'vleft' : 'vright')}</button>`;
-  // "next" lies where the reading goes: left in a right-to-left page
-  const nextStep = { left: RTL ? 1 : -1, right: RTL ? -1 : 1 };
-  root.innerHTML = `<div class="vbar"><span class="vname" aria-live="polite"></span><button type="button" class="vclose">${ico('x')}${tx('pic.close')}</button></div>`
-    + `<div class="vstage"><img class="vpic" data-picture alt=""></div>`
-    + (many ? arrow('vleft', nextStep.left, RTL ? tx('pic.next') : tx('pic.prev')) + arrow('vright', nextStep.right, RTL ? tx('pic.prev') : tx('pic.next')) : '')
-    + (many ? `<div class="vstrip">${pictures.map(({ name, src }, i) => `<button type="button" class="thumb" data-go="${i}" title="${esc(name)}" aria-label="${esc(tx('pic.open', { name }))}"><img data-picture src="${esc(src)}" alt=""></button>`).join('')}</div>` : '');
-  let at = 0;
-  const big = root.querySelector('.vpic');
-  const show = (n) => {
-    at = (n + pictures.length) % pictures.length;
-    const { name, src } = pictures[at];
-    delete big.dataset.retried;
-    big.src = src;
-    big.alt = name;
-    root.querySelector('.vname').innerHTML = `${tx('pic.count', { n: at + 1, total: pictures.length })} · <bdi dir="ltr">${esc(name)}</bdi>`;
-    root.querySelectorAll('[data-go]').forEach((b) => b.setAttribute('aria-current', String(Number(b.dataset.go) === at)));
-  };
-  // On the window, before every other key handler: while the viewer is open the keys are its own.
-  const onKey = (e) => {
-    const steps = { ArrowLeft: nextStep.left, ArrowRight: nextStep.right };
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeViewer(); return; }
-    if (e.key in steps) { e.preventDefault(); e.stopPropagation(); show(at + steps[e.key]); return; }
-    if (e.key !== 'Tab') return;
-    const items = [...root.querySelectorAll('button')], i = items.indexOf(document.activeElement);
-    e.preventDefault();
-    items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
-  };
-  closeViewer = () => {
-    closeViewer = null;
-    removeEventListener('keydown', onKey, true);
-    root.remove();
-    // the card may have been redrawn since: its thumbnail is found by its key
-    document.querySelector(`[data-key="${CSS.escape(`picture:${id}:${start}`)}"]`)?.focus({ preventScroll: true });
-  };
-  root.addEventListener('click', (e) => {
-    const step = e.target.closest('[data-step]'), go = e.target.closest('[data-go]');
-    if (step) show(at + Number(step.dataset.step));
-    else if (go) show(Number(go.dataset.go));
-    else if (e.target.closest('.vclose') || !e.target.closest('button, img, .vname')) closeViewer();
-  });
-  addEventListener('keydown', onKey, true);
-  document.body.appendChild(root);
-  show(start);
-  root.querySelector('.vclose').focus();
-};
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-view-pictures]');
-  if (b) openViewer(b.dataset.viewPictures, Number(b.dataset.n));
+const openingPictures = new Set(); // one request at a time for a picture: a double press opens it once
+document.addEventListener('click', async (e) => {
+  const picture = e.target.closest('[data-open-picture]')?.dataset.openPicture;
+  if (!picture || openingPictures.has(picture)) return;
+  openingPictures.add(picture);
+  const post = () => fetch('/api/picture/open', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1' }, body: JSON.stringify({ picture }), signal: AbortSignal.timeout(10000) });
+  try {
+    let res = await post();
+    if (res.status === 403 && await refreshActionToken()) res = await post();
+    if (!res.ok) showToast(tx('pic.openFail'));
+  } catch { showToast(tx('pic.openFail')); }
+  openingPictures.delete(picture);
 });
-// A monitor that restarted has a new token, and the picture is refused until the page has it: asked for once more.
-document.addEventListener('error', async (e) => {
-  const img = e.target;
-  if (!img.matches?.('img[data-picture]') || img.dataset.retried) return;
-  img.dataset.retried = '1';
-  if (await refreshActionToken()) img.src = img.getAttribute('src');
-}, true);
 // Each press restarts its own hold: an earlier press's timer must not restore the label early.
 const copyTimers = new WeakMap();
 document.addEventListener('click', async (e) => {
@@ -2700,12 +2672,12 @@ const sendNote = async (target, inDock = false) => {
     else { sentNotes.set(target, { comment: body.comment || comment, createdAt: body.createdAt || new Date().toISOString() }); dropDraft(noteDrafts, target); if (inDock) setDock(null); }
   } catch (error) {
     // given up: it may have arrived. The draft stays; sending it again reuses the clientId, so it is never recorded twice.
-    if (isAbort(error)) { unsureClicks.set(target, { at, since: Date.now(), kind: 'note', body: payload }); showToast(tx('send.checking')); }
+    if (isAbort(error)) { unsureClicks.set(target, { at, since: Date.now(), kind: 'note', body: payload, clientId: withClientId(payload).clientId }); showToast(tx('send.checking')); }
     else showToast(tx('send.fail', { error: tx('send.noServer') }));
   }
   noteSending.delete(target);
   drawnHtml.clear();
-  if (rawState) render(rawState);
+  redrawAfterClick();
   tick(true);
 };
 
@@ -2719,6 +2691,8 @@ const cardFp = (target) => {
   return '';
 };
 const withFp = (body) => { const fp = cardFp(body.target); return fp ? { ...body, fp } : body; };
+// A redraw after a click: a drawing error is logged and never stops what the click still has to do (take it back, free its buttons).
+const redrawAfterClick = () => { if (!rawState) return; try { render(rawState); } catch (error) { console.error('monitor: redraw after a click failed', error); } };
 const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1, defer_suggestion: 1 })]);
 const sendAction = async (btn) => {
   const { type, target, choice } = btn.dataset;
@@ -2757,7 +2731,7 @@ const sendAction = async (btn) => {
   const clickAt = Date.now();
   // The optimistic redraw must never stop the click from being sent (a drawing error once lost an owner's decision).
   if (OPTIMISTIC_TYPES.has(type)) { optimistic.set(target, { type, choice, at: Date.now() }); if (rawState) { try { render(rawState); } catch (e) { console.error('monitor: optimistic redraw failed', e); } } }
-  const takeBack = (message) => { optimistic.delete(target); setSendError(target, message); showToast(message); if (rawState) render(rawState); };
+  const takeBack = (message) => { optimistic.delete(target); setSendError(target, message); showToast(message); redrawAfterClick(); };
   document.querySelectorAll(`.act[data-target="${CSS.escape(target)}"]`).forEach((b) => { b.disabled = true; });
   const payload = withFp({ type, target, ...(choice ? { choice } : {}), ...(note ? { note } : {}), ...(comment ? { comment } : {}) });
   try {
@@ -2766,15 +2740,16 @@ const sendAction = async (btn) => {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       takeBack(tx('send.fail', { error: errText(body.error, res.status) }));
-    } else { ticked.delete(target); dropDraft(drafts, target); dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); if (inDock) setDock(null); }
+    } else { ticked.delete(target); dropDraft(drafts, target); if (comment) dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); if (inDock) setDock(null); }
   } catch (error) {
     // No answer in time: the server may have taken it. The click stays shown as sent (no error line) until the next states tell.
-    if (isAbort(error)) { unsureClicks.set(target, { at: clickAt, since: Date.now(), kind: 'action', body: payload }); showToast(tx('send.checking')); }
+    if (isAbort(error)) { unsureClicks.set(target, { at: clickAt, since: Date.now(), kind: 'action', body: payload, clientId: withClientId(payload).clientId }); showToast(tx('send.checking')); }
     else takeBack(tx('send.fail', { error: tx('send.noServer') }));
+  } finally {
+    sending.delete(target); // whatever happened above: a card left in `sending` keeps every button disabled until a reload
+    drawnHtml.clear(); // the buttons were disabled by hand while sending: draw them again whatever the state says
+    tick(true); // also the look that tells whether a click given up on arrived
   }
-  sending.delete(target);
-  drawnHtml.clear(); // the buttons were disabled by hand while sending: draw them again whatever the state says
-  tick(true); // also the look that tells whether a click given up on arrived
 };
 
 // A start request the coordinator already answered ("will start after X"): show its message instead of the Start button.
@@ -2794,7 +2769,7 @@ const waitLine = (r) => {
 const taskRow = (t, color, action = '', extra = '') => {
   const pct = t.acTotal ? Math.round((t.acDone / t.acTotal) * 100) : 0;
   const waiting = openStart(t.id);
-  return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : '') + (t.statusNote ? `:${t.statusNote.byHand || 'finished'}` : '') + (t.resultUndelivered ? ':undelivered' : ''))}">
+  return `<div class="row" data-item="${esc(t.id)}" tabindex="0"${action.includes('<button') ? '' : ' role="button"'} data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : '') + (t.statusNote ? `:${t.statusNote.byHand || 'finished'}` : '') + (t.resultUndelivered ? ':undelivered' : ''))}">
     <span class="dot" style="background:${color}"></span>
     <div class="grow">
       <div class="title">${bugBefore(t.id, true)}${ownText(t.title)}</div>
@@ -2809,6 +2784,13 @@ const taskRow = (t, color, action = '', extra = '') => {
   </div>`;
 };
 
+/* hold-order:begin */
+// The rows (markup) in the order their items are on screen (`shown`); the ones not on screen follow, in their own order.
+const holdOrder = (rows, shown) => {
+  const at = (row) => { const i = shown.indexOf(/ data-item="([^"]*)"/.exec(row)?.[1]); return i < 0 ? shown.length : i; };
+  return [...rows].sort((a, b) => at(a) - at(b));
+};
+/* hold-order:end */
 const list = (items, render, emptyText) => items.length ? items.map(render).join('') : `<div class="empty">${emptyText}</div>`;
 
 let previous = null;
@@ -2838,7 +2820,10 @@ const setCells = (id, cells) => {
   cells.forEach((html, i) => {
     if (prev[i] === html) return;
     const tpl = document.createElement('template'); tpl.innerHTML = html;
-    box.children[i].replaceWith(tpl.content.firstElementChild);
+    const next = tpl.content.firstElementChild;
+    const hadFocus = box.children[i] === document.activeElement;
+    box.children[i].replaceWith(next);
+    if (hadFocus) next.focus({ preventScroll: true });
   });
   drawnCells.set(id, cells.slice());
 };
@@ -2889,9 +2874,10 @@ const renderSearch = () => {
   const box = $('search-results');
   if (!lastState || !$('search-box').open) return;
   const query = $('search-input').value;
-  if (!query.trim()) { box.innerHTML = `<div class="sub search-hint">${tx('search.hint')}</div>`; return; }
+  // the hint replaces the results: forget them, or the same query typed again matches them and leaves the hint up
+  if (!query.trim()) { delete box.dataset.html; box.innerHTML = `<div class="sub search-hint">${tx('search.hint')}</div>`; return; }
   const { results, total } = searchItems(searchPool(lastState), query, I18N.foldForSearch);
-  const html = results.length ? results.map((item) => `<div class="row" data-item="${esc(item.id)}" tabindex="0">
+  const html = results.length ? results.map((item) => `<div class="row" data-item="${esc(item.id)}" tabindex="0" role="button">
     <span class="tag">${tx('search.kind')[item.kind]}</span>
     <div class="grow"><div class="all-title"><span class="en">${esc(item.id)}</span> — ${ownText(item.title)}</div>
       <div class="sub">${[item.status && bdi(esc(item.status)), item.date && agoI(item.date)].filter(Boolean).join(' · ')}</div></div>
@@ -2903,6 +2889,7 @@ document.addEventListener('toggle', (e) => { if (e.target.id === 'search-box' &&
 // "/" opens the search from anywhere outside a text field
 document.addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.matches?.('input, textarea')) return;
+  if (drawerId || schedOpen || reportOpen || helpOpen() || document.querySelector('.dlg')) return; // the search would open under it
   e.preventDefault();
   $('search-box').open = true;
 });
@@ -3265,7 +3252,7 @@ const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() ==
 const dayLabel = (d) => {
   const now = new Date();
   if (sameDay(d, now)) return tx('day.today');
-  if (sameDay(d, new Date(now.getTime() - 86400000))) return tx('day.yesterday');
+  if (sameDay(d, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return tx('day.yesterday'); // the calendar's day: one after a clock change is 23 or 25 hours
   return d.toLocaleDateString(tx('locale'), { weekday: 'long', day: 'numeric', month: 'long' });
 };
 const clockOf = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -3280,7 +3267,7 @@ const renderFeed = (feed) => {
   const more = ofKind.length > feedShown || total > all.length;
   const olderButton = `<button type="button" class="more" id="feed-more"${feedBusy ? ' disabled' : ''}>${tx('feed.older')}</button>`;
   // Nothing of this kind loaded yet: say so, and keep Older when older entries exist (the button alone read as a fault).
-  if (!shown.length) { $('feed').innerHTML = `<div class="empty">${feedKind ? tx('feed.emptyKind') : tx('feed.empty')}</div>${more ? olderButton : ''}`; return; }
+  if (!shown.length) { setHtml('feed', `<div class="empty">${feedKind ? tx('feed.emptyKind') : tx('feed.empty')}</div>${more ? olderButton : ''}`); return; }
   // The day as a timeline: one rail, the clock beside it, a node per entry (a ring for news, a mark for done / warning / needs you).
   let html = '', last = '';
   for (const f of shown) {
@@ -3296,7 +3283,7 @@ const renderFeed = (feed) => {
   // No count on the button: old entries move to monitor/archive/feed-<YYYY-MM>.jsonl (lib/archive-feed.js).
   if (more) html += olderButton;
   else html += `<div class="sub feed-note">${tx('feed.archiveNote')} <span class="en">feed-*.jsonl</span></div>`;
-  $('feed').innerHTML = html;
+  setHtml('feed', html);
 };
 document.addEventListener('click', async (e) => {
   const ref = e.target.closest('.feed-ref');
@@ -3418,6 +3405,14 @@ const netView = (net, nowMs) => {
   const slow = ms === null || ms >= SLOW_MS || loss > 0;
   return { cls: slow ? 'slow' : 'ok', icon: 'wifi', label: ms === null ? '—' : `${ms}ms`, tip: slow ? tx('net.tipSlow', { ms: ms === null ? '—' : ms, loss }) : tx('net.tipOk', { ms }) };
 };
+// The same reading as a «needs you» row of the alert strip, while the icon is amber or red (decision-371): null while the connection is fine
+// or not checked.
+const netAlertOf = (net, nowMs) => {
+  if (!net) return null;
+  if (net.downSince) return { level: 'warn', kind: 'net', id: 'down', down: true, minutes: Math.max(1, Math.floor((nowMs - Date.parse(net.downSince)) / 60000)), since: net.downSince };
+  const ms = net.ms === null || net.ms === undefined ? null : Number(net.ms), loss = Number(net.lossPct) || 0;
+  return ms === null || ms >= SLOW_MS || loss > 0 ? { level: 'warn', kind: 'net', id: 'slow', ms, loss } : null;
+};
 /* net:end */
 const updateNetChip = () => {
   const el = $('w-net');
@@ -3466,26 +3461,37 @@ const markDrawerPick = () => markPicks($('drawer-acts'), recommendations.get(dra
 const markRecommended = () => {
   markDrawerPick();
   for (const row of document.querySelectorAll('#decisions .row[data-item]')) {
-    const text = recommendations.get(row.dataset.item);
-    if (!text) continue;
+    const text = recommendations.get(row.dataset.item) || '';
+    const shown = row.querySelector('.rec-note');
+    if (!text && !shown) continue;
     markPicks(row, text);
-    if (row.querySelector('.rec-note')) continue;
-    // above the thumbnails when the card has them
+    if (shown?.dataset.text === text) continue;
+    shown?.remove(); // read again with other advice, or none now: the old note goes
+    if (!text) continue;
+    // above the picture buttons when the card has them
     const grow = row.querySelector('.grow');
-    const note = `<div class="rec-note"><b>${tx('sec.recommend')}</b><span${lineDir(text)}>${esc(text)}</span></div>`;
+    const note = `<div class="rec-note" data-text="${esc(text)}"><b>${tx('sec.recommend')}</b><span${lineDir(text)}>${esc(text)}</span></div>`;
     const thumbs = grow?.querySelector('.thumbs');
     if (thumbs) thumbs.insertAdjacentHTML('beforebegin', note);
     else grow?.insertAdjacentHTML('beforeend', note);
   }
 };
+// Read once per version of the card (its fp): a card whose details changed is read again. A read that failed, or that the server did
+// not answer with the item, is forgotten, so the next draw asks again.
+const recommendFps = new Map(); // decision id -> the fp its recommendation was read (or is being read) for
 const loadRecommendations = (decisions) => {
   for (const d of decisions) {
-    if (recommendations.has(d.id) || (d.options || []).length < 2) continue;
-    recommendations.set(d.id, '');
-    fetch(`/api/item/${encodeURIComponent(d.id)}`, { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)).then((item) => {
+    const fp = d.fp || '';
+    if ((recommendations.has(d.id) && recommendFps.get(d.id) === fp) || (d.options || []).length < 2) continue;
+    if (!recommendations.has(d.id)) recommendations.set(d.id, '');
+    recommendFps.set(d.id, fp);
+    fetch(`/api/item/${encodeURIComponent(d.id)}`, { cache: 'no-store' }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))).then((item) => {
+      if (recommendFps.get(d.id) !== fp) return; // a read for a newer version is on its way
       const text = String(item?.explain?.recommendation || '').trim();
-      if (text) { recommendations.set(d.id, text); markRecommended(); }
-    }).catch(() => { recommendations.delete(d.id); });
+      const was = recommendations.get(d.id) || '';
+      recommendations.set(d.id, text);
+      if (text !== was) markRecommended();
+    }).catch(() => { if (recommendFps.get(d.id) === fp) recommendFps.delete(d.id); });
   }
 };
 
@@ -3517,16 +3523,16 @@ const withOptimistic = (s) => {
   return copy;
 };
 // A click given up on (unsureClicks): it arrived when the state has a request for its target (a note: a note) made after the click,
-// less 5 s for the clocks; then it stays as sent and its drafts go. Otherwise, past UNSURE_MS it is taken back and the owner is told.
+// less 5 s for the clocks, or one with the click's own id (a browser whose clock is ahead of the server's); then it stays as sent and its drafts go. Otherwise, past UNSURE_MS it is taken back and the owner is told.
 const settleUnsure = (raw, now = Date.now()) => {
   for (const [target, click] of [...unsureClicks]) {
-    const after = (row) => row.target === target && !row.optimistic && Date.parse(row.createdAt || 0) >= click.at - 5000;
+    const after = (row) => row.target === target && !row.optimistic && ((click.clientId && row.clientId === click.clientId) || Date.parse(row.createdAt || 0) >= click.at - 5000);
     const arrived = click.kind === 'note' ? (raw?.notes || []).some(after) : (raw?.requests || []).some(after);
     if (arrived) {
       unsureClicks.delete(target);
       clickDone(click.body);
       if (click.kind === 'note') dropDraft(noteDrafts, target);
-      else { dropDraft(drafts, target); dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); }
+      else { dropDraft(drafts, target); if (click.body?.comment) dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); }
     } else if (now - click.since > UNSURE_MS) {
       unsureClicks.delete(target);
       optimistic.delete(target);
@@ -3553,7 +3559,8 @@ const followCreditWork = (s) => {
   creditWork = now;
   loadSched();
 };
-// The coordinator's role line: the counts of the current coordinator session (lib/role-line.js); the list opens in place.
+// The coordinator's role line: the counts of the current coordinator session (lib/role-line.js); the list opens in place. A grey info row of
+// the alert strip, also once the session edited files itself: one edit is no alarm (decision-371).
 let roleLine = null;
 let roleOpen = false;
 let rolePainted = '';
@@ -3561,10 +3568,10 @@ const roleRowHtml = (row) => `<li>${num(schedClock(row.at))}<span class="en">${e
 const roleLineHtml = (line) => {
   const own = line.own > 0;
   const words = esc(tx('role.line', { handed: '{handed}', own: '{own}' })).replace('{handed}', num(Number(line.handed))).replace('{own}', num(Number(line.own)));
-  const show = own ? `<span aria-hidden="true">·</span><button type="button" class="rl-show" id="rl-show" aria-expanded="${roleOpen}">${esc(roleOpen ? tx('role.hide') : tx('role.show'))}</button>` : '';
+  const show = own ? `<button type="button" class="rl-show" id="rl-show" aria-expanded="${roleOpen}">${esc(roleOpen ? tx('role.hide') : tx('role.show'))}${ico('chev')}</button>` : '';
   const older = line.own - line.list.length;
   const list = own && roleOpen ? `<ul class="rl-list">${line.list.map(roleRowHtml).join('')}${older > 0 ? `<li class="rl-more">${esc(tx('role.older', { n: older }))}</li>` : ''}</ul>` : '';
-  return `<div class="rl${own ? ' bad' : ''}">${ico('user')}<span>${words}</span>${show}</div>${list}`;
+  return `<div class="rl">${ico('user')}<span>${words}</span>${show}</div>${list}`;
 };
 const renderRoleLine = (line) => {
   roleLine = line || null;
@@ -3612,7 +3619,7 @@ const renderState = (s) => {
   followCreditWork(s);
   renderRoleLine(s.roleLine);
   renderPhase0(s.phase0);
-  $('coordline').hidden = $('roleline').hidden && $('phase0line').hidden;
+  paintStrip();
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -3639,7 +3646,7 @@ const renderState = (s) => {
   const { waiting: toTriage, inProgress: triageInProgress } = splitWaiting(triageAll.filter((t) => !t.deferred), requestsByTarget, freshness);
   const deferredTasks = todoAll.filter((t) => t.deferred);
   const done = recent(byStatus('Done')).slice(0, 12);
-  const allOpenDecisions = s.decisions.filter((d) => d.open !== false); // the server decides what is closed (decision.open)
+  const allOpenDecisions = newestDecisionsFirst(s.decisions.filter((d) => d.open !== false)); // the server decides what is closed (decision.open)
   const { waiting: openDecisions, inProgress: decisionsInProgress } = splitWaiting(allOpenDecisions.filter((d) => !d.deferred), requestsByTarget, freshness);
   const deferredDecisions = allOpenDecisions.filter((d) => d.deferred);
   const askingDecisions = openDecisions.filter((d) => !d.withCoordinator); // the rest wait on the coordinator: shown muted, never counted
@@ -3688,8 +3695,8 @@ const renderState = (s) => {
   const recentFinished = s.workers.filter((w) => finished(w) && !oldFinished.includes(w));
   const staleWorkers = s.workers.filter((w) => !w.active && !finished(w));
   const shownWorkers = [...activeWorkers, ...recentFinished, ...staleWorkers];
-  $('workers').innerHTML = (shownWorkers.length ? shownWorkers.map(workerRow).join('') : `<div class="empty">${tx('workers.empty')}</div>`)
-    + (oldFinished.length ? `<details class="wgrp" data-grp="workers-done"${grpOpen('workers-done') ? ' open' : ''}><summary>${emojiIcon(tx('workers.finished', { n: oldFinished.length }))}</summary>${oldFinished.map(workerRow).join('')}</details>` : '');
+  setHtml('workers', (shownWorkers.length ? shownWorkers.map(workerRow).join('') : `<div class="empty">${tx('workers.empty')}</div>`)
+    + (oldFinished.length ? `<details class="wgrp" data-grp="workers-done"${grpOpen('workers-done') ? ' open' : ''}><summary>${emojiIcon(tx('workers.finished', { n: oldFinished.length }))}</summary>${oldFinished.map(workerRow).join('')}</details>` : ''));
 
   const archivedTasks = s.archivedTasks || [];
   pops.archive = () => `<h2>${tx('archive')} · ${tx('workers.title')}</h2>` + list(s.archivedWorkers, (w) => `<div class="row">
@@ -3698,7 +3705,7 @@ const renderState = (s) => {
       <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
       <div class="sub">${agentStatusTag(w)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}${noResultNote(w)}</div>
     </div>
-  </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.tasks')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
+  </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.tasks')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0" role="button">
     <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date)}</div></div>
   </div>`, tx('archive.tasksEmpty'));
@@ -3709,7 +3716,7 @@ const renderState = (s) => {
   const TASK_STATUS = tx('tstatus');
   const allTasks = recent([...s.tasks]);
   $('all-tasks-count').textContent = allTasks.filter((t) => t.status !== 'Done').length; // the list shows every task, the number the open ones
-  pops['all-tasks'] = () => list(allTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
+  pops['all-tasks'] = () => list(allTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0" role="button">
     <span class="tag">${TASK_STATUS[shownTaskStatus(t, busyIds)] || esc(t.status)}</span>
     <div class="grow"><div class="all-title">${bugBefore(t.id, true)}<span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date || t.created_date)}${t.merged === true ? ` · ${tx('tasks.merged')}` : t.merged === false ? ` · ${tx('tasks.notMerged')}` : ''}</div></div>
@@ -3726,8 +3733,9 @@ const renderState = (s) => {
     return waiting ? taskRow(t, 'var(--amber)', '', waitLine(waiting))
       : taskRow(t, 'var(--gray)', actButton(tx('btn.start'), 'start_task', t.id) + actButton(tx('btn.toDecisions'), 'to_decision', t.id) + actButton(tx('btn.defer'), 'defer_task', t.id) + actButton(tx('btn.cancel'), 'cancel_task', t.id, null, 'no'));
   }, tx('todo.empty')));
-  $('done').innerHTML = list(done, (t) => taskRow(t, 'var(--green)', mergeChip(t)), tx('done.empty'));
+  setHtml('done', list(done, (t) => taskRow(t, 'var(--green)', mergeChip(t)), tx('done.empty')));
   renderUsage();
+  renderProject(s);
 
   // Inbox: everything waiting on the user — tasks to triage, then decisions, then manual steps.
   const triageRow = (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc('inbox:triage:' + t.id)}">
@@ -3748,7 +3756,7 @@ const renderState = (s) => {
     ${answerBlock(d.id)}
   </div>`;
   const isAnswered = (d) => newAnswers.has(d.id);
-  const answeredRows = s.decisions.filter(isAnswered).map((d) => (openDecisions.includes(d) || deferredDecisions.includes(d) ? decisionRow(d) : closedRow(d)));
+  const answeredRows = newestDecisionsFirst(s.decisions.filter(isAnswered)).map((d) => (openDecisions.includes(d) || deferredDecisions.includes(d) ? decisionRow(d) : closedRow(d)));
   // quiet tags on a manual step: its task is finished (a hint for the coordinator: merge, deploy and the live check can still need the owner), or it has been open for 7 days (the coordinator should sweep it); both are hints, the card still shows and counts
   const STEP_OLD_MS = 7 * 24 * 3600 * 1000;
   const stepTags = (u) => `${u.taskDone ? ` · <span class="req stale">${tx('ua.taskDone')}</span>` : ''}${Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_MS ? ` · <span class="req stale">${tx('ua.old')}</span>` : ''}`;
@@ -3827,7 +3835,9 @@ const renderState = (s) => {
   const workingRows = coordRequests.filter((r) => !r.writing).map(coordRow);
   setHtml('working', workingRows.length ? `<details class="sugg" id="wait-working"${waitWorkingOpen ? ' open' : ''}><summary>${tx('working.title', { n: workingRows.length })} <span class="sub">${tx('working.hint')}</span></summary>${workingRows.join('')}</details>` : '');
   setHtml('later', laterRows.length ? `<details class="sugg" id="wait-later"${waitLaterOpen ? ' open' : ''}><summary>${tx('later.title', { n: laterRows.length })}</summary>${laterRows.join('')}</details>` : '');
-  setHtml('decisions', inbox.length ? inbox.join('') : `<div class="empty">${tx('inbox.empty')}</div>`);
+  // While the pointer is over the cards none of them moves under it: they keep their order, and a new one comes last.
+  const cardsInPlace = $('decisions').matches(':hover') ? holdOrder(inbox, [...$('decisions').children].map((el) => el.dataset.item)) : inbox;
+  setHtml('decisions', cardsInPlace.length ? cardsInPlace.join('') : `<div class="empty">${tx('inbox.empty')}</div>`);
   loadRecommendations(openDecisions);
   markRecommended();
 
@@ -4045,13 +4055,14 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   for (const gate of latest.values()) {
     if (gate.result !== 'failed') continue;
     const isCurrentMain = gate.id === 'MAIN' && isOnMainHead(gate, mainHead);
-    if (!isCurrentMain && now - Date.parse(gate.finishedAt || 0) > FAILED_GATE_WINDOW_MS) continue;
+    // a time that cannot be read is old, in every browser (Date.parse(0) is the year 2000 in Chrome and NaN in Firefox)
+    if (!isCurrentMain && !(now - Date.parse(gate.finishedAt) <= FAILED_GATE_WINDOW_MS)) continue;
     if (failedRows.some((row) => row.gate === gate.id || row.id === gate.id)) continue; // already said by its task's row
     if (gate.id === 'MAIN' && mainHead && gate.commit && !isCurrentMain) continue; // main moved on: the rows say it must run again
     alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec', since: gate.finishedAt || '' });
   }
   for (const agent of loose) {
-    if (agent.status !== 'failed' || now - Date.parse(agent.endedAt || 0) >= (agent.keepMs || 180000)) continue;
+    if (agent.status !== 'failed' || !(now - Date.parse(agent.endedAt) < (agent.keepMs || 180000))) continue;
     const mark = `side:${agent.id}:${agent.endedAt || ''}`;
     if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec', since: agent.endedAt || '' });
   }
@@ -4254,10 +4265,10 @@ const alsoRow = (r, a) => {
   progressSources.set(key, source);
   const p = source(Date.now());
   // the task's id stands where every row has it; an id the note opens with is not said twice
-  const said = (a.note || '').replace(new RegExp(`^${r.id}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
-  return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
+  const said = (a.note || '').replace(new RegExp(`^${r.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
+  return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" role="button" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${a.handedBack ? stIcon('back', HANDED_BACK) : stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
-    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
+    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${subMark(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, a.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(a.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -4268,6 +4279,8 @@ const alsoTasksChip = (a) => (a?.alsoTasks?.length ? `<span class="ox-wo ox-also
 const waitingOnChip = (r) => (rowStatusKind(r) === 'dep' ? `<span class="ox-wo" title="${esc(tx('pipe.waitingOnTip', { id: waitingIds(r) }))}">${ico('hourglass')}${esc(tx('pipe.waitingOn', { id: waitingIds(r) }))}</span>` : '');
 // A run on the owner's Console credit (lib/credit-claims.js), said on its row: it is not an agent of the plan.
 const creditMark = (a, words = tx('credit.mark')) => (a?.credit ? `<span class="cr-mark" role="img" title="${esc(words)}" aria-label="${esc(words)}">${ico('key')}API</span>` : '');
+// An agent started on the subscription past Console credit first, with its [sub: reason] (TASK-659): the owner sees each bypass and why.
+const subMark = (a) => (a?.creditReason && !a.credit ? `<span class="ox-wo cr-sub" role="img" title="${esc(tx('credit.subMark', { reason: a.creditReason }))}" aria-label="${esc(tx('credit.subMark', { reason: a.creditReason }))}">${ico('key')}sub</span>` : '');
 // The work of a run on Console credit that has ended (row.credit, from the server; the older ones from /api/credit): that it ended, and
 // whether it still waits for the coordinator's review. The green check is for work that is merged, and for work that waits with nothing the
 // second model wants changed; what that model said is an opinion and approves nothing. A folder that is gone proves no review. Once the backlog
@@ -4305,6 +4318,7 @@ const finishWords = (run, isDone) => {
 };
 const tookWords = (run) => {
   const seconds = Math.max(0, Math.round((whenMs(run.endedAt) - whenMs(run.at)) / 1000));
+  if (!Number.isFinite(seconds)) return ''; // a time that cannot be read: the line leaves it out
   return tx('credit.took', { time: seconds < 60 ? tx('credit.sec', { n: seconds }) : tx('credit.min', { n: Math.round(seconds / 60) }) });
 };
 // Who did it; another model than the one that was asked for is named too.
@@ -4323,7 +4337,7 @@ const finishedRow = (task, title, ended, isOlder = false) => {
   const second = isOlder ? [said, when].filter(Boolean).join(' · ') : '';
   const sign = !isOlder && run.review === 'waits' && icon !== 'k-warn' && CREDIT_VERDICT_ICON[run.verdict] ? ico(CREDIT_VERDICT_ICON[run.verdict]) : '';
   const bug = isBug(task) ? tx('bug.word') : ''; // no finished run asks for an answer, so the bug is its sign
-  return `<div class="row ox-tr" role="row" data-item="${esc(task)}" tabindex="0" data-key="${esc(`credit:${task}:${run.id || ''}:${run.review || ''}:${isDone}`)}" title="${esc([bug, title, facts].filter(Boolean).join(' · '))}" aria-label="${esc([task, bug, title, facts].filter(Boolean).join(' · '))}">
+  return `<div class="row ox-tr" data-item="${esc(task)}" tabindex="0" role="button" data-key="${esc(`credit:${task}:${run.id || ''}:${run.review || ''}:${isDone}`)}" title="${esc([bug, title, facts].filter(Boolean).join(' · '))}" aria-label="${esc([task, bug, title, facts].filter(Boolean).join(' · '))}">
     ${taskSign(icon, words[0][1], task)}<span class="ox-c-id en">${esc(task)}</span><span class="ox-t ids">${creditMark({ credit: true }, tx('credit.markEnded'))}<span class="ox-id"><span class="en">${esc(task)}</span></span><bdi${bdiDir(title)}>${esc(title)}</bdi></span>
     <span class="cr-fin"><span>${words.map(([kind, text]) => `<span class="${kind}">${esc(text)}</span>`).join(' · ')}${sign}</span>${second ? `<span class="said">${esc(second)}</span>` : ''}</span><span class="ox-end usd">${Number.isFinite(run.spentUsd) ? esc(dollars(run.spentUsd)) : DASH}</span>
   </div>`;
@@ -4339,7 +4353,7 @@ const renderOlder = () => {
   $('older-toggle').setAttribute('aria-expanded', String(isOlderOpen));
   $('older').hidden = !older.length || !isOlderOpen;
   const focused = $('older').contains(document.activeElement) ? document.activeElement.dataset.key : '';
-  setHtml('older', older.length ? `<div class="ox-ops" style="--idn:${idChars(older.map((run) => run.task))}" role="table" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, true)).join('')}</div>` : '');
+  setHtml('older', older.length ? `<div class="ox-ops" style="--idn:${idChars(older.map((run) => run.task))}" role="group" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, true)).join('')}</div>` : '');
   if (focused) $('older').querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true }); // the redraw took it away
 };
 $('older-toggle').onclick = () => { isOlderOpen = !isOlderOpen; renderOlder(); if (isOlderOpen) $('older').scrollIntoView({ block: 'nearest' }); };
@@ -4367,10 +4381,10 @@ const opsRow = (r) => {
   const doing = p.step || (r.aside || st === 'dep' || saysRecord(r) ? pipeWhat(r) : labels[at]);
   const isBack = r.state === 'run' && Boolean(a?.handedBack);
   const states = stageStates(r, labels.length).map((state) => (isBack && state === 'run' ? 'back' : state));
-  return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
+  return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" role="button" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(isBack ? 'back' : st, isBack ? HANDED_BACK : isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
-    <span class="ox-stage">${pctCell(key, p, `${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(states, cap)}<span class="sl ${r.state}">${isBack ? bdi(esc(HANDED_BACK)) : `<span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}`}</span></span></span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' ? subMark(a) : ''}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
+    <span class="ox-stage">${pctCell(key, p, `${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}${!isBack && p.step ? ` · ${p.step}` : ''}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(states, cap)}<span class="sl ${r.state}"${bdiDir(isBack ? HANDED_BACK : doing)}>${isBack ? bdi(esc(HANDED_BACK)) : `<span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}`}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
 };
@@ -4400,6 +4414,7 @@ const NO_ID = '<span class="ox-id" aria-hidden="true"></span>';
 const idChars = (ids) => Math.max(8, ...ids.map((id) => String(id || '').length));
 const looseRow = (a) => {
   const phase = loosePhase(a);
+  if (phase === 'gone') return ''; // its time ran out between the filter and here: the next draw leaves it out
   const isBack = phase === 'run' && Boolean(a.handedBack);
   const [icon, seg] = isBack ? ['back', 'ended'] : LOOSE_LOOK[phase];
   const word = workWord(a, WHO_VERB, ROLE[a.role] || a.role || '');
@@ -4439,9 +4454,9 @@ const agentRow = (w) => {
   const p = source(Date.now());
   const asksOwner = Boolean(w.credit) && w.stepKind === 'owner';
   const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
-  return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
+  return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0" role="button"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${taskSign(isHeldRun(w) ? 'wait' : w.handedBack ? 'back' : 'run', isHeldRun(w) ? verb : w.handedBack ? HANDED_BACK : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.task?.title || w.note || verb)}>${esc(w.task?.title || w.note || verb)}</bdi></span>
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${subMark(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.task?.title || w.note || verb)}>${esc(w.task?.title || w.note || verb)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, w.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(w.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -4467,42 +4482,53 @@ const syncIdleLines = () => {
   if (isNew && !helpLink) pipelineIdleLine.insertAdjacentHTML('beforeend', `<button type="button" class="help-link">${tx('help.open')}</button>`);
   else if (!isNew && helpLink) helpLink.remove();
 };
-// ---- "Today": what happened since local midnight (the server counts, lib/today.js). A number with no record behind it is left out. ----
-/* today-card:begin */
-const todayCardHtml = (today, text, count) => {
-  if (!today) return '';
-  // An icon and the number; the label is the tooltip (with the deployed task ids) and stays in the page for screen readers.
-  const TODAY_ICON = {
+// ---- «Whole project» on the Agents tab: the numbers of the whole project, not of a day (the server counts, lib/project-totals.js). ----
+// project: state.projectTotals. shares: tokenShares(..., 'all'). opts: text (tx), date (an ISO time as the page writes a day), tokens (compact).
+// No gate counter yet (gatesPassed null): no gate cells rather than two zeros. No tokens: no bar.
+/* project-card:begin */
+const projectCardHtml = (project, shares, { text, date, tokens }) => {
+  if (!project) return '';
+  const ICON = {
+    title: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
     passed: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
     failed: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/>',
     decisions: '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="m9 11 2 2 4-4"/>',
     agents: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   };
-  const cell = (kind, value, label, cls = '', title = '') => `<div class="today-cell ${cls}" title="${title ? `${label}: ${title}` : label}"><b><svg viewBox="0 0 24 24" aria-hidden="true">${TODAY_ICON[kind]}</svg>${value}</b><span class="sr">${label}</span></div>`;
-  // The tokens are in the health strip and the table under this card; what was deployed is in the Deploys panel.
-  return cell('passed', today.gatesPassed, text('today.gatesPassed'), today.gatesPassed ? 'good' : '')
-    + cell('failed', today.gatesFailed, text('today.gatesFailed'), today.gatesFailed ? 'bad' : '')
-    + cell('decisions', today.decisionsClosed, text('today.decisions'))
-    + cell('agents', today.agents, text('today.agents'));
+  const svg = (kind) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind]}</svg>`;
+  const since = project.since ? date(project.since) : '';
+  const gatesSince = project.gatesSince ? date(project.gatesSince) : '';
+  // the gate counter is younger than the install (it came with an update): its cells say since when they count
+  const gateNote = gatesSince && gatesSince !== since ? `<span class="pc-since">${text('project.gatesSince', { date: gatesSince })}</span>` : '';
+  const gateTip = gatesSince ? ` title="${text('project.gatesTip', { date: gatesSince })}"` : '';
+  const cell = (kind, value, label, cls = '', extra = '', tip = '') => `<div class="pc-cell${cls ? ` ${cls}` : ''}"${tip}>${svg(kind)}<span class="pc-v"><b>${value}</b><span>${label}</span>${extra}</span></div>`;
+  const hasGates = Number.isInteger(project.gatesPassed);
+  const cells = (hasGates ? cell('passed', project.gatesPassed, text('project.gatesPassed'), project.gatesPassed ? 'good' : '', gateNote, gateTip)
+      + cell('failed', project.gatesFailed, text('project.gatesFailed'), project.gatesFailed ? 'bad' : '', gateNote, gateTip) : '')
+    + cell('decisions', project.decisionsClosed, text('project.decisions'))
+    + cell('agents', project.agents, text('project.agents'));
+  const legend = shares.map((part) => `<bdi dir="ltr"><span class="u-dot u-${part.family || ''}"></span>${part.label} ${tokens(part.all)} · ${part.pct}%</bdi>`).join('');
+  const sharesTip = `${text('project.sharesTip')}: ${shares.map((part) => `${part.label} ${tokens(part.all)} (${part.pct}%)`).join(', ')}`;
+  const bar = shares.length ? `<div class="pc-cell pc-share" title="${sharesTip}"><span class="pbar" role="img" aria-label="${sharesTip}">${shares.map((part) => `<i class="u-${part.family || ''}" style="width:${(part.share * 100).toFixed(1)}%"></i>`).join('')}</span><span class="pc-legend">${legend}</span></div>` : '';
+  const sub = [since ? text('project.sub', { date: since }) : '', bar ? text('project.barNote') : ''].filter(Boolean).join(' · ');
+  return `<div class="pc-h"><h2>${svg('title')}<span>${text('project.title')}</span></h2>${sub ? `<small class="pc-sub">${sub}</small>` : ''}</div><div class="pc-grid">${cells}${bar}</div>`;
 };
-/* today-card:end */
+/* project-card:end */
 // Tokens without cache reads (input + output + cache write): what the day and week tiles show; the tooltip keeps the full split.
 /* net-tokens:begin */
 const netTokens = (counts) => (Number(counts?.input) || 0) + (Number(counts?.output) || 0) + (Number(counts?.cacheWrite) || 0);
 /* net-tokens:end */
-// Tokens by model family, from the usage summary: today, and the week beside it.
+// Tokens by model family, from the usage summary since it started counting (its `all` period).
 const tokenFamilies = (s) => {
   const families = new Map();
   for (const row of s.usage?.models || []) {
     const model = usageModel(row.model);
     const key = model.family || model.label;
-    const entry = families.get(key) || { family: model.family, label: MODEL_NAME[model.family] || model.label, today: 0, week: 0, messages: 0 };
-    entry.today += netTokens(row.today);
-    entry.week += netTokens(row.week);
-    entry.messages += Number(row.today?.messages) || 0;
+    const entry = families.get(key) || { family: model.family, label: MODEL_NAME[model.family] || model.label, all: 0 };
+    entry.all += netTokens(row.all);
     families.set(key, entry);
   }
-  return [...families.values()].filter((part) => part.today > 0 || part.week > 0).sort((x, y) => y.today - x.today || y.week - x.week);
+  return [...families.values()].filter((part) => part.all > 0).sort((x, y) => y.all - x.all);
 };
 // Wide window (the ops wall): the lists show as many rows as the window holds (they scroll inside their panel); the side pane keeps the short lists.
 const WIDE_WALL = () => matchMedia('(min-width: 1000px) and (min-height: 520px)').matches;
@@ -4512,16 +4538,18 @@ const noDeployText = (s) => (hasDeploy(s) ? tx('shipped.empty') : tx('shipped.no
 // A deploy on record (or one running or tried). Without one there is no Deploys panel, and the header cell shows the latest release.
 const hasDeploy = (s) => Boolean(s.deploy?.release || s.deploy?.commit || s.today?.deploys || [...(s.workers || []), ...(s.archivedWorkers || [])].some((w) => /^deploy-/.test(w.name || '')));
 const DEPLOY_STATUS = { working: 'run', done: 'ok', merged: 'ok', failed: 'fail', stopped: 'stop' };
-const renderToday = (s) => {
-  $('today-sec').hidden = !s.today;
-  if (s.today) {
-    $('today').innerHTML = todayCardHtml(s.today, tx);
-    const parts = tokenFamilies(s);
-    // One bar for the day: each model family's share of today's tokens; the per-model table is the usage panel of the Agents tab.
-    const shares = tokenShares(parts);
-    const sharesText = `${tx('today.tokensBy')}: ${shares.map((part) => `${part.label} ${compactTokens(part.today)} (${part.pct}%)`).join(tx('list.sep'))}`;
-    $('today-cost').innerHTML = shares.length ? `<button type="button" class="tshare" data-jump="tab:team" title="${esc(sharesText)}" aria-label="${esc(sharesText)}"><span class="tbar" aria-hidden="true">${shares.map((part) => `<i class="u-${esc(part.family || '')}" style="width:${(part.share * 100).toFixed(1)}%"></i>`).join('')}</span><span class="ttop num">${esc(shares[0].label)} ${shares[0].pct}%</span></button>` : '';
-  }
+// The day in a few words for the «Whole project» panel: 19 December (the year too when it is not this year's).
+const projectDay = (iso) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(tx('locale'), { day: 'numeric', month: 'long', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+};
+const renderProject = (s) => {
+  const project = s && s.projectTotals;
+  $('project-sec').hidden = !project;
+  if (project) setHtml('project-sec', projectCardHtml(project, tokenShares(tokenFamilies(s), 'all').map((part) => ({ ...part, label: esc(part.label), family: esc(part.family || '') })), { text: tx, date: projectDay, tokens: compactTokens }));
+};
+const renderShipped = (s) => {
   // Deploys: the release that is live and whether main is ahead of it, the last deploy runs (the deploy-<commit> records), and what went out today.
   const dep = s.deploy || {};
   const pend = dep.pending || [];
@@ -4688,7 +4716,7 @@ const REPORT_QUIET_KEY = 'monitor-report-quiet';
 const reportQuiet = () => { try { const saved = JSON.parse(store.get(REPORT_QUIET_KEY)); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
 const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.now());
 
-// ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week) and the alerts under them; the verdict pill in the header says the same in one word. ----
+// ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week). Its alerts are rows of the alert strip under the header. ----
 let alertsNow = [];
 const HIDDEN_ALERTS_KEY = 'monitor-alerts-hidden';
 const HIDDEN_ALERTS_KEPT = 200;
@@ -4699,7 +4727,7 @@ const hideAlert = (marks) => {
   alertsHidden = [...new Set([...storedHiddenAlerts(), ...alertsHidden, ...marks])].slice(-HIDDEN_ALERTS_KEPT);
   store.set(HIDDEN_ALERTS_KEY, JSON.stringify(alertsHidden));
   renderHealth();
-  if (!$('alerts').contains(document.activeElement)) $('health').focus({ preventScroll: true });
+  if (!$('alerts').contains(document.activeElement)) $('astrip').focus({ preventScroll: true });
 };
 document.addEventListener('click', (e) => {
   const marks = e.target.closest('[data-hide-alert]')?.dataset.hideAlert;
@@ -4745,10 +4773,12 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'creditStopped' ? tx('credit.stoppedWhy', { why: tx('credit.stops')[alert.why] })
   : alert.kind === 'undelivered' ? txn('alert.health.undelivered', alert.ids.length, { ids: alert.ids.join(tx('list.sep')) })
   : alert.kind === 'ready' ? txn('alert.health.ready', alert.ids.length, { ids: alert.ids.join(tx('list.sep')) })
+  : alert.kind === 'net' ? (alert.down ? tx('alert.net.down', { time: alert.minutes >= 60 ? txn('net.hours', Math.floor(alert.minutes / 60)) : txn('net.minutes', alert.minutes) }) : tx('alert.net.slow', { ms: alert.ms === null ? '—' : alert.ms, loss: alert.loss }))
   : alert.kind === 'guardOff' ? tx('alert.health.guardOff', { name: tx('alert.health.guards')[alert.name] || alert.name })
   : tx('alert.health.lines')[alert.kind] ? tx('alert.health.lines')[alert.kind]
-  : tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock', codeGone: 'alert' };
+  : alert.kind === 'late' ? tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) })
+  : String(alert.name || alert.kind); // a kind the page has no words for yet
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock', codeGone: 'alert', net: 'wifi' };
 // When a problem began, at the end of its line: the clock time and how long ago. One with no time on record (a state file that cannot be
 // read, the load) shows when this page first saw it (alertSeen, kept while the alert lasts).
 const alertKeyOf = (alert) => `alert:${alert.kind}:${alert.id || ''}`;
@@ -4767,7 +4797,7 @@ const sinceHtml = (alert) => {
 // The one over-time line: the label, then each task with its multiple in bold.
 const lateSumHtml = (alert) => `${esc(tx('alert.lateSum'))} ${alert.items.map((item) => `<span class="en">${esc(item.name)}</span> <b class="num">×${item.ratio.toFixed(1)}</b>`).join(' · ')}`;
 const lateSumText = (alert) => `${tx('alert.lateSum')} ${alert.items.map((item) => `${item.name} ×${item.ratio.toFixed(1)}`).join(' · ')}`;
-const problemLineHtml = (alert) => `<div class="al warn prob" role="listitem" data-key="alert:problem">${ico(ALERT_ICON.problem)}<span class="t"><b>${esc(tx('report.alert'))}</b><small>${esc(problemWords(alert))} · ${esc(ago(alert.at))}</small></span><button type="button" class="act recd" data-problem-act="review">${esc(tx('report.review'))}</button><button type="button" class="act" data-problem-act="ignore">${esc(tx('report.ignore'))}</button></div>`;
+const problemLineHtml = (alert) => `<div class="al warn prob" data-key="alert:problem">${ico(ALERT_ICON.problem)}<span class="t"><b>${esc(tx('report.alert'))}</b><small>${esc(problemWords(alert))} · ${esc(ago(alert.at))}</small></span><button type="button" class="act recd" data-problem-act="review">${esc(tx('report.review'))}</button><button type="button" class="act" data-problem-act="ignore">${esc(tx('report.ignore'))}</button></div>`;
 // A failed run's line: a button to its row, and at the end the × that hides it (alert.marks).
 const runLineHtml = (alert) => {
   const key = `alert:${alert.kind}:${alert.id || ''}`;
@@ -4775,11 +4805,12 @@ const runLineHtml = (alert) => {
   const body = alert.kind === 'key'
     ? line('', `<b>${esc(tx('credit.stops')[alert.why])}</b>`) + alert.items.map((item, i) => line(i ? '' : ALERT_ICON.key, esc(`${item.id} · ${keyWords(item)}`))).join('')
     : line(alert.level === 'info' ? 'info' : alert.isWaiting ? 'clock' : ALERT_ICON[alert.kind], esc(alertText(alert)));
-  return `<div class="al ${alert.level} runal" role="listitem" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span>${sinceHtml(alert)}<span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
+  return `<div class="al ${alert.level} runal" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span>${sinceHtml(alert)}<span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
 };
 const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.marks ? runLineHtml(alert) : alert.kind === 'lateSum'
-  ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span>${sinceHtml(alert)}</button>`
-  : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${sinceHtml(alert)}${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
+  ? `<button type="button" class="al sum" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span>${sinceHtml(alert)}</button>`
+  : `<button type="button" class="al ${alert.level}"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${sinceHtml(alert)}${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
+let topDrawn = '';
 const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
 // One set of inputs for the strip: renderHealth shows it and the clock counts it again. Two sets that differ make them call each other for ever.
 const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden, health: s.health?.items || [] });
@@ -4791,18 +4822,6 @@ const renderHealth = () => {
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
   alertsNow = alertsOf(s, now);
-  const verdict = verdictOf(alertsNow);
-  const counted = countedAlerts(alertsNow);
-  const v = $('verdict');
-  v.className = `verdict ${verdict}`;
-  const word = verdict === 'ok' ? tx('verdict.ok') : verdict === 'lost' ? tx('verdict.lost') : txn('verdict.alerts', counted.length);
-  const lastTime = clockOf(new Date(lastOk)), lastUpdate = verdict === 'lost' ? tx('verdict.last', { time: lastTime }) : '';
-  v.innerHTML = `${ico(VERDICT_ICON[verdict])}<span>${word}${lastUpdate ? `<span class="v-long"> · ${lastUpdate}</span><span class="v-short"> · ${lastTime}</span>` : ''}</span>`;
-  verdictTip = counted.length ? counted.map(alertText).join(' · ') : tx('alert.none');
-  showLastUpdate();
-  v.removeAttribute('title');
-  // without the time while all is well: it moves with every poll, and a screen reader would keep talking
-  v.setAttribute('aria-label', `${[word, lastUpdate, verdictTip].filter(Boolean).join(' · ')}`);
 
   // state colors the square with the card's icon: run, ok, wait, bad, off; none is the plain one.
   const cell = (jump, icon, label, value, tip, cls = '', aria = '', state = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="bdg${state ? ` ${state}` : ''}">${ico(icon)}</span><span class="bd"><span class="k"><span class="kt">${label}</span></span><span class="v">${value}</span></span></button>`;
@@ -4848,13 +4867,11 @@ const renderHealth = () => {
   const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
   const relState = deploying ? 'deploying' : pend.length ? 'toDeploy' : 'deployed';
   const latest = hasDeploy(s) ? null : s.releases?.[0]; // no deploy on record: the newest version tag on main
-  const latestAt = latest ? new Date(latest.time) : null;
-  const latestDay = latestAt && !Number.isNaN(latestAt.getTime()) ? latestAt.toLocaleDateString(tx('locale'), { day: 'numeric', month: 'long', ...(latestAt.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }) : '';
   const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync)
     : latest ? [tx('shipped.latest', { tag: isolated(latest.name), date: isolated(dayOf(latest.time)) }), noDeployText(s)].join('\n') : noDeployText(s);
   const release = cell(hasDeploy(s) ? 'shipped-sec' : '', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
     deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`)
-      : latest ? `<span class="en">${esc(latest.name)}</span>${latestDay ? `<span class="m">· ${esc(latestDay)}</span>` : ''}` : `<span class="m">${OPS.notDeployed}</span>`,
+      : latest ? `<span class="en">${esc(latest.name)}</span>` : `<span class="m">${OPS.notDeployed}</span>`,
     relTip, '', '', deploying ? 'run' : !dep.commit ? 'off' : pend.length ? 'wait' : 'ok');
   const m = s.machine || {};
   const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
@@ -4887,12 +4904,73 @@ const renderHealth = () => {
     `<span class="pair">${figure('', 'bot', used ? num(compactTokens(used)) : DASH)}${spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''}</span>`,
     usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
   setCells('hcells', [agents, gate, release, load, usage]);
-  const stripNow = stripAlerts(alertsNow);
+  const stripNow = [...stripAlerts(alertsNow), ...[netAlertOf(s.net, now)].filter(Boolean)];
   noteAlertsSeen(stripNow, now);
-  keepingFocus($('alerts'), () => setHtml('alerts', stripNow.map(alertLineHtml).join('')));
+  for (const level of STRIP_LEVELS) keepingFocus($(`alerts-${level}`), () => setHtml(`alerts-${level}`, stripNow.filter((alert) => alert.level === level).map(alertLineHtml).join('')));
+  stripRows = stripNow;
+  paintStrip();
   tickClocks();
 };
 
+// ---- The alert strip under the header (TASK-665, decision-371): the counts, the one most important line, «All (N)», and the levels. ----
+// stripRows: the alert rows of the last renderHealth (with the internet line); the role, «Ready now» and last-gate rows are info rows too.
+let stripRows = [];
+const STRIP_OPEN_KEY = 'monitor-strip';
+let stripOpen = store.get(STRIP_OPEN_KEY) === 'open';
+const stripFolded = (level) => store.get(`monitor-strip-fold:${level}`) === 'closed';
+const STRIP_INFO_ROWS = ['roleline', 'sched', 'phase0line'];
+const paintStrip = () => {
+  const counts = stripCounts(stripRows, STRIP_INFO_ROWS.filter((id) => !$(id).hidden).length);
+  const names = tx('strip.level');
+  setHtml('as-counts', STRIP_LEVELS.map((level) => `<button type="button" class="as-n ${level}${counts[level] ? '' : ' zero'}" data-strip-level="${level}" aria-controls="alerts"><i aria-hidden="true"></i><b class="num">${counts[level]}</b> ${esc(names[level])}</button>`).join(''));
+  for (const level of STRIP_LEVELS) {
+    const group = document.querySelector(`.as-grp[data-level="${level}"]`), head = group.querySelector('.as-gh'), folded = stripFolded(level);
+    group.hidden = !counts[level];
+    const said = `<i aria-hidden="true"></i><span class="lv">${esc(names[level])}</span><span class="num">${counts[level]}</span>${ico('chevDown')}`;
+    if (head.dataset.drawn !== said) { head.innerHTML = said; head.dataset.drawn = said; }
+    head.setAttribute('aria-expanded', String(!folded));
+    $(`as-rows-${level}`).hidden = folded;
+  }
+  const toggle = $('as-toggle');
+  toggle.hidden = !counts.all;
+  toggle.setAttribute('aria-expanded', String(stripOpen));
+  const words = `<span>${esc(stripOpen ? tx('strip.hide') : tx('strip.all', { n: counts.all }))}</span>${ico('chevDown')}`;
+  if (toggle.dataset.drawn !== words) { toggle.innerHTML = words; toggle.dataset.drawn = words; }
+  $('alerts').hidden = !stripOpen || !counts.all;
+  // The top line: disconnected with the time of the last answer, else the most important alert, else healthy. Its tooltip lists the alerts.
+  const top = stripTop(stripRows), lost = verdictOf(alertsNow) === 'lost';
+  const state = lost ? 'lost' : top ? top.level : 'ok';
+  const word = lost ? `${tx('verdict.lost')} · ${tx('verdict.last', { time: clockOf(new Date(lastOk)) })}` : top ? (top.kind === 'lateSum' ? lateSumText(top) : alertText(top)) : tx('verdict.ok');
+  const mark = $('as-top');
+  mark.className = `as-top ${state}`;
+  // written only when it says something else: it sits in a live region, and the same words again may be read out again
+  const said = `${ico(lost ? VERDICT_ICON.lost : top ? ALERT_ICON[top.kind] || 'alert' : VERDICT_ICON.ok)}<span>${esc(word)}</span>`;
+  if (said !== topDrawn) mark.innerHTML = topDrawn = said;
+  const alerts = countedAlerts(stripRows);
+  verdictTip = alerts.length ? alerts.map((alert) => (alert.kind === 'lateSum' ? lateSumText(alert) : alertText(alert))).join(' · ') : tx('alert.none');
+  showLastUpdate();
+  // without the time while all is well: it moves with every poll, and a screen reader would keep talking
+  const spoken = [word, verdictTip].filter(Boolean).join(' · ');
+  if (mark.getAttribute('aria-label') !== spoken) mark.setAttribute('aria-label', spoken);
+};
+const setStripOpen = (open) => { stripOpen = open; store.set(STRIP_OPEN_KEY, stripOpen ? 'open' : 'closed'); paintStrip(); };
+$('as-toggle').addEventListener('click', () => setStripOpen(!stripOpen));
+$('as-top').addEventListener('click', () => { if (!stripOpen) setStripOpen(true); });
+$('astrip').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-strip-level]');
+  const head = e.target.closest('.as-gh');
+  if (chip) {
+    const { stripLevel: level } = chip.dataset;
+    if (!stripCounts(stripRows, STRIP_INFO_ROWS.filter((id) => !$(id).hidden).length).all) return; // nothing to show: the strip stays as it was
+    store.set(`monitor-strip-fold:${level}`, 'open');
+    if (!stripOpen) setStripOpen(true); else paintStrip();
+    document.querySelector(`.as-grp[data-level="${level}"] .as-gh`)?.focus({ preventScroll: true });
+  } else if (head) {
+    const { level } = head.closest('.as-grp').dataset;
+    store.set(`monitor-strip-fold:${level}`, stripFolded(level) ? 'open' : 'closed');
+    paintStrip();
+  }
+});
 // One half of the agents cell: the icon, how many run, and a bar of that out of the most at once (more than that: a full bar). The most
 // itself is said in the tooltip.
 const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}${num(running)}</span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || running || 1)))}%"></i></span></span>`;
@@ -4924,7 +5002,7 @@ const REM_GROUP_CLASS = { owner: 'k-owner', review: 'k-agent', notStarted: 'k-id
 // How many cards name the task and their kinds, in words: "2 cards: a decision and a step".
 const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
   const kinds = [decision && txn('remaining.decisions', decision), question && txn('remaining.questions', question), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
-  return txn('remaining.cards', decision + question + action + approval, { kinds: kinds.reduce((a, b) => tx('remaining.and', { a, b })) });
+  return txn('remaining.cards', decision + question + action + approval, { kinds: kinds.length ? kinds.reduce((a, b) => tx('remaining.and', { a, b })) : '' });
 };
 const remReason = (row) => {
   const waits = row.waitingOn ? tx('pipe.waitingOn', { id: waitingIds(row) }) : '';
@@ -4934,7 +5012,8 @@ const remReason = (row) => {
   // begun with no other reason: nobody is on it; deferred by the owner's click: said as theirs
   const key = row.begun && ['notStarted', 'ran'].includes(row.reason) ? 'unattended' : row.byClick ? 'putOff' : row.reason;
   // ready since its last dependency or wait ended, and nobody started it
-  const ready = row.readySince && !waits && txn('remaining.ready', Math.max(1, Math.floor((Date.now() - Date.parse(row.readySince)) / 60000)));
+  const readyMin = Math.max(1, Math.floor((Date.now() - Date.parse(row.readySince)) / 60000));
+  const ready = row.readySince && !waits && Number.isFinite(readyMin) && txn('remaining.ready', readyMin);
   const own = ready || waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
@@ -5067,7 +5146,7 @@ $('since-read').addEventListener('click', () => {
 });
 
 const renderNow = (s) => {
-  renderToday(s);
+  renderShipped(s);
   renderSince(s);
   renderRemaining(s.remaining, s.backlogMissing && !(s.stateWarnings || []).length);
   const rows = s.pipeline?.rows || [];
@@ -5086,8 +5165,8 @@ const renderNow = (s) => {
   const ordered = orderOps(rows, loose, others, loosePhase);
   const firstEnded = ordered.findIndex((entry) => entry.tier === 'ended');
   const body = ordered.map((entry, i) => { const rowHtml = OPS_ROW[entry.kind](entry.item); return i === firstEnded && i > 0 ? rowHtml.replace('ox-tr', 'ox-tr ox-ended') : rowHtml; });
-  keepingFocus($('now'), () => { $('now').innerHTML = body.length ? `<div class="ox-ops" role="table" style="--idn:${idChars([...rows.map((r) => r.id), ...others.map((w) => w.taskId)])}"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
-    : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`; });
+  keepingFocus($('now'), () => setHtml('now', body.length ? `<div class="ox-ops" style="--idn:${idChars([...rows.map((r) => r.id), ...others.map((w) => w.taskId)])}"><div class="ox-th"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
+    : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`));
   renderOlder();
   const sub = $('now-sub');
   sub.title = [tx('now.sub', { run: running, wait: waiting, fail: failed }), onTask ? tx('now.subDep', { n: onTask }) : '', ahead ? tx('now.subNext', { n: ahead }) : ''].filter(Boolean).join(' · ');
@@ -5349,7 +5428,8 @@ const renderTests = () => {
   const shown = recentGatesAll ? recent : recent.slice(0, gatesShown());
   $('tests-sec').hidden = !run.length && !recent.length;
   $('gates-title').textContent = OPS.gates;
-  $('gates-cnt').textContent = run.length + recent.length;
+  // the list is cut at the number asked for, so the count says they are the last ones and not all there were
+  $('gates-cnt').textContent = recent.length >= RECENT_GATES_WALL ? tx('gates.lastN', { n: RECENT_GATES_WALL }) : run.length + recent.length;
   const lanes = gates.lanes || {};
   $('gates-sub').innerHTML = ['fast', 'full'].filter((lane) => lanes[lane]?.usualMs).map((lane) => `<span title="${esc(`${lanes[lane].explain || ''} ${usualTitle(lanes[lane])}`.trim())}"><svg viewBox="0 0 24 24" aria-hidden="true">${LANE_ICON[lane]}</svg>${LANE_AR[lane]} ${num(`⌀${fmtClock(lanes[lane].usualMs)}`)}</span>`).join('');
   const focusedFold = document.activeElement?.dataset?.fails;
@@ -5371,12 +5451,19 @@ document.addEventListener('click', (e) => {
   renderTests();
   $('gates-more')?.focus();
 });
+// A read of the polls beside tick: ended after 15 s as tick's is, so one answer that never comes cannot stop its poll for good.
+const POLL_LIMIT_MS = 15000;
+const timedRead = (url) => fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(POLL_LIMIT_MS) });
+// Their drawing has a try of its own, as in tick: a drawing error is not a lost connection, and it is never silent.
+const drawPolled = (what, draw) => { try { draw(); } catch (error) { console.error(`monitor: drawing ${what} failed`, error); } };
 const pollGates = async () => {
   clearTimeout(gatesTimer);
+  let answer = null;
   try {
-    const res = await fetch(`/api/gates?limit=${RECENT_GATES_WALL}`, { cache: 'no-store' });
-    if (res.ok) { gates = await res.json(); renderTests(); }
+    const res = await timedRead(`/api/gates?limit=${RECENT_GATES_WALL}`);
+    if (res.ok) answer = await res.json();
   } catch { /* keep the last view */ }
+  if (answer) { gates = answer; drawPolled('the gates', renderTests); }
   const busy = (gates?.running || []).length || Number(lastState?.machine?.gates) > 0;
   gatesTimer = setTimeout(pollGates, document.hidden ? 15000 : busy ? 2000 : 8000);
 };
@@ -5574,7 +5661,7 @@ document.addEventListener('click', (e) => {
   const line = e.target.closest('[data-retry]')?.parentElement;
   if (!line) return;
   const { type } = line.dataset;
-  $(type.replace('_', '-')).focus({ preventScroll: true }); // the line goes with its button
+  $(type.replaceAll('_', '-')).focus({ preventScroll: true }); // the line goes with its button
   saveWork(type, workFailed.get(type));
 });
 // ---- Work on Console credit: the panel behind the gear, the line over the work, and a run with its result in the task's details ----
@@ -5589,22 +5676,24 @@ let atOnceWish = null; // how many at once, while a click on it is on its way
 let creditDraft = null; // the limit in the field while it is not the saved one; a redraw keeps it
 let isDraftJudged = false; // a number that is still being typed is not called wrong
 const isActiveRun = (run) => run.phase !== 'ended';
-const dollars = (usd) => isolated(`$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`);
+const dollars = (usd) => (Number.isFinite(usd) ? isolated(`$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`) : '—'); // no sum: a record that cannot be read
 const creditWhy = (code, status, project = '') => (code === 'key-used' && project ? tx('credit.keyUsed', { project }) : tx('credit.refusals')[code] || errText(code, status));
 const readCredit = async () => {
   clearTimeout(creditTimer);
   creditTurn += 1;
   const turn = creditTurn;
+  let answer = null;
   try {
-    const res = await fetch('/api/credit', { cache: 'no-store' });
-    const answer = res.ok ? await res.json() : null;
-    if (turn !== creditTurn) return; // the newer one goes on from here
-    if (answer) { credit = answer; renderCredit(); renderHealth(); }
+    const res = await timedRead('/api/credit');
+    answer = res.ok ? await res.json() : null;
   } catch { /* the page says elsewhere that the server is gone; what is shown stays */ }
-  if (turn !== creditTurn) return;
+  if (turn !== creditTurn) return; // the newer one goes on from here
+  if (answer) { credit = answer; drawPolled('the credit', () => { renderCredit(); renderHealth(); }); }
   clearTimeout(creditTimer);
-  const isBusy = credit?.runs.some(isActiveRun) || isCreditShown;
-  if (isBusy || credit?.enabled) creditTimer = setTimeout(readCredit, isBusy ? 1500 : credit.isReady ? 5000 : 20000);
+  const isBusy = credit?.runs?.some(isActiveRun) || isCreditShown;
+  // Always a next read, slow while nothing is on: the credit can be turned on from outside this page (a key typed in a terminal,
+  // another window), and its bar, its runs and a refused key must show without opening the gear.
+  creditTimer = setTimeout(readCredit, isBusy || credit?.waiting ? 1500 : credit?.enabled && credit.isReady ? 5000 : 20000);
 };
 // The answer, or an Error with the owner's words. There is no time limit: some answers wait for a window of the system.
 const askCredit = async (name, body) => {
@@ -5802,15 +5891,15 @@ const changeCredit = async (name, body, isAsked) => {
   if (isCreditAsking) return false;
   const focused = document.activeElement;
   isCreditAsking = true;
-  sayCredit(isAsked ? tx('credit.windowOpen') : '');
-  renderCredit();
   let problem = '';
   try {
+    sayCredit(isAsked ? tx('credit.windowOpen') : '');
+    renderCredit();
     const answer = await askCredit(name, body);
     if (name === 'setting') { creditTurn += 1; credit = answer; } // all of what GET /api/credit says, with the change in it
     if (body.capUsd !== undefined) creditDraft = null;
   } catch (e) { problem = tx('credit.notDone', { why: e.message }); }
-  isCreditAsking = false;
+  finally { isCreditAsking = false; } // whatever threw above: a panel left asking keeps every control disabled until a reload
   sayCredit(problem, true);
   const backToFocus = () => { if (gearOpen && isCreditShown && document.activeElement === document.body) (focused?.offsetParent && !focused.disabled ? focused : focused?.id === 'credit-cap-save' ? $('credit-cap-field') : $('credit-switch')).focus({ preventScroll: true }); };
   if (problem || name === 'setting') { renderCredit(); backToFocus(); } // the outcome is on the panel, so its buttons take a click again: the next read can be slow
@@ -5891,7 +5980,7 @@ document.addEventListener('click', (e) => {
 });
 
 readCredit();
-// A health cell, an alert, the verdict or an "All" button: jump to its zone on the Work tab, or to another tab.
+// A health cell, an alert, the strip's top line or an "All" button: jump to its zone on the Work tab, or to another tab.
 const jumpTo = (id) => {
   const zone = $(id);
   if (!zone || zone.hidden) return;
@@ -5917,14 +6006,14 @@ document.addEventListener('click', (e) => {
 //   gatePct: ONE number for a running gate. The share of the tests that ran and the share of its usual time, whichever is behind;
 //            never above GATE_PCT_CAP while it runs, so the row cannot say 100% before the gate ends. null = nothing to base it on.
 //   splitGates: the gate list's live entries apart: the ones that run and the ones that only wait for their turn (phase 'queued').
-//   stripAlerts: the alerts shown as lines under the health strip. High load is not one of them: its own cell turns amber or red.
+//   stripAlerts: the alerts shown as rows of the alert strip. High load is one of them (high needs you, danger is critical), beside its cell.
 //     Tasks over their usual time are one line ("Over time: TASK-1 ×2.4 · TASK-2 ×3.1").
 //   plainFeedText: a feed line without the emoji it starts with (the row's kind icon says it once).
 //   busyTaskIds: tasks that are moving through the stages (past the first one, or running): they are not "ready to start".
 //   shownTaskStatus: the status word of a task in the lists; a "To Do" task that is moving shows as in progress.
 //   workWord: the kind of work of a row in a word. A background job is recorded as an executor and builds nothing: a gate, a deploy, else side work.
 //   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
-//   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
+//   tokenShares: each model family's share of the tokens of one period (key: 'all' for the «Whole project» bar).
 //   workingAgents: the agents working now (not one that handed its report back and only waits); the agents cell shows how many and names each, the "where" pill counts the same ones.
 //   runsOnModel: a row that is a model at work, so an agent. Not one: a background job (a gate, a deploy, a long command or a
 //     wait; gates and deploys have their own cells) and fresh edits in a worktree no recorded agent owns. They keep their rows.
@@ -5940,16 +6029,25 @@ const gatePct = (gate, now) => {
   return share === null ? null : Math.max(0, Math.min(GATE_PCT_CAP, Math.round(share * 100)));
 };
 const splitGates = (running) => ({ active: running.filter((g) => g.phase !== 'queued'), queued: running.filter((g) => g.phase === 'queued') });
-// The tasks that are over their time share ONE line, in the place of the first of them; the header still counts each.
+// The tasks that are over their time share ONE line, in the place of the first of them, and count once in the strip.
 const stripAlerts = (alerts) => {
-  const shown = alerts.filter((alert) => alert.kind !== 'load');
-  const late = shown.filter((alert) => alert.kind === 'late');
-  if (late.length < 2) return shown;
-  const at = shown.indexOf(late[0]);
-  const rest = shown.filter((alert) => alert.kind !== 'late');
+  const late = alerts.filter((alert) => alert.kind === 'late');
+  if (late.length < 2) return alerts;
+  const at = alerts.indexOf(late[0]);
+  const rest = alerts.filter((alert) => alert.kind !== 'late');
   rest.splice(at, 0, { level: 'warn', kind: 'lateSum', items: late.map((alert) => ({ id: alert.id, name: alert.name, ratio: alert.ratio })), go: 'now-sec', since: late.map((alert) => alert.since).filter(Boolean).sort()[0] || '' });
   return rest;
 };
+// The alert strip's three levels, worst first; its counts: the rows under each level (the info rows the page adds besides the alerts: the
+// coordinator role, «Ready now», the last full gate); the one alert the closed strip shows: the first critical one, else the first that
+// needs the owner (info alone has none).
+const STRIP_LEVELS = ['bad', 'warn', 'info'];
+const stripCounts = (rows, infoRows = 0) => {
+  const count = (level) => rows.filter((row) => row.level === level).length;
+  const bad = count('bad'), warn = count('warn'), info = count('info') + infoRows;
+  return { bad, warn, info, all: bad + warn + info };
+};
+const stripTop = (rows) => rows.find((row) => row.level === 'bad') || rows.find((row) => row.level === 'warn') || null;
 // The feed line's reference chip: a task or card id as it is; the scheduler's own lines say the scheduler's name, not the raw word.
 const feedRefLabel = (ref) => (ref === 'scheduler' ? tx('sched.ui.name') : String(ref || ''));
 const plainFeedText = (text) => String(text ?? '').replace(/^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]+\s*)+/u, '');
@@ -5965,9 +6063,9 @@ const agentLabel = (worker, verbs, fallback) => {
   const verb = workWord(worker, verbs, fallback);
   return worker.taskId ? `${verb} ${worker.taskId}` : verb;
 };
-const tokenShares = (parts) => {
-  const total = parts.reduce((sum, part) => sum + (part.today > 0 ? part.today : 0), 0);
-  return total > 0 ? parts.filter((part) => part.today > 0).map((part) => ({ ...part, share: part.today / total, pct: Math.round((part.today / total) * 100) })) : [];
+const tokenShares = (parts, key) => {
+  const total = parts.reduce((sum, part) => sum + (part[key] > 0 ? part[key] : 0), 0);
+  return total > 0 ? parts.filter((part) => part[key] > 0).map((part) => ({ ...part, share: part[key] / total, pct: Math.round((part[key] / total) * 100) })) : [];
 };
 const runsOnModel = (worker) => !worker.fromWorktree && worker.kind !== 'job' && !/^(?:deploy|job)-|-wait$/.test(worker.name || '');
 const workingAgents = (workers) => (workers || []).filter((worker) => worker.active && !worker.handedBack && runsOnModel(worker));
@@ -5987,6 +6085,7 @@ const schedNum = (value) => String(Math.round(Number(value) * 10) / 10);
 const schedClock = (iso) => { const d = new Date(iso); return isNaN(d) ? '—' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const schedAgo = (iso, now) => {
   const min = Math.max(0, Math.floor((now - Date.parse(iso)) / 60000));
+  if (!Number.isFinite(min)) return ''; // a time that cannot be read: schedWhy leaves the age out
   return min < 1 ? tx('ago.c.now') : min < 60 ? tx('ago.s.min', { n: min }) : min < 48 * 60 ? tx('ago.s.hour', { n: Math.floor(min / 60) }) : txn('ago.day', Math.floor(min / 1440));
 };
 const schedIdTag = (id) => `<bdi class="en" dir="ltr">${esc(id)}</bdi>`;
@@ -5995,6 +6094,10 @@ const schedList = (ids) => (ids || []).join(tx('list.sep'));
 // Why a line is ready, in one short sentence: the step, what came before it, and who waits on it.
 const schedWhy = (line, now) => {
   const vars = { ago: schedAgo(line.readyAt, now) };
+  // with no age the sentence closes up where it stood ("finished , and" → "finished, and"; \u060c is the Arabic comma)
+  return vars.ago ? schedWhyText(line, vars) : schedWhyText(line, vars).replace(/\s+([\u060c,])/g, '$1').trim();
+};
+const schedWhyText = (line, vars) => {
   switch (line.action) {
     case 'start-build': return tx('sched.why.build');
     case 'start-fix': return `${tx('sched.failed')[line.failedStage]} ${vars.ago}`;
@@ -6075,7 +6178,7 @@ const schedRowHtml = (d, now = Date.now(), state = null) => {
   const why = schedIdleWhy(ready, state, now);
   const label = [tx('sched.ui.title'), ready.length ? ready.map((line) => line.item).join(tx('list.sep')) : calm, why, hot, tx('sched.ui.open')].filter(Boolean).join(' · ');
   return `<button type="button" class="sg${ready.length ? '' : ' calm'}" id="sched-open" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(tx('sched.ui.open'))}"><span class="sg-h">${ico('route')}<span>${tx('sched.ui.title')}</span></span><span class="sg-acts">${chips || `<span class="sg-say">${esc(calm)}</span>`}${why ? `<span class="sg-why" title="${esc(why)}">${esc(why)}</span>` : ''}</span>`
-    + `<span class="sg-open">${hot ? `<span class="sg-warn" title="${esc(hot)}">${ico('cpu')}</span>` : ''}${ready.length ? num(ready.length) : ''}${ico('chev')}</span></button>`;
+    + `<span class="sg-open">${hot ? `<span class="sg-warn" title="${esc(hot)}">${ico('cpu')}</span>` : ''}${ready.length ? num(ready.length) : ''}<span class="sg-go">${esc(tx('sched.ui.go'))}${ico('chev')}</span></span></button>`;
 };
 
 // The drawer: what can start now, what waits and for what, the room.
@@ -6121,10 +6224,11 @@ const renderSchedRow = () => {
   const state = lastState ? withOptimistic(lastState) : null;
   const markup = schedData ? schedRowHtml(schedData, Date.now(), state) : '';
   box.hidden = !markup;
-  if (!markup) { setHtml('sched', ''); return; }
+  if (!markup) { setHtml('sched', ''); paintStrip(); return; }
   const focused = document.activeElement?.id === 'sched-open';
   setHtml('sched', markup);
   if (focused && document.activeElement?.id !== 'sched-open') $('sched-open')?.focus();
+  paintStrip();
 };
 const renderSchedDrawer = () => {
   if (!schedOpen) return;
@@ -6158,23 +6262,31 @@ const paintStale = () => {
   stalePainted = minute;
   if (!was) renderHealth();
 };
+let schedBusy = false; // one read at a time: the poll, a return to the tab and the drawer all start one, and an older answer must not land last
+let schedAgain = false; // asked while a read was on its way: one more read right after it, so «Ready now» is not 15 s behind
 const loadSched = async () => {
+  if (schedBusy) { schedAgain = true; return; }
+  schedBusy = true;
+  schedAgain = false;
+  const wasStartable = [...schedStartable(schedData, null)].join();
   try {
-    const res = await fetch('/api/schedule', { cache: 'no-store' });
+    const res = await timedRead('/api/schedule');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const wasStartable = [...schedStartable(schedData, null)].join();
     schedData = await res.json();
-    if (lastState && [...schedStartable(schedData, null)].join() !== wasStartable) renderState(withOptimistic(lastState));
-    schedLastOk = Date.now();
+    schedLastOk = Date.now(); // the answer came: a drawing error below is not a stale schedule
     schedFailing = false;
   } catch (error) {
     schedFailing = true;
     console.warn('monitor: schedule refresh failed', error);
-  }
-  paintStale();
-  renderHealth();
-  renderSchedRow();
-  renderSchedDrawer();
+  } finally { schedBusy = false; }
+  if (lastState && [...schedStartable(schedData, null)].join() !== wasStartable) drawPolled('the page after the schedule', () => renderState(withOptimistic(lastState)));
+  drawPolled('the schedule', () => {
+    paintStale();
+    renderHealth();
+    renderSchedRow();
+    renderSchedDrawer();
+  });
+  if (schedAgain) loadSched();
 };
 const openSched = () => {
   schedOpen = true;
@@ -6280,7 +6392,7 @@ const drawReport = () => {
   if (reportSent) $('report-again').href = reportSent.url;
 };
 const loadDiagnostics = async () => {
-  const res = await fetch('/api/diagnostics', { cache: 'no-store' });
+  const res = await timedRead('/api/diagnostics');
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const line = pageLine({ userAgent: navigator.userAgent, width: window.innerWidth, light: getComputedStyle(document.documentElement).colorScheme === 'light', language: LANG });
   return withPageLines(String((await res.json()).text || ''), line, pageErrorText(pageErrors, Date.now()));
@@ -6395,7 +6507,8 @@ const PRODUCT = 'AgentDesk'; // a name, the same in both languages
 // The brand at the start of the header is the page's own title ("product - project"), as the server wrote it. The icon stands for the word
 // AgentDesk; a title of the project's own stays in words beside it.
 {
-  const [product, project = ''] = BASE_TITLE.includes(' - ') ? BASE_TITLE.split(' - ') : [BASE_TITLE];
+  const cut = BASE_TITLE.indexOf(' - '); // at the first one only: the project's own name may have " - " in it
+  const [product, project] = cut < 0 ? [BASE_TITLE, ''] : [BASE_TITLE.slice(0, cut), BASE_TITLE.slice(cut + 3)];
   $('brand-name').textContent = product;
   $('brand-name').hidden = product === PRODUCT;
   $('brand-icon').alt = $('brand-icon').title = PRODUCT;
@@ -6522,7 +6635,10 @@ const USAGE_PERIOD_KEY = 'monitor-usage-period';
 const renderUsage = () => {
   const usage = lastState && lastState.usage;
   $('usage-sec').hidden = !usage;
-  if (usage) $('usage').innerHTML = usagePanelHtml(usage, store.get(USAGE_PERIOD_KEY) || 'today', esc);
+  if (!usage) return;
+  const held = $('usage').contains(document.activeElement) ? document.activeElement.dataset.usagePeriod : '';
+  setHtml('usage', usagePanelHtml(usage, store.get(USAGE_PERIOD_KEY) || 'today', esc));
+  if (held) $('usage').querySelector(`[data-usage-period="${held}"]`)?.focus({ preventScroll: true });
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-usage-period]');
@@ -6554,7 +6670,6 @@ document.addEventListener('click', (e) => {
 const setTab = (name) => {
   document.body.dataset.tab = name;
   document.querySelectorAll('#tabs [data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
-  store.set('monitor-tab', name);
 };
 setTab('now');
 applyFolds();
@@ -6565,14 +6680,14 @@ let lastRev = '', lastFull = 0, forceNext = false, pageVersion = '';
 const POLL_MS = 5000;
 // With nothing new the server answers in a few bytes; the page is still redrawn now and then so "4 minutes ago" stays true.
 const REDRAW_MS = 30000;
-// The verdict's tooltip: its alerts, then when the monitor last answered (it moves with every poll and stops when the connection is lost).
+// The tooltip of the alert strip's top line: its alerts, then when the monitor last answered (it moves with every poll and stops when the connection is lost).
 let verdictTip = '';
 const showLastUpdate = () => {
   if (!lastOk || !verdictTip) return;
   const at = new Date(lastOk), time = `${clockOf(at)}:${String(at.getSeconds()).padStart(2, '0')}`;
-  $('verdict').dataset.tip = `${verdictTip} · ${tx('verdict.tip', { time })}`;
+  $('as-top').dataset.tip = `${verdictTip} · ${tx('verdict.tip', { time })}`;
 };
-// If the page gets no answer for a minute, the verdict says so with the time of the last one, and the device icons go grey.
+// If the page gets no answer for a minute, the strip's top line says so with the time of the last one, and the device icons go grey.
 const showFreshness = () => {
   const lost = !!lastOk && Date.now() - lastOk > 60000;
   showLastUpdate();
@@ -6587,6 +6702,8 @@ const showFreshness = () => {
   }
   else renderMachine(lastState?.machine);
 };
+// The owner is in the middle of something a reload would lose: a drawer, a panel, a text being written, a click on its way, a window.
+const holdsReload = () => Boolean(drawerId || schedOpen || dockOpen || gearOpen || reportOpen || helpOpen() || hasDrafts() || sending.size || document.querySelector('.dlg, .arch[open]'));
 const tick = async (force = false) => {
   if (force) forceNext = true;
   if (inFlight) { again = true; return; }
@@ -6600,7 +6717,7 @@ const tick = async (force = false) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       // The page file changed on disk (a monitor update): load the new one, unless the owner is in the middle of something.
       const page = res.headers.get('X-Monitor-Page') || '';
-      if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !gearOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }
+      if (page && pageVersion && page !== pageVersion && !holdsReload()) { location.reload(); return; }
       if (page && !pageVersion) pageVersion = page;
       body = await res.json();
       lastOk = Date.now();

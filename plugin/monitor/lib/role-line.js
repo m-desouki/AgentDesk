@@ -225,7 +225,9 @@ const write = (config, event, change) => {
   const id = sessionOf(event);
   updateJson(fileOf(config.stateDir), (data) => {
     const sessions = data && data.epoch === epoch && data.sessions ? data.sessions : {};
-    const session = sessions[id] || { handed: 0, own: 0, list: [] };
+    // what the file holds may be of another shape (cut by hand, an older version): then it counts from there
+    const stored = sessions[id];
+    const session = { handed: Number(stored?.handed) || 0, own: Number(stored?.own) || 0, list: Array.isArray(stored?.list) ? stored.list : [] };
     change(session);
     session.at = new Date().toISOString();
     sessions[id] = session;

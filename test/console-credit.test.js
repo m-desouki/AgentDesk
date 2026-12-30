@@ -1595,3 +1595,81 @@ test('a stopped or failed agent holds its tasks while its own isolation worktree
   assert.equal(fs.readFileSync(path.join(edited, 'a.txt'), 'utf8'), 'changed\n');
   assert.ok(fs.existsSync(path.join(added, 'new', 'deeper', 'file.txt')));
 });
+
+test('TASK-676 P5-7: a clear of the Linux store that fails frees nothing; one that only found nothing is no failure', { skip: process.platform === 'win32' && 'no credit on Windows' }, async () => {
+  const tools = makeTools(tmpDir()); const env = homeEnv(); const root = tmpDir();
+  const key = createConsoleKey({ root, env, platform: 'linux', programs: tools.linux });
+  tools.plan({ clearFindsNothing: true });
+  await key.save(KEY);
+  tools.plan({ clearFails: true });
+  await assert.rejects(key.remove(), refused('no-store'));
+  assert.deepEqual([(await key.status()).saved, tools.items()], [true, [KEY]]);
+  tools.plan({ clearFindsNothing: true });
+  assert.equal((await key.remove()).saved, false);
+});
+
+test('TASK-676 P5-8: a Linux secret service that did not answer at first is asked again after a while', { skip: process.platform === 'win32' && 'no credit on Windows' }, async () => {
+  const tools = makeTools(tmpDir()); const env = homeEnv(); const root = tmpDir(); let at = 0;
+  const key = createConsoleKey({ root, env, platform: 'linux', programs: tools.linux, clock: () => at });
+  tools.plan({ noService: true });
+  assert.equal(await key.mode(), 'typed');
+  tools.plan({});
+  at = 59000;
+  assert.equal(await key.mode(), 'typed', 'kept for a while');
+  at = 61000;
+  assert.equal(await key.mode(), 'secret-tool');
+});
+
+test('TASK-676: a stop while the key store is asked for its kind opens no question in a terminal', { skip: process.platform === 'win32' && 'no credit on Windows' }, async (t) => {
+  let held = null; // while set, mode() waits for it
+  const keyOf = (_tools, home, root) => { const real = createConsoleKey({ root, env: home, platform: 'linux', programs: {} }); return { ...real, mode: () => (held ? held.promise : real.mode()) }; };
+  const { env, call, service } = newTyped(t, { keyOf, tasks: [] });
+  const stoppedMeanwhile = async (body) => {
+    let release; held = { promise: new Promise((resolve) => { release = resolve; }) };
+    const asked = call('setting', body);
+    await sleep(50);
+    await call('stop', {});
+    held = null; release('typed');
+    return asked;
+  };
+  assert.deepEqual(await stoppedMeanwhile({ enabled: true }), { code: 409, error: 'refused' });
+  assert.deepEqual([waitingMonitors(env), (await service.state()).waiting], [[], null]);
+  await call('setting', { enabled: true });
+  const [mine] = await waitFor(() => { const all = waitingMonitors(env); return all.length && all; }, { what: 'the question' });
+  assert.equal(await giveKey(mine, KEY), true);
+  await waitFor(async () => (await service.state()).isReady, { what: 'the yes' });
+  assert.deepEqual(await stoppedMeanwhile({ capUsd: 50 }), { code: 409, error: 'refused' });
+  assert.deepEqual([waitingMonitors(env), (await service.state()).waiting, (await service.state()).capUsd], [[], null, 10]);
+});
+
+test('TASK-676 P5-20: a proxy that wants a sign-in is no refused key', { skip: process.platform === 'win32' && 'no credit on Windows' }, async (t) => {
+  const made = newService(t, { tasks: ['TASK-1'] });
+  made.tools.plan({ service: 'proxyAuth' });
+  await made.consoleKey.save(KEY);
+  await made.call('setting', { enabled: true });
+  const [run] = await made.ended(1);
+  assert.notEqual(run.outcome, 'bad-key');
+  assert.notEqual((await made.service.state()).stopped, 'bad-key');
+});
+
+test('TASK-676: a record that would pass what its reader takes makes more ended tasks sums, and loses no money', { skip: process.platform === 'win32' && 'no credit on Windows: its record needs file owners' }, () => {
+  const env = homeEnv(); const root = tmpDir(); const at = Date.parse('2026-10-15T00:00:00Z');
+  spend.changeCredit(root, { enabled: true, capUsd: 1000 }, env, at);
+  const file = spend.creditFile(root, env);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  record.tried = Array.from({ length: 1500 }, (_, i) => `TASK-${1000000 + i}.1234567`);
+  record.runs = Array.from({ length: 45 }, (_, i) => ({ id: `r${i}`, task: `TASK-${1000000 + i}.1234567`, model: 'sonnet', at: new Date(at + i).toISOString(), pid: 1, reserveUsd: 1, spentUsd: 1, basis: 'reported', outcome: 'done', kind: 'build' }));
+  const text = `${JSON.stringify(record, null, 2)}\n`;
+  assert.ok(Buffer.byteLength(text) < 64 * 1024, 'the start is a file that can be read');
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  for (let i = 0; i < 60; i += 1) {
+    spend.reserve(root, take(`n${i}`, 1, { task: `TASK-${2000000 + i}.1234567`, agreedUsd: 1000, model: 'sonnet' }), env, at + 100 + i);
+    spend.settle(root, `n${i}`, { spentUsd: 0.5, basis: 'reported', outcome: 'done', answeredBy: ['a'.repeat(80), 'b'.repeat(80), 'c'.repeat(80)] }, env, at + 100 + i);
+    const now = spend.readCredit(root, env, at + 200);
+    assert.equal(now.problem, undefined, `after run ${i}`);
+  }
+  const { allUsd, spentUsd, tried } = spend.readCredit(root, env, at + 500);
+  assert.deepEqual([allUsd, spentUsd], [75, 75]);
+  assert.ok(fs.statSync(file).size <= 64 * 1024);
+  assert.ok(tried.includes('TASK-2000059.1234567'), 'the newest tried tasks stay');
+});

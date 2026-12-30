@@ -4,7 +4,7 @@
 //   id:     short name, letters/digits/._- only (e.g. exec-task44) — no spaces
 //   role:   planner | executor | reviewer | researcher
 //   status: working | done | failed | stopped
-//   taskId: TASK-n / DRAFT-n / decision-n, or "" for none
+//   taskId: TASK-n / DRAFT-n / decision-n; "" keeps the task the row has (none on a new row), none takes its task off
 //
 // Progress, reported by the agent itself or by the coordinator (the page prefers it to its own estimate):
 //   node monitor/agent.js <id> --progress 40 --step "writing the tests"
@@ -63,7 +63,7 @@ const stored = (ref) => (/^TASK-\d+(?:\.\d+)*$/i.test(ref || '') ? storedIdOf(co
 
 // 2: wrong arguments; 1: they are fine, and the rows do not allow it
 const usage = (why, code = 2) => {
-  console.error(`agent: ${why}\nusage: ${cliCommand('agent')} <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: ${cliCommand('agent')} <id>|--row <rowKey>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n]`);
+  console.error(`agent: ${why}\nusage: ${cliCommand('agent')} <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""|none] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: ${cliCommand('agent')} <id>|--row <rowKey>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n]`);
   process.exit(code);
 };
 
@@ -84,16 +84,27 @@ const severalRows = (rows, said, kind, how = '--row (monitor_progress: row) and 
   return `  ${name}  ${tasks.join(', ') || '-'}  ${inQuotes(row.note || '', 80)}${startOf(row.startedAt)}`;
 }).join('\n')}`;
 
-const argv = process.argv.slice(2);
 const MAX_STEP = 80;
-// --name value or --name=value, taken out of argv; undefined when the flag is not there.
+// --name value or --name=value, read in one pass from left to right, so that a value is never taken for another flag. After a lone --
+// everything is positional: the MCP server puts the model's own words there.
+const FLAGS = ['progress', 'step', 'task', 'agent', 'match', 'row', 'verdict', 'add-task', 'expect', 'waiting-on', 'model'];
+const argv = [];
+const given = new Map();
+for (let i = 2; i < process.argv.length; i++) {
+  const arg = process.argv[i];
+  if (arg === '--') { argv.push(...process.argv.slice(i + 1)); break; }
+  const found = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(arg);
+  if (found && FLAGS.includes(found[1]) && !given.has(found[1])) given.set(found[1], found[2] ?? process.argv[++i] ?? '');
+  else argv.push(arg);
+}
 const flag = (name) => {
-  const at = argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (at < 0) return undefined;
-  const value = argv[at].includes('=') ? argv.splice(at, 1)[0].slice(name.length + 3) : (argv.splice(at, 2)[1] ?? '');
+  const value = given.get(name);
   if (value === '') usage(`--${name} needs a value`);
   return value;
 };
+// names every object has already: a row under one would be lost, or would be something else's
+const RESERVED = ['__proto__', 'constructor', 'prototype'];
+if (RESERVED.includes(argv[0])) usage(`invalid id ${JSON.stringify(argv[0])}`);
 const progressText = flag('progress');
 const stepText = flag('step');
 const byTask = stored(flag('task'));
@@ -201,7 +212,7 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     if (!verdictOnly && found[0].status !== 'working') { failed = `${rowName(found[0])} is ${named(found[0].status)}, not working; nothing changed`; return; }
     const now = new Date().toISOString();
     if (verdict !== undefined && found[0].role !== 'reviewer') { failed = `${rowName(found[0])} is not a reviewer row; --verdict only goes on reviewers`; return; }
-    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, expected, verdict !== undefined ? { verdict, verdictAt: now } : {}, { updatedAt: now });
+    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, expected, verdict !== undefined ? { verdict, verdictAt: now } : {}, found[0].status === 'working' ? { updatedAt: now } : {}); // a verdict on a finished row keeps its end time
     agents[found[0].id] = withTask(withWaiting(found[0]));
     said = `${rowName(found[0])}:${Object.keys(reported).length ? ` progress ${named(found[0].progress ?? '-')}${found[0].step ? ` (${inQuotes(found[0].step)})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}${addTask !== undefined ? ` works on ${tasksOf(agents[found[0].id]).map((one) => named(one)).join(', ')}` : ''}`;
   });
@@ -212,16 +223,11 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
   process.exit(0);
 }
 if (byRow !== undefined || byTask !== undefined || byAgent !== undefined || byMatch !== undefined) usage('--row, --task, --agent and --match only go with --progress, --step, --expect, --waiting-on, --add-task or --verdict');
-let model = '';
-const mi = argv.findIndex((a) => a === '--model' || a.startsWith('--model='));
-if (mi >= 0) {
-  if (argv[mi].includes('=')) model = argv.splice(mi, 1)[0].slice('--model='.length);
-  else { model = argv[mi + 1] || ''; argv.splice(mi, 2); }
-  if (!model) usage('--model needs a value');
-}
+let model = flag('model') ?? '';
 const args = argv;
 const [id, role, status, givenTask = '', givenNote = '', model6 = ''] = args;
-const task = stored(givenTask); // task-12 is TASK-12, or TASK-012 where the project pads
+const clearsTask = givenTask === 'none'; // takes the task off a row; "" keeps the one it has
+const task = clearsTask ? '' : stored(givenTask); // task-12 is TASK-12, or TASK-012 where the project pads
 const note = redact(String(givenNote ?? ''), { prose: true }).slice(0, 4000); // masked before it is cut: half a secret is not recognised
 if (model6) model = model6;
 model = model.toLowerCase();
@@ -241,13 +247,16 @@ updateJson(FILE, (agents) => {
   // The same id starting again after it finished (done/failed/stopped) is a new run: its clock starts now.
   const restarted = status === 'working' && prev.status && prev.status !== 'working';
   // endedAt: when the run finished (first done/failed/stopped after working); a later note edit keeps it, a new run clears it.
-  const { endedAt: prevEnded, ...kept } = prev;
+  const { endedAt: prevEnded, ...all } = prev;
+  const { alsoTasks: _alsoTasks, sideOf: _sideOf, ...untasked } = all;
+  const kept = clearsTask ? untasked : all;
   // a new run starts with no reported progress
   const { progress: _progress, step: _step, progressAt: _progressAt, verdict: _verdict, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, lastActivity: _lastActivity, inTool: _inTool, stallNoticeFor: _stallNoticeFor, ...fresh } = kept;
   const rest = restarted ? fresh : kept;
   const ended = status === 'working' ? {} : { endedAt: prev.status === 'working' || !prevEnded ? now : prevEnded };
-  if (waitsOnSelf(task || prev.task)) { refused = `${id} is ${waitingOn}: a task does not wait on itself`; return; }
-  const row = withTask(withWaiting({ ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: task || prev.task || '', note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...expected, ...(verdict !== undefined && role === 'reviewer' ? { verdict, verdictAt: now } : {}), ...ended, updatedAt: now }));
+  const rowTask = clearsTask ? '' : task || prev.task || '';
+  if (waitsOnSelf(rowTask)) { refused = `${id} is ${waitingOn}: a task does not wait on itself`; return; }
+  const row = withTask(withWaiting({ ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: rowTask, note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...expected, ...(verdict !== undefined && role === 'reviewer' ? { verdict, verdictAt: now } : {}), ...ended, updatedAt: now }));
   refused = waitRefusal(agents, row);
   if (refused) return;
   agents[id] = row;

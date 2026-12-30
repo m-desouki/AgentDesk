@@ -12,13 +12,17 @@ const oneWord = (value, fallback = '') => (/^[\p{L}\p{N}_.:-]{1,40}$/u.test(Stri
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Double quotes as the shell reads them: nothing inside runs or ends the quotes when the text is pasted, a last backslash included.
-const inDoubleQuotes = (text) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
+const escaped = (text) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
+// An interactive bash or zsh reads `!` as its history also inside double quotes, and a backslash before it would stay in the text: each one
+// goes between single quotes. Not on Windows, whose shells know no such thing.
+const inDoubleQuotes = (text, platform = process.platform) => (platform === 'win32' ? escaped(text) : text.split('!').map(escaped).join("'!'"));
 
 // The two forms in which a command prints such text. inQuotes: on one line, in quotes, cut to max characters before the backslashes go in,
 // so that no cut splits one from what it protects. named: a name, an id, a branch
 // or a short path as it is while it has no space in it and is not long, else in quotes too.
 const cutTo = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text; };
-const inQuotes = (text, max = 200) => inDoubleQuotes(cutTo(quotable(text ?? '').trim(), max));
+// inQuotes is what is read, not run: it keeps `!` as it is.
+const inQuotes = (text, max = 200) => escaped(cutTo(quotable(text ?? '').trim(), max));
 const named = (value, max = 64) => { const text = String(value ?? ''); return text.length <= max && /^[\p{L}\p{N}_.:/@+-]+$/u.test(text) ? text : inQuotes(text, max); };
 
 module.exports = { escapeRegExp, plainName, quotable, oneWord, cutTo, inDoubleQuotes, inQuotes, named };

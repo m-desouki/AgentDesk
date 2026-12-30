@@ -10,6 +10,8 @@ const WINDOW = 10; // results kept
 const FAILS_FOR_DOWN = 3;
 const KILL_AFTER_MS = 5000;
 const SPAWN_FAILURES = ['ENOENT', 'EPERM', 'EACCES'];
+// a ping that runs and may not open its socket (a container without the right): no outage either
+const MAY_NOT = /operation not permitted|permission denied|missing cap_net_raw/i;
 
 // `-W` is seconds on Linux and milliseconds on macOS/BSD: the same two-second wait needs a different number.
 const pingArgs = (host, platform = process.platform) => ['-c', '1', '-W', platform === 'linux' ? '2' : '2000', host];
@@ -52,10 +54,10 @@ const createNetProbe = ({ exec = execFile, host = HOST, intervalMs = INTERVAL_MS
       const at = now();
       const finish = (result) => { child = null; running = false; if (!stopped) record({ ...result, at }); resolve(true); };
       try {
-        child = exec('ping', pingArgs(host, platform), { timeout: KILL_AFTER_MS, encoding: 'utf8' }, (error, stdout) => {
-          if (error && SPAWN_FAILURES.includes(error.code)) { giveUp(error); return finish({ ok: false, ms: null }); }
+        child = exec('ping', pingArgs(host, platform), { timeout: KILL_AFTER_MS, encoding: 'utf8', windowsHide: true, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout, stderr) => { // LC_ALL: its words are read
+          if (error && (SPAWN_FAILURES.includes(error.code) || MAY_NOT.test(String(stderr || '')))) { giveUp(error); return finish({ ok: false, ms: null }); }
           const ms = error ? null : parseLatency(stdout);
-          finish({ ok: !error && ms !== null, ms });
+          finish({ ok: !error, ms }); // exit 0 is a reply, also from a ping whose words are not known
         });
       } catch (e) { giveUp(e); finish({ ok: false, ms: null }); }
     });

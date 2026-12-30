@@ -16,6 +16,14 @@ const fs = require('fs');
 const path = require('path');
 
 const CREDIT_WORKTREE_NAME = /^credit-(TASK-\d+(?:\.\d+)*)-([0-9a-f]{8})$/;
+// The one id a run on credit may have, and the one name of its folder: a folder this pattern does not know would be handed to git unguarded,
+// never listed and never cleaned. The scheduler admits no other id today; this keeps it so if it ever does.
+const CREDIT_TASK = /^TASK-\d+(?:\.\d+)*$/;
+const creditFolderName = (task, id) => {
+  const name = `credit-${task}-${id}`;
+  if (!CREDIT_WORKTREE_NAME.test(name)) throw new Error(`no run on credit for ${JSON.stringify(String(task).slice(0, 40))}: only TASK-n ids get a credit folder`);
+  return name;
+};
 const OFF = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '--attr-source=HEAD'];
 const LOOKS_INTO_SUBMODULES = ['status', 'diff'];
 
@@ -33,4 +41,4 @@ const safeArgs = (dir, commonDir, args) => {
   return [...OFF, ...args.flatMap((arg) => (LOOKS_INTO_SUBMODULES.includes(arg) ? [arg, '--ignore-submodules=dirty'] : [arg]))];
 };
 
-module.exports = { CREDIT_WORKTREE_NAME, isCreditFolder, isLinkedTo, safeArgs };
+module.exports = { CREDIT_WORKTREE_NAME, CREDIT_TASK, creditFolderName, isCreditFolder, isLinkedTo, safeArgs };

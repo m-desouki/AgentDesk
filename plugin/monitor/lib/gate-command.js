@@ -22,7 +22,9 @@ const base = (word) => path.basename(word || '');
 const OPERATOR = /^(?:&&|\|\||[;|&\n])/;
 const HEREDOC = /^<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/;
 const blindSplit = (text) => String(text || '').replace(/["'\\]/g, '').replace(/`/g, ' ').split(/&&|\|\||[;|&\n]/);
-const scanQuotes = (command) => {
+// mark: a space inside quotes becomes QUOTED_SPACE, so that the words of quotedCommands keep a quoted value whole (TASK-642).
+const QUOTED_SPACE = '\u0000';
+const scanQuotes = (command, { mark = false } = {}) => {
   const text = String(command || '').replace(/`/g, ' ');
   const parts = [];
   const pending = []; // heredoc delimiters waiting for their body, which starts after the next newline
@@ -33,11 +35,12 @@ const scanQuotes = (command) => {
     if (quote) {
       if (ch === quote) quote = '';
       else if (ch === '\\' && quote === '"' && i + 1 < text.length) { i += 1; current += text[i]; }
-      else current += ch;
+      else current += mark && /\s/.test(ch) ? QUOTED_SPACE : ch;
       continue;
     }
     if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '\\') { i += 1; if (text[i] === '\n') current += ' '; continue; }
+    // outside quotes a backslash keeps the character after it, as a shell does; before a newline both go, so a word goes on
+    if (ch === '\\') { i += 1; if (i < text.length && text[i] !== '\n') current += mark && /\s/.test(text[i]) ? QUOTED_SPACE : text[i]; continue; }
     if (ch === '#' && (current === '' || /\s$/.test(current))) { while (i + 1 < text.length && text[i + 1] !== '\n') i += 1; continue; }
     if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
       const heredoc = HEREDOC.exec(text.slice(i));
@@ -62,21 +65,77 @@ const scanQuotes = (command) => {
   parts.push(current);
   return { parts, unterminated: Boolean(quote) };
 };
-const splitOutsideQuotes = (command) => {
+const splitOutsideQuotes = (command, options) => {
   try {
-    const { parts, unterminated } = scanQuotes(command);
+    const { parts, unterminated } = scanQuotes(command, options);
     return unterminated ? [...parts, ...blindSplit(command)] : parts;
   } catch { return blindSplit(command); }
 };
+// The texts a command runs inside itself: $( … ), backticks, and ( … ) subshells. Quoted text is not looked into, except for $( ) and
+// backticks in double quotes, which a shell runs; comments and heredoc bodies are skipped. An array `x=( … )` is no command.
+const substitutions = (command) => {
+  const text = String(command || '');
+  const found = [];
+  const open = []; // { close, quote (to go back to), from }
+  const pending = [];
+  let quote = '';
+  const enter = (close, from) => { open.push({ close, quote, from }); quote = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const top = open[open.length - 1];
+    if (quote === "'") { if (ch === "'") quote = ''; continue; }
+    if (ch === '\\') { i += 1; continue; }
+    if (top && ch === top.close && !quote) { open.pop(); found.push(text.slice(top.from, i)); quote = top.quote; continue; }
+    if (ch === '$' && text[i + 1] === '(') { enter(')', i + 2); i += 1; continue; }
+    if (ch === '`') { enter('`', i + 1); continue; }
+    if (quote) { if (ch === '"') quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(') { if (text[i - 1] === '=') enter(')', text.length); else enter(')', i + 1); continue; }
+    if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) { while (i + 1 < text.length && text[i + 1] !== '\n') i += 1; continue; }
+    if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      const heredoc = HEREDOC.exec(text.slice(i));
+      if (heredoc) { pending.push({ word: heredoc[2] || heredoc[3] || heredoc[4], tabs: heredoc[1] === '-' }); i += heredoc[0].length - 1; continue; }
+    }
+    if (ch === '\n') {
+      for (const { word, tabs } of pending.splice(0)) {
+        for (;;) {
+          const end = text.indexOf('\n', i + 1);
+          const line = text.slice(i + 1, end < 0 ? text.length : end);
+          i = end < 0 ? text.length : end;
+          if ((tabs ? line.replace(/^\t+/, '') : line) === word || end < 0) break;
+        }
+      }
+    }
+  }
+  return found.filter((part) => part.trim());
+};
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
+// Where a shell's program text starts in `words` (after `-c`, `-lc`, or `-l -c` and `-o pipefail -c`), or -1.
+const scriptAt = (words, shell) => {
+  for (let at = shell + 1; /^[-+]/.test(words[at] || ''); at += /^[-+]\w*[oO]$/.test(words[at]) ? 2 : 1) {
+    if (/^-\w*c\w*$/.test(words[at])) return at + 1;
+  }
+  return -1;
+};
 const MAX_SHELL_DEPTH = 6;
 // `bash -lc "cd x && npm run deploy"`: the quoted program text of a shell is read again as commands of its own, as deep as it nests.
-const simpleCommands = (command, depth = 0) => splitOutsideQuotes(command).flatMap((segment) => {
+const simpleCommands = (command, depth = 0) => [...splitOutsideQuotes(command).flatMap((segment) => {
   const words = segment.split(/\s+/).filter(Boolean);
   const shell = words.findIndex((word) => SHELLS.has(base(word)));
-  const script = depth < MAX_SHELL_DEPTH && shell >= 0 && /^-\w*c\w*$/.test(words[shell + 1] || '') ? words.slice(shell + 2).join(' ') : '';
+  const at = depth < MAX_SHELL_DEPTH && shell >= 0 ? scriptAt(words, shell) : -1;
+  const script = at >= 0 ? words.slice(at).join(' ') : '';
   return script ? [segment, ...simpleCommands(script, depth + 1)] : [segment];
+}), ...(depth < MAX_SHELL_DEPTH ? substitutions(command).flatMap((inner) => simpleCommands(inner, depth + 1)) : [])];
+// The same, with each space inside quotes kept as QUOTED_SPACE: split such a segment with quotedWords. For the guards that read a
+// value with a space (`git -c user.name="A B" push`, `gh api -f query="mutation { … }"`).
+const quotedCommands = (command, depth = 0) => splitOutsideQuotes(command, { mark: true }).flatMap((segment) => {
+  const words = segment.split(/\s+/).filter(Boolean);
+  const shell = words.findIndex((word) => SHELLS.has(base(word)));
+  const at = depth < MAX_SHELL_DEPTH && shell >= 0 ? scriptAt(words, shell) : -1;
+  const script = at >= 0 ? words.slice(at).join(' ').split(QUOTED_SPACE).join(' ') : '';
+  return script ? [segment, ...quotedCommands(script, depth + 1)] : [segment];
 });
+const quotedWords = (segment) => segment.split(/\s+/).map((word) => word.split(QUOTED_SPACE).join(' ').replace(/^[({]+/, '')).filter(Boolean);
 const wordsOf = (segment) => segment.split(/\s+/).map((word) => word.replace(/^[({]+/, '')).filter(Boolean);
 
 // The words of a simple command from its real program on: assignments, keywords and wrappers (with their options) removed.
@@ -156,4 +215,4 @@ const startsLaneCommand = (command, laneCommands = []) => {
   return lanes.length > 0 && simpleCommands(command).some((segment) => lanes.some((laneWords) => runsLane(wordsOf(segment), laneWords)));
 };
 
-module.exports = { startsMainGate, startsDeploy, startsLaneCommand, simpleCommands, wordsOf, programWords };
+module.exports = { startsMainGate, startsDeploy, startsLaneCommand, simpleCommands, wordsOf, programWords, quotedCommands, quotedWords };

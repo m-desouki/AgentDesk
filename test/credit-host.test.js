@@ -576,7 +576,7 @@ test('SIGUSR1 opens no debugger of the host, at no moment after its start; with 
 });
 
 test('a format that is not known, or a host from before a mended fault, is ended and not worked with', async (t) => {
-  assert.deepEqual([['1.8.0', 1], ['1.7.9', 1], ['2.0.0', 1], ['2.0.0', 2], ['x', 1], [undefined, 1]].map(([version, format]) => hosts.isAccepted({ version, format })), [true, false, true, false, false, false]);
+  assert.deepEqual([['1.8.3', 1], ['1.8.2', 1], ['2.0.0', 1], ['2.0.0', 2], ['x', 1], [undefined, 1]].map(([version, format]) => hosts.isAccepted({ version, format })), [true, false, true, false, false, false]);
   const it = await setUp(t);
   it.server.child.kill('SIGTERM'); await it.server.exited;
   // a host of another format, as far as format 1 goes for ever: its file, and { end }
@@ -654,4 +654,53 @@ test('test/credit-host-files.json lists every file of ours that a host loads, an
   const edits = [...files.filter((file) => !listed.includes(file)).map((file) => `add "${file}" to test/credit-host-files.json`),
     ...listed.filter((file) => !files.includes(file)).map((file) => `remove "${file}" from test/credit-host-files.json`)];
   assert.deepEqual(files, listed, `${edits.join('\n') || 'test/credit-host-files.json: each file once, in sorted order'}\n(a file is new here, or gone: think of the rule above this test)`);
+});
+
+test('TASK-676 P5-1: a late answer of the host does not go to the next server, which counts its questions from 1 as well', async (t) => {
+  const it = await alone(t);
+  assert.equal((await it.ask('setting', { enabled: true })).value.isReady, true);
+  it.tools.plan({ confirmMs: 4000 }); // the window for a higher limit stays open
+  it.say({ id: 2, call: 'setting', body: { capUsd: 50 } });
+  await waitFor(() => asks(it) === 2, { what: 'the window' });
+  assert.deepEqual((await it.ask('restart')).value, { isKept: true });
+  it.pipe.destroy();
+  const next = await comeIn(await waitFor(() => it.host()?.socket, { what: 'the door' }));
+  t.after(() => next.close());
+  await waitFor(async () => (await spend.readCredit(it.root, it.home)).capUsd === 50, { what: 'the answer of the window' });
+  await sleep(500);
+  assert.deepEqual(next.heard.filter((message) => message.reply), []);
+});
+
+test('TASK-676 P5-12: of the view of the host only the named fields go on', () => {
+  const clean = fromHost({ worktreesDir: '/wt', reviewsFile: '/state/r.json' });
+  const extra = { command: 'rm -rf /' };
+  const beside = { isOn: true, stop: '', isHeld: false, atOnce: 3, next: [], yours: [], unlabelled: 0, tooDear: [], wrongLabel: [], left: [], reviewsFile: '/x', ...extra,
+    running: [{ task: 'TASK-7', step: 'build', model: 'sonnet', title: 'x', ...extra }], service: { kind: 'network', until: new Date().toISOString(), waiting: ['TASK-7'], ...extra }, share: { ofTen: 3, credit: 1, started: 2, ...extra } };
+  const seen = clean.view({ beside, parts: { folders: [], ended: [] } }).beside;
+  assert.equal(JSON.stringify(seen).includes(extra.command), false);
+  assert.deepEqual([seen.running, seen.service.kind, seen.share, seen.isOn], [[{ task: 'TASK-7', step: 'build', model: 'sonnet' }], 'network', { ofTen: 3, credit: 1, started: 2 }, true]);
+});
+
+test('TASK-676 P5-19: a host whose Node.js is gone ends once no run is at work, and says why', async (t) => {
+  const gone = path.join(tmpDir(), 'gone');
+  const it = await alone(t, { hasLog: true, preload: `const fs = require('fs'); const real = fs.existsSync; fs.existsSync = (file) => !(file === process.execPath && real(${forScript(gone)})) && real(file);` });
+  assert.equal((await it.ask('setting', { enabled: true })).value.isReady, true);
+  fs.writeFileSync(gone, '1');
+  await waitFor(() => !pidAlive(it.child.pid), { what: 'the end of the host', timeoutMs: 20000 });
+  assert.match(fs.readFileSync(path.join(it.stateDir, 'logs', 'server.log'), 'utf8'), /credit host: ended \(the Node\.js it was started with is gone/);
+});
+
+test('TASK-676: a stop sent while an earlier host is still looked for waits for the look, and is not refused', async (t) => {
+  const it = await setUp(t);
+  it.server.child.kill('SIGTERM'); await it.server.exited;
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync(require('os').tmpdir()), 'h-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const socket = path.join(folder, 's');
+  const silent = net.createServer(() => {}); // it says no hello, so the look takes its five seconds
+  await new Promise((resolve) => { silent.listen(socket, resolve); });
+  t.after(() => silent.close());
+  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 1, root: it.root, pid: process.pid, space: pidSpace(), procStart: '', version: '9.9.9', since: '', socket }), { mode: 0o600 });
+  await it.start();
+  const { code, stopping } = await it.post('stop', {});
+  assert.deepEqual([code, stopping], [200, true]);
 });

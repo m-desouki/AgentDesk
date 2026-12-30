@@ -247,8 +247,7 @@ test('a heavy process group of a throwaway project is paused in danger and resum
       selfPids: new Set([process.pid]),
     };
     const guard = createGuard({ stateDir, deps, pauseAfterMs: 0, stopAfterMs: 60 * 60 * 1000 });
-    guard.tick({ one: 99, cores: 10, at: 0 });
-    guard.tick({ one: 99, cores: 10, at: 60000 }); // enters danger; pause after 0 ms
+    for (let s = 0; s <= 60; s += 5) guard.tick({ one: 99, cores: 10, at: s * 1000 }); // enters danger at 60 s; pause after 0 ms
     guard.tick({ one: 99, cores: 10, at: 65000 });
     const child = kids()[0];
     assert.ok(await waitUntil(() => stateOf(leader.pid).startsWith('T') && stateOf(child).startsWith('T')), `paused: ${stateOf(leader.pid)} ${stateOf(child)}`);
@@ -293,4 +292,119 @@ test('a record rewritten from MAIN to TASK-1 is never lowered or paused', () => 
   const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
   drive(guard, steady(0, 400, 40));
   assert.equal(m.calls.filter((c) => /^(bg|SIGSTOP|SIGTERM)/.test(c)).length, 0, m.calls.join('\n'));
+});
+
+// R10: a record holds two start times; the one read in C and UTC (rootStartC, ownerStartC) is what ps is asked in now.
+test('a gate whose record has its start times also in C and UTC is acted on although its own text differs (another language)', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-7', owner: 100, ownerStart: 'Sa. 26 Dez. 11:00:00 2026', ownerStartC: START, root: 101, rootStart: 'Sa. 26 Dez. 11:00:00 2026', rootStartC: START, group: true, target: `${PROJECT}-wt/TASK-7` });
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  drive(guard, steady(0, 200, 40));
+  assert.deepEqual(m.calls.filter((c) => c.startsWith('SIGSTOP')), ['SIGSTOP 101', 'SIGSTOP 102']);
+});
+
+// R11: ps gives no answer at the moment the danger ends.
+test('a paused tree whose start times ps does not give when the danger ends stays on record, gets SIGCONT by its group, and is resumed on a later tick', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  const file = record(dir, 'gate', 'TASK-7', 100, 101);
+  const deps = m.deps(dir);
+  let psSilent = false;
+  const guard = createGuard({ stateDir: dir, deps: { ...deps, starts: (pids) => (psSilent ? new Map() : deps.starts(pids)) } });
+  drive(guard, steady(0, 200, 40));
+  assert.ok(testRuns.isPaused(file));
+  m.calls.length = 0;
+  psSilent = true;
+  drive(guard, steady(205, 330, 5)); // the danger ends while ps does not answer
+  assert.ok(m.calls.includes('SIGCONT -101'), 'the gate\'s test group is resumed anyway');
+  assert.ok(testRuns.isPaused(file), 'the mark stays, so the owner resumes its own tree too');
+  assert.deepEqual(guard.state().held[file].stopped.map(([pid]) => pid), [101, 102], 'the stopped pids are not forgotten');
+  m.calls.length = 0;
+  psSilent = false;
+  drive(guard, [[335, 5]]);
+  assert.deepEqual(m.calls.filter((c) => c.startsWith('SIGCONT')), ['SIGCONT 101', 'SIGCONT 102']);
+  assert.equal(testRuns.isPaused(file), false);
+  assert.deepEqual(guard.state().held, {});
+});
+
+// R12: a merge runs verify.js TASK-n in a temporary worktree of its own.
+test('the gate of a merge (a target outside the project and its worktrees) is never paused nor stopped, and a gate whose folder is gone is not started again', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7'), ...gateTree(200, 201, 'TASK-8')]);
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-7', owner: 100, ownerStart: START, root: 101, rootStart: START, group: true, target: '/tmp/agentdesk-merge-x/tree' });
+  record(dir, 'gate', 'TASK-8', 200, 201);
+  const spawned = [];
+  let gone = false;
+  const isGateTarget = (target) => !gone && target.startsWith(`${PROJECT}-wt/`);
+  const guard = createGuard({ stateDir: dir, deps: { ...m.deps(dir), isGateTarget, spawnGate: (r) => spawned.push(r.task) } });
+  drive(guard, steady(0, 360, 40));
+  const touched = new Set(m.calls.filter((c) => /^(SIG|bg)/.test(c)).flatMap((c) => c.split(' ')[1].split(',').map(Number)));
+  assert.deepEqual([...touched].sort(), [200, 201, 202]);
+  gone = true; // the stopped gate's worktree was removed meanwhile
+  drive(guard, steady(365, 490, 5));
+  assert.deepEqual(spawned, []);
+});
+
+test('systemDeps: a gate target is the project, or a folder under its worktrees folder that is still there', () => {
+  const { systemDeps } = require('../plugin/monitor/lib/load-guard');
+  const root = tempDir();
+  const worktrees = path.join(root, 'worktrees');
+  fs.mkdirSync(path.join(worktrees, 'TASK-1'), { recursive: true });
+  const { isGateTarget } = systemDeps({ stateDir: root, root, worktreesDir: worktrees });
+  assert.equal(isGateTarget(''), true);
+  assert.equal(isGateTarget(root), true);
+  assert.equal(isGateTarget(path.join(worktrees, 'TASK-1')), true);
+  assert.equal(isGateTarget(path.join(worktrees, 'TASK-2')), false, 'gone');
+  assert.equal(isGateTarget(path.join(os.tmpdir(), 'agentdesk-merge-x', 'tree')), false, 'a merge\'s own worktree');
+  assert.equal(isGateTarget(`${worktrees}-other/TASK-1`), false);
+});
+
+// TASK-672 (audit P4-F9): in step 1 the lid closes for 10 minutes; on wake the load average still reads high. Step 2 and 3 used to run
+// in that first tick, though the danger had lasted seconds of awake time.
+test('a machine sleep is no time in danger: after a wake the steps go on from where they were', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  record(dir, 'gate', 'TASK-7', 100, 101);
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  let view = drive(guard, steady(0, 90, 40));
+  assert.equal(view.guard.step, 1);
+  view = drive(guard, [[690, 40]]);
+  assert.equal(view.guard.step, 1, 'no pause and no stop on wake');
+  assert.equal(m.calls.some((c) => /^SIG(STOP|TERM)/.test(c)), false);
+  view = drive(guard, steady(695, 775, 40));
+  assert.equal(view.guard.step, 1, '30 s before sleeping and 85 s after: under 2 min');
+  view = drive(guard, [[780, 40]]);
+  assert.equal(view.guard.step, 2, 'two minutes awake');
+});
+
+// TASK-672 (audit P4-F32): the server restarts after step 3; its first tick still reads above 3n, then the load falls. It never entered
+// the danger itself, so no leave, and the stopped gate was never started again.
+test('a gate a previous server stopped starts again when the load falls after a first tick in danger', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }]);
+  fs.writeFileSync(guardFile(dir), JSON.stringify({ active: true, step: 3, held: {}, requeue: [{ task: 'TASK-8', target: '/t' }], updatedAt: new Date(0).toISOString() }));
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  drive(guard, [[0, 40]]);
+  assert.equal(m.calls.some((c) => c.startsWith('spawn')), false, 'not while the load is above 3n');
+  drive(guard, steady(5, 30, 12));
+  assert.deepEqual(m.calls.filter((c) => c.startsWith('spawn')), ['spawn TASK-8 /t'], 'started once');
+  assert.deepEqual(JSON.parse(fs.readFileSync(guardFile(dir), 'utf8')).requeue, []);
+});
+
+// TASK-672 (audit P4-F33): the owner resumed its own tree when the guard file went stale and took the mark away; the guard's next pause
+// only wrote the mark again, so the tests ran with the record saying paused.
+test('a tree its owner resumed is stopped again by the next pause, not only marked', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  const file = record(dir, 'gate', 'TASK-7', 100, 101);
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir), stopAfterMs: 60 * 60 * 1000 });
+  drive(guard, steady(0, 180, 40));
+  assert.deepEqual(m.calls.filter((c) => c.startsWith('SIGSTOP')), ['SIGSTOP 101', 'SIGSTOP 102']);
+  testRuns.setPaused(file, false); // healIfStale in the owner: SIGCONT to its group, mark removed
+  drive(guard, [[185, 40]]);
+  assert.deepEqual(m.calls.filter((c) => c.startsWith('SIGSTOP')), ['SIGSTOP 101', 'SIGSTOP 102', 'SIGSTOP 101', 'SIGSTOP 102']);
+  assert.ok(testRuns.isPaused(file));
+  drive(guard, [[190, 40]]);
+  assert.equal(m.calls.filter((c) => c.startsWith('SIGSTOP')).length, 4, 'a tree still marked is not signalled again');
 });

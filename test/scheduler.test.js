@@ -520,6 +520,17 @@ test('a To Do task somebody ran on: a worktree that changed something is ready f
   assert.deepEqual([action(1), action(2)], ['start-review', 'start-build']);
 });
 
+test('a fresh look looks at the worktrees again: a look taken before the work was written does not hide it', async (t) => {
+  const done = { id: 'exec-1', role: 'executor', status: 'done', task: 'TASK-1', model: 'sonnet', startedAt: new Date(Date.now() - 9 * HOUR).toISOString(), updatedAt: new Date(Date.now() - 8 * HOUR).toISOString(), endedAt: new Date(Date.now() - 8 * HOUR).toISOString() };
+  const { project, base } = await startServer(t, { state: { 'agents.json': JSON.stringify({ 'exec-1': done }) }, files: { 'backlog/tasks/task-1 - Work-1.md': taskFile(1) } });
+  const dir = path.join(loadConfig({ cwd: project.root, env: {} }).worktreesDir, 'TASK-1');
+  git(project.root, 'worktree', 'add', '-q', '-b', 'task/TASK-1', dir);
+  const action = async (query) => { const list = await (await fetch(`${base}/api/schedule${query}`)).json(); return [...list.ready, ...list.idle].find((l) => l.item === 'TASK-1').action; };
+  assert.equal(await action('?fresh=1'), 'start-build', 'the server\'s own tick may look now, before the builder wrote anything');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'x');
+  assert.equal(await action('?fresh=1'), 'start-review');
+});
+
 test('a declared wait is read by one rule: a later researcher neither drops it from «Ready now» nor from «Remaining»', () => {
   const builder = worker(2, { name: 'exec-a', active: false, status: 'done', waitingOn: 'TASK-1', startedAt: ago(90 * MIN) });
   const later = (role, extra = {}) => worker(2, { name: 'later-a', role, active: false, status: 'done', startedAt: ago(30 * MIN), ...extra });
@@ -527,4 +538,65 @@ test('a declared wait is read by one rule: a later researcher neither drops it f
   for (const role of ['researcher', 'planner']) assert.deepEqual(held([builder, later(role)]), { code: 'deps', on: ['TASK-1'] }, role);
   assert.equal(held([builder, later('executor')]), undefined, 'a newer builder that declares none clears it');
   assert.equal(held([builder, later('researcher', { waitsOnNothing: true })]), undefined);
+});
+
+// TASK-647 (R26): a gate record says nothing about work that changed after the gate.
+test('without a known commit, a gate counts unless a build or review started after it did: a row that closes after its gate is no rebuild', () => {
+  const done = (startAgo, endAgo, extra = {}) => worker(5, { active: false, status: 'done', startedAt: ago(startAgo), updatedAt: ago(endAgo), lastActivity: ago(endAgo), ...extra });
+  const step = (result, runs) => {
+    const check = { result, startedAt: ago(8 * HOUR), finishedAt: ago(8 * HOUR - 10 * MIN) };
+    const list = listOf({ tasks: [task(5, { status: 'In Progress', check, merged: false })], workers: runs });
+    return names([...list.ready, ...list.idle]);
+  };
+  // the builder ran its own gate and its row closed seconds after it
+  const own = done(9 * HOUR, 8 * HOUR - 11 * MIN);
+  assert.deepEqual(step('passed', [own]), ['TASK-5:merge']);
+  assert.deepEqual(step('failed', [own]), ['TASK-5:start-fix']);
+  // a real rebuild
+  for (const result of ['passed', 'failed']) assert.deepEqual(step(result, [own, done(3 * HOUR, 2 * HOUR)]), ['TASK-5:start-review'], result);
+  // a researcher builds nothing
+  assert.deepEqual(step('passed', [own, done(3 * HOUR, 2 * HOUR, { name: 'res-5', role: 'researcher' })]), ['TASK-5:merge']);
+});
+
+test('with a known commit, the gate counts as long as the branch holds nothing the gated commit lacks', async () => {
+  const root = tmpDir();
+  git(root, 'init', '-q', '-b', 'main');
+  const commit = (name) => { fs.writeFileSync(path.join(root, name), name); git(root, 'add', name); git(root, 'commit', '-qm', name); return git(root, 'rev-parse', '--short', 'HEAD'); };
+  commit('base');
+  git(root, 'checkout', '-qb', 'task-5');
+  const gated = commit('work');
+  const config = loadConfig({ cwd: makeProject().root, env: {} });
+  // a run that started after the gate: with a commit it decides nothing
+  const later = worker(5, { active: false, status: 'done', startedAt: ago(2 * HOUR), updatedAt: ago(HOUR) });
+  const state = { tasks: [task(5, { status: 'In Progress', branch: 'task-5', merged: false, check: { result: 'passed', commit: gated, startedAt: ago(8 * HOUR), finishedAt: ago(7 * HOUR) } })], workers: [later], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  const gitRun = async (dir, args) => { try { return { ok: true, out: git(dir, ...args) }; } catch { return { ok: false, out: '' }; } };
+  const scheduler = createScheduler({ stateDir: tmpDir(), config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: 'main', project: root, getState: async () => state, git: async () => '', gitRun, listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), writeEnabled: false, now: () => NOW });
+  const step = async () => { const list = await scheduler.current({ fresh: true }); return names([...list.ready, ...list.idle]); };
+  assert.deepEqual(await step(), ['TASK-5:merge']);
+  // a review after the gate that asks for changes counts, with no commit yet
+  const review = (startAgo, verdict) => worker(5, { name: `rev-${startAgo}`, role: 'reviewer', active: false, status: 'done', verdict, startedAt: ago(startAgo), updatedAt: ago(startAgo - MIN) });
+  state.workers = [later, review(30 * MIN, 'changes')];
+  assert.deepEqual(await step(), ['TASK-5:start-fix']);
+  // one that a later review took back, or that passed, does not
+  state.workers = [later, review(30 * MIN, 'changes'), review(20 * MIN, 'pass')];
+  assert.deepEqual(await step(), ['TASK-5:merge']);
+  // nor does one the gate already came after
+  state.workers = [review(9 * HOUR, 'changes')];
+  assert.deepEqual(await step(), ['TASK-5:merge']);
+  state.workers = [later];
+  commit('rebuilt');
+  assert.deepEqual(await step(), ['TASK-5:start-review']);
+  // a commit git does not know: the times decide
+  state.tasks[0].check.commit = 'abcdef1234';
+  assert.deepEqual(await step(), ['TASK-5:start-review']);
+  state.workers = [];
+  assert.deepEqual(await step(), ['TASK-5:merge']);
+});
+
+// TASK-676 (audit P4-F28): a one-value front-matter line is a string
+test('labels given as one string are read, not thrown on', () => {
+  const { labelsOf, hasLabel } = require('../plugin/monitor/lib/scheduler/rules');
+  assert.deepEqual(labelsOf({ labels: 'Hold' }), ['hold']);
+  assert.equal(hasLabel({ labels: 'hold' }, 'hold'), true);
+  assert.deepEqual(labelsOf({}), []);
 });

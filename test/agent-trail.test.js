@@ -455,7 +455,8 @@ test('the hours a machine slept are not the agent\'s silence', () => {
   assert.deepEqual(sweep(project, { awakeSince: wokeAt }), [], 'a minute after waking');
   assert.equal(sweep(project, { awakeSince: wokeAt, now: Date.now() + 60 * 60000 }).length, 1, 'an hour later it is');
   const server = fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'server.js'), 'utf8');
-  assert.match(server, /sweptAt - lastSweepAt > 3 \* ENDED_AGENTS_SWEEP_MS\) awakeSince = wokeAt = sweptAt/);
+  // a late sweep is the wake: the silence counts from it, and the limit on agents at once hears of it (lib/agent-away.js)
+  assert.match(server, /sweptAt - lastSweepAt > 3 \* ENDED_AGENTS_SWEEP_MS\) \{ awakeSince = wokeAt = sweptAt; noteAway\(STATE_DIR, lastSweepAt, sweptAt\); \}/);
   assert.match(server, /closeEndedAgents\(\{ stateDir: STATE_DIR, awakeSince \}\)/);
 });
 

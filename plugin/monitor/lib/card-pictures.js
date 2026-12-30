@@ -1,6 +1,8 @@
-// The pictures a card names (card.js "pictures"): project-relative paths of image files under backlog/docs. The page draws them
-// as thumbnails on the card and a viewer (decision-335); the server hands out only the files a card lists (/api/picture).
+// The pictures a card names (card.js "pictures"): project-relative paths of image files under backlog/docs. The page draws one
+// button per picture (decision-365): the server opens the file in the system's photos app (/api/picture/open), and an SVG,
+// which is never handed to the system, is a link to the sandboxed /api/picture. Only the files a card lists are served or opened.
 const fs = require('fs');
+const { execFile } = require('child_process');
 const path = require('path');
 const { isInside } = require('./path-rules');
 
@@ -39,7 +41,7 @@ const checkPictures = (config, given) => {
   for (const said of given) {
     if (typeof said === 'string' && hasShellSign(said)) return { error: `"pictures": ${JSON.stringify(said.slice(0, 100))} has a character a shell could read as a command (one of $ \` % & " ' ! ^ ; | < > ( ), a curly quote or a control character): rename the file` };
     const full = locate(config, said);
-    if (!full || !realImage(config, full)) return { error: `"pictures": ${JSON.stringify(String(said).slice(0, 100))} is not an existing image file (png, jpg, gif, webp, svg) under ${folder}, written relative to the project root` };
+    if (!full || !realImage(config, full)) return { error: `"pictures": ${JSON.stringify(String(said).slice(0, 100))} is not an existing image file (png, jpg, gif, webp, svg) under ${folder}, written relative to the project root. Do not copy it there yourself: have the agent that made it save it under ${folder}/mockups/task-<n>/` };
     const stored = path.relative(config.root, full).split(path.sep).join('/');
     if (!pictures.includes(stored)) pictures.push(stored);
   }
@@ -66,4 +68,19 @@ const PICTURE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'ima
 const pictureType = (file) => PICTURE_TYPES[path.extname(file).toLowerCase()];
 const PICTURE_MAX_BYTES = 20 * 1024 * 1024;
 
-module.exports = { checkPictures, shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES };
+// Hands a picture to the system's photos app: the program gets the file's absolute path as its one argument, no shell. Never
+// an SVG: the system may open it in a browser, where its scripts run. `opener`: another program, given only by the server's
+// own start (AGENTDESK_PICTURE_OPENER, for tests); nothing a request sends reaches it.
+const OPENABLE = /\.(png|jpe?g|gif|webp)$/i;
+const isOpenable = (file) => typeof file === 'string' && OPENABLE.test(file);
+const OPENERS = { darwin: '/usr/bin/open', win32: 'explorer.exe' };
+const openInViewer = (file, { platform = process.platform, opener = '', run = execFile, waitMs = 5000 } = {}) => new Promise((resolve) => {
+  if (!isOpenable(file) || !path.isAbsolute(file)) return resolve(false);
+  // an opener that stays while its viewer is open counts as opened; it is not killed
+  const timer = setTimeout(() => resolve(true), waitMs);
+  const done = (opened) => { clearTimeout(timer); resolve(opened); };
+  // explorer.exe ends with 1 even when it opened the file
+  try { run(opener || OPENERS[platform] || 'xdg-open', [file], (error) => done(!error || (platform === 'win32' && error.code === 1))); } catch { done(false); }
+});
+
+module.exports = { openInViewer, isOpenable, checkPictures, shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES };

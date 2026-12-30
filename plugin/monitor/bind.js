@@ -83,8 +83,12 @@ const unbind = () => {
   const session = requireSession();
   if (!fs.existsSync(sessionFile(session))) { console.log('this session is not bound; nothing was changed'); return; }
   save(session, null);
-  const config = loadConfigIfPresent({ session });
-  console.log([`this session is no longer bound: it uses the monitor of its folder${config ? `, ${nameOf(config)}` : ' (it has none)'}`, ...changedLines(session, config)].join('\n'));
+  // The binding is gone by now: a folder's config that cannot be used is said beside that, never instead of it.
+  let config = null;
+  let broken = '';
+  try { config = loadConfigIfPresent({ session }); } catch (e) { if (!(e instanceof MonitorConfigError)) throw e; broken = configErrorText(e); }
+  const which = broken ? '' : config ? `, ${nameOf(config)}` : ' (it has none)';
+  console.log([`this session is no longer bound: it uses the monitor of its folder${which}`, ...(broken ? [broken] : []), ...changedLines(session, config)].join('\n'));
 };
 
 const [verb, ...args] = process.argv.slice(2);

@@ -54,10 +54,16 @@ const LOOKED_AT = {
     "'rev-parse', `refs/heads/${w.branch}`",
     "'worktree', 'remove', '--', w.dir",
     "'branch', '-d', '--', w.branch",
+    // the path of a dead merge's worktree as git listed it, after -- (lib/merge-owner.js isMergeFolder)
+    "'worktree', 'unlock', '--', w.path",
+    "'worktree', 'remove', '--force', '--force', '--', w.path",
   ],
   // the branch of a Work tab row, written after refs/heads/ and checked with isBranchName first
   'monitor/lib/auto-gate.js': [
     "'reflog', 'show', '--format=%H', '-n', '1', `refs/heads/${branch}`",
+    "'show', '--no-show-signature', '--no-notes', '--remerge-diff', '--format=%H', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none', ...format, merge, '--'",
+    "'rev-list', '--parents', '-n', '1', at, '--'",
+    "'merge-base', second, `refs/heads/${main}`",
   ],
   // a branch is always written after refs/heads/, and the main branch comes after --end-of-options
   'monitor/lib/credit-fate.js': [
@@ -81,8 +87,8 @@ const LOOKED_AT = {
   'monitor/lib/remote-gate.js': [
     "'bundle', 'create', '-q', bundle, 'HEAD'",
     "'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`",
-    "'worktree', 'add', '-q', '--detach', '--', dir, commit",
     "'worktree', 'remove', '--force', '--', dir",
+    "'worktree', 'add', '-q', '--detach', '--', dir, commit",
   ],
   // the main branch is the checked one, written after refs/heads/; ref is that or a full refname git listed
   'monitor/lib/state-claims.js': [
@@ -92,24 +98,27 @@ const LOOKED_AT = {
   'monitor/lib/merge-guarded.js': [
     "'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`",
     "'worktree', 'remove', '--force', '--force', '--', dir",
-    "'worktree', 'add', '-q', '--lock', '--reason', 'a merge is tested here', '--detach', '--', dir, base",
-    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
     "'merge', '-q', '--ff-only', commit",
+    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, base", // reason: a literal with this process's pid (lib/merge-owner.js)
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
   ],
   // branch names checked with lib/branch-name.js only after refs/heads/ or in a message after its -m; commits from rev-parse; paths made here
   'monitor/lib/janitor-runs.js': [
-    "cardScript, 'decision', JSON.stringify(cardFor(ask, config.language))",
+    "cardScript, 'details', JSON.stringify({ id: card, ...text })", // card: a decision id read from the backlog; one JSON argument (TASK-667)
+    "cardScript, 'decision', JSON.stringify(input)", // input: cardFor(due, …), one JSON argument after 'decision' (TASK-667)
     "script, '--apply', '--report'"
   ],
   'monitor/lib/merge-batch.js': [
+    "'merge-base', '--is-ancestor', commit, of",
     "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
     "'reset', '-q', '--hard', before",
-    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit",
-    "'merge', '-q', '--ff-only', commit",
+    "'worktree', 'add', '-q', '--lock', '--reason', owned, '--detach', '--', dir, commit",
   ],
+  // the gated commit is checked to be hex before "..", then refs/heads/<branch>
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
+    "'rev-list', '--max-count=1', `${commit}..refs/heads/${task.branch}`, '--'",
   ],
   // the checked main branch before "..", then refs/heads/<branch> or the word HEAD
   'monitor/lib/scheduler/unfinished.js': [
@@ -152,6 +161,7 @@ const LOOKED_AT = {
     "'rev-list', '--first-parent', `${deployed}..${MAIN_BRANCH}`",
     "'rev-list', deployed",
     "'rev-parse', '--short', MAIN_BRANCH",
+    "'rev-list', '--merges', range",
     "'merge-base', '--is-ancestor', a, b",
   ],
 };

@@ -367,3 +367,45 @@ try { require('fs').mkdirSync(${JSON.stringify(path.join(own, 'settings'))}, { r
   assert.match(run.stderr, /a test without a home of its own: mkdirSync on /);
   assert.equal(fs.existsSync(own), false);
 });
+
+// TASK-647 (R8): one reader of the push guard's mode, a locked write, and block lowered only by the owner's own command.
+test('a settings file with a problem keeps its block, and a click on another setting keeps it too', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { pushGuard: 'block' }, env);
+  const file = settingsFile(root, env);
+  fs.writeFileSync(file, JSON.stringify({ ...readJson(file), agents: 40 }), { mode: 0o600 });
+  const read = readWorkSettings(root, env);
+  assert.ok(read.problem);
+  assert.equal(read.pushGuard, 'block');
+  assert.equal(refusalOf('set_push_guard', 'warn', read), BLOCK_HELD);
+  changeWorkSettings(root, { paused: true }, env);
+  assert.deepEqual([readWorkSettings(root, env).pushGuard, readWorkSettings(root, env).paused], ['block', true]);
+});
+
+test('block is lowered only with byOwner; any other write of a lower mode is refused and changes nothing', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { pushGuard: 'block' }, env);
+  const before = fs.readFileSync(settingsFile(root, env), 'utf8');
+  for (const pushGuard of ['warn', 'off']) assert.throws(() => changeWorkSettings(root, { pushGuard }, env), { message: BLOCK_HELD });
+  assert.equal(fs.readFileSync(settingsFile(root, env), 'utf8'), before);
+  assert.equal(changeWorkSettings(root, { pushGuard: 'warn' }, env, { byOwner: true }).changed, true);
+  assert.equal(readWorkSettings(root, env).pushGuard, 'warn');
+});
+
+test('a change waits for the one that holds the settings lock', async (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { agents: 4 }, env);
+  const lock = `${settingsFile(root, env)}.lock`;
+  const module = path.join(PLUGIN_DIR, 'monitor', 'lib', 'work-settings.js');
+  fs.writeFileSync(lock, `${JSON.stringify({ pid: process.pid, space: '', at: new Date().toISOString() })}\n`);
+  const child = require('child_process').spawn(process.execPath, ['-e', `require(${JSON.stringify(module)}).changeWorkSettings(${JSON.stringify(root)}, { paused: true })`], { env: { ...process.env, ...env }, stdio: 'ignore' });
+  const exited = new Promise((resolve) => child.on('close', resolve));
+  await sleep(700);
+  assert.equal(readWorkSettings(root, env).paused, false, 'still waiting');
+  fs.rmSync(lock);
+  assert.equal(await exited, 0);
+  assert.equal(readWorkSettings(root, env).paused, true);
+});

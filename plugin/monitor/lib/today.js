@@ -51,4 +51,4 @@ const deployRecords = (file) => {
   return [last, ...(Array.isArray(history) ? history : [])].filter((record) => record && record.deployedAt && record.commit);
 };
 
-module.exports = { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt };
+module.exports = { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt, isJobRow };

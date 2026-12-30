@@ -15,7 +15,11 @@ const LANGUAGE = i18n.normalize(projectConfig?.language);
 const readNames = () => {
   const { testNamesFile } = projectConfig?.gate || {};
   if (!testNamesFile) return {};
-  try { return JSON.parse(readPlainFile(testNamesFile)); }
+  try {
+    const names = JSON.parse(readPlainFile(testNamesFile));
+    if (names && typeof names === 'object' && !Array.isArray(names)) return names;
+    throw new Error('it is not a map of file names to descriptions');
+  }
   catch (e) { console.error(`test-names: could not read ${testNamesFile} (${e.message}); using generated names`); return {}; }
 };
 const NAMES = readNames();
@@ -53,7 +57,7 @@ const generate = (base, language = LANGUAGE) => {
 const describeTest = (file) => {
   const base = baseOf(file);
   const name = `${base}.test.js`;
-  const label = NAMES[name];
+  const label = Object.hasOwn(NAMES, name) && typeof NAMES[name] === 'string' ? NAMES[name] : '';
   return label ? { file: name, label, mapped: true } : { file: name, label: generate(base), mapped: false };
 };
 

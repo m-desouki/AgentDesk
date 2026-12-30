@@ -195,6 +195,15 @@ test('Backlog.md 2: the option never replaces text that is already in the decisi
   assert.deepEqual(argsFor(marked(''), 'accepted'), ['-s', 'accepted']);
 });
 
+test('Backlog.md 2: a decision saved with CRLF line ends keeps the text already in its Decision section', () => {
+  const project = makeProject();
+  const backlogDir = path.join(project.root, 'backlog');
+  fs.mkdirSync(path.join(backlogDir, 'decisions'), { recursive: true });
+  const file = '---\nid: decision-1\ntitle: Pick\nstatus: proposed\n---\n## Decision\n\nBy hand.\n\n## Consequences\n';
+  fs.writeFileSync(path.join(backlogDir, 'decisions', 'Pick.md'), file.replace(/\n/g, '\r\n'));
+  assert.deepEqual(plainAnswerArgs(backlogDir, 'decision-1', 'accepted: Blue').slice(3), ['-s', 'accepted'], 'nothing says where the text ends: only the status');
+});
+
 const [BEGIN, END] = ['<!-- SECTION:DECISION:BEGIN -->', '<!-- SECTION:DECISION:END -->'];
 const markerArgs = () => {
   const project = makeProject();
@@ -298,4 +307,9 @@ test('a section of a decision with no text does not show its heading: marker lin
   assert.equal(await bodyOf('decision-2'), '## Decision\nBy hand.');
   assert.equal(await bodyOf('decision-3'), '');
   assert.equal(await bodyOf('decision-4'), '## Decision\n### Part\n## Other\nkept');
+});
+
+test('a front-matter list written at the column of its key is read, as YAML allows', () => {
+  const read = parseFrontmatter('---\nid: TASK-1\ndependencies:\n- TASK-9\n- task-3\nlabels:\n- hold\n- needs-decision\ntitle: After\n---\n');
+  assert.deepEqual([read.dependencies, read.labels, read.title], [['TASK-9', 'TASK-3'], ['hold', 'needs-decision'], 'After']);
 });

@@ -37,7 +37,7 @@
 // («ادمج طلب 20 وأطلق v1.8.1»), where the merge names its own object or that action passed its check («ادمج وارفع الملفين» merges nothing).
 
 // One form for Arabic letters: no marks or tatweel, one alef, ى as ي, ة as ه; lower case.
-const normalized = (text) => String(text || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase();
+const normalized = (text) => String(text || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[\u2018\u2019]/g, '\'').toLowerCase(); // ’ as in "don’t" (TASK-642)
 const PUNCTUATION = /^[«»"'()[\]{}<>`*_~]+|[«»"'()[\]{}<>`*_~:]+$/g;
 const CONJUNCTION = /^(?:و|ف)(?=.{3})/; // «وافتح»، «فانشر»
 
@@ -74,6 +74,9 @@ const ENGLISH = new Map([['publish', PUSH], ['push', PUSH], ['upload', PUSH], ['
 // The words after which an English action word is an order: "ok push", "can you push it", "go ahead and merge", "LGTM merge it".
 const ENGLISH_LEAD = new Set(['ok', 'okay', 'yes', 'yeah', 'yep', 'sure', 'please', 'pls', 'now', 'then', 'and', 'ahead', 'you', 'let\'s', 'lets', 'just', 'lgtm']);
 // Words after an English action word that make it a noun or a report: "push notifications", "merge order", "release notes", "push ok".
+// The only words an English action word may follow when no other action word comes before it in its clause: "go ahead and push it",
+// "can you just push it"; not "I saw you push it", "it would be wrong to just release 1.8.2" (TASK-642).
+const ENGLISH_BEFORE = new Set(['go', 'can', 'could', 'would', 'will']);
 const ENGLISH_NOUN_AFTER = new Set(['ok', 'okay', 'notes', 'note', 'order', 'date', 'notification', 'notifications', 'button', 'status', 'time', 'log',
   'logs', 'step', 'job', 'queue', 'list', 'access', 'rights', 'permission', 'is', 'was', 'has', 'had', 'went', 'works', 'worked', 'looks']);
 const OPEN = new Set(['افتح', 'اعمل', 'اعملي', 'ابعت', 'ابعتلي', 'open', 'create', 'make', 'raise', 'cut', 'send']);
@@ -86,21 +89,26 @@ const REPORTS = new Set(['فشل', 'فشلت', 'فاشل', 'مشكله', 'اير
 const RETRACTING = new Set([
   'لا', 'ما', 'مش', 'مو', 'بلاش', 'بدون', 'غير', 'ممنوع', 'مفيش', 'اوعي', 'اوعا', 'اياك', 'حاسب', 'بعدين', 'بكره', 'امبارح', 'لما', 'عشان', 'علشان', 'مستني',
   'بعد', 'قبل', 'لو', 'اذا', 'بشرط', 'استني', 'لسه',
-  'no', 'nope', 'not', 'don\'t', 'dont', 'doesn\'t', 'never', 'without', 'won\'t', 'shouldn\'t', 'later', 'after', 'until', 'till', 'when', 'once', 'if',
-  'before', 'wait', 'unless', 'tomorrow', 'yesterday', 'actually', 'hold',
+  'no', 'nope', 'not', 'don\'t', 'dont', 'doesn\'t', 'never', 'without', 'won\'t', 'shouldn\'t', 'cannot', 'cant', 'nobody', 'none', 'neither', 'nor', 'later', 'after', 'until', 'till', 'when', 'once', 'if',
+  'before', 'wait', 'unless', 'tomorrow', 'yesterday', 'actually', 'hold', 'nevermind', 'nvm', 'nah',
 ]);
+// A clause that only calls off what was said before («وقف», "cancel that", "scratch the push"): it takes the message back too. A cancelling
+// word with an object of its own ("close the ticket", "cancel the old job") voids its clause alone (VOIDING).
+const CANCELLING = new Set(['cancel', 'stop', 'abort', 'revert', 'undo', 'scratch', 'الغي', 'الغيه', 'الغاء', 'وقف', 'وقفه', 'اوقف', 'اوقفه', 'بطل', 'كفايه']);
+const CALLED_OFF = new Set(['it', 'that', 'this', 'the', 'all', 'everything', 'ده', 'دي', 'كله', 'الكل', 'النشر', 'الرفع', 'الدمج', 'البوش', 'الامر']);
 // Other words that void their clause only.
 const VOIDING = new Set([
   // closing and cancelling
   'اغلق', 'اقفل', 'قفل', 'الغي', 'الغاء', 'وقف', 'اوقف', 'بطل', 'كفايه', 'close', 'cancel', 'revert', 'abort', 'stop', 'undo',
   // reported speech
   'قال', 'قالت', 'قالك', 'قالي', 'قاله', 'قالها', 'قلت', 'قلتلك', 'قلتلي', 'كتب', 'كتبت', 'بيكتب', 'يكتب', 'بيقول', 'بتقول', 'يقول', 'تقول', 'حذرت', 'حذرتك',
-  'said', 'says', 'say', 'wrote', 'writes', 'told', 'tells', 'asked', 'wants', 'wanted',
+  'said', 'says', 'say', 'wrote', 'writes', 'told', 'tells', 'asked', 'wants', 'wanted', 'saw', 'seen', 'watched', 'noticed',
   // choices
   'او', 'ولا', 'or', 'either', 'خيار', 'الخيار', 'خيارات', 'الخيارات', 'option', 'options',
 ]);
 // Egyptian negation wraps the verb: متنشرش، مترفعش، ماتنشرش.
-const isWrappedNegation = (word) => /^م.+ش$/.test(word) && word.length > 3;
+// English: any word that ends in n't (can't, couldn't, didn't, mustn't, isn't, wasn't …) (TASK-642).
+const isWrappedNegation = (word) => (/^م.+ش$/.test(word) && word.length > 3) || /n't$/.test(word);
 
 const ARABIC_QUESTIONS = new Set(['ليه', 'لماذا', 'لمه', 'ليش', 'مين', 'هل', 'ايه', 'ايش', 'امتي', 'متي', 'فين', 'اين', 'ازاي', 'كيف', 'كام', 'انهي']);
 const ENGLISH_QUESTIONS = new Set(['why', 'who', 'whom', 'whose', 'what', 'what\'s', 'whats', 'when', 'where', 'how', 'which', 'did', 'didn\'t', 'does', 'do', 'is', 'are', 'was', 'were', 'has', 'have', 'hasn\'t', 'haven\'t', 'isn\'t', 'should', 'shall', 'may']);
@@ -147,6 +155,8 @@ const clausesOf = (text) => [...ownLines(text).matchAll(/((?:[^\n!?؟;،,.]|\.(?
 // 'retract' (a negation or a deferral), 'void' (asks, reports, cancels, quotes, offers a choice) or '' for one clause.
 const voidOf = (words, plain, asks) => {
   if (words.some((word, at) => RETRACTING.has(word) || RETRACTING.has(plain[at]) || isWrappedNegation(word))) return 'retract';
+  const said = plain.map((word, at) => (CANCELLING.has(words[at]) ? words[at] : word)).filter((word) => !FILLER.has(word));
+  if (said.some((word) => CANCELLING.has(word)) && said.every((word) => CANCELLING.has(word) || CALLED_OFF.has(word) || ENGLISH.has(word))) return 'retract';
   const polite = plain.some((word) => POLITE.has(word));
   // a question is read from the first word that is no filler: "ok should I …". "so" is skipped here only: in FILLER, "so push it" would be an order
   const lead = plain.findIndex((word) => !FILLER.has(word) && word !== 'so');
@@ -167,6 +177,32 @@ const isActionWord = (word) => Boolean(word) && (ENGLISH.has(word) || Boolean(ve
 const isThen = (words, plain, at) => (plain[at] === 'then' || plain[at] === 'ثم' || words[at] === 'وبعدين' || (words[at] === 'بعدين' && words[at - 1] === 'و'))
   && isActionWord(plain[at + 1]) && plain.slice(0, at).some(isMergeWord);
 
+// Where the order of a clause starts: after the last and / then / ثم / و (alone, or on the verb: «وادمجه») before its first action word,
+// or 0. Only when the step before it starts with a known imperative (TASK-642): "run the tests and push it", «أعد فحص Linux ثم ادمجه»;
+// anything else ("you could test and merge it", «نفسي اراجع وادمجه», "rule: test and merge it") approves nothing. Not before the noun
+// «إطلاق», which opens an order only at the start (below).
+const STEP_JOINERS = new Set(['and', 'then', 'ثم', 'و', 'وبعدين']);
+// The steps that are orders themselves: a known imperative first, after filler words only ("please", «تمام»), or an action word.
+const IMPERATIVES = new Set(['run', 'rerun', 'fix', 'test', 'retest', 'check', 'recheck', 'rebase', 'review', 'build', 'rebuild', 'update', 'commit', 'squash',
+  'go', 'verify', 'lint', 'format', 'finish', 'add', 'pull', 'fetch', 'sync', 'bump', 'tag',
+  'اعد', 'راجع', 'صلح', 'شغل', 'افحص', 'اختبر', 'حدث', 'جهز', 'كمل', 'نضف', 'تمام']);
+const stepIsOrder = (words, plain, end) => {
+  let lead = 0;
+  while (lead < end && FILLER.has(plain[lead])) lead += 1;
+  if (lead >= end) return true; // "ok and push it", «تمام وادمجه»
+  return IMPERATIVES.has(plain[lead]) || isActionWord(plain[lead]);
+};
+const orderStart = (words, plain) => {
+  const first = plain.findIndex((word) => isActionWord(word) || MAKE.has(word));
+  if (first <= 0 || verbOf(plain[first])?.noun) return 0;
+  let cut = 0;
+  if (words[first] !== plain[first] && /^و/.test(words[first])) cut = first;
+  else for (let at = first - 1; at > 0; at -= 1) if (STEP_JOINERS.has(plain[at]) || STEP_JOINERS.has(words[at])) { cut = at + 1; break; }
+  if (!cut) return 0;
+  const joinerAt = cut === first && words[first] !== plain[first] ? first : cut - 1;
+  return stepIsOrder(words, plain, joinerAt) ? cut : 0;
+};
+
 // The kinds one clause asks for (a Set), 'retract', 'void', or null.
 const clauseKinds = (clause, { opening = true } = {}) => {
   const written = clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean);
@@ -174,9 +210,14 @@ const clauseKinds = (clause, { opening = true } = {}) => {
   const writtenPlain = writtenWords.map((word) => word.replace(CONJUNCTION, ''));
   const releasing = namesRelease(written, writtenPlain);
   const then = writtenPlain.map((word, at) => releasing && isThen(writtenWords, writtenPlain, at));
-  const [raw, words, plain] = [written, writtenWords, writtenPlain].map((list) => list.map((word, at) => (then[at] ? 'and' : word)));
-  const why = voidOf(words, plain, clause.asks);
+  const [allRaw, allWords, allPlain] = [written, writtenWords, writtenPlain].map((list) => list.map((word, at) => (then[at] ? 'and' : word)));
+  // the whole clause is judged for negations, questions and reports first
+  const why = voidOf(allWords, allPlain, clause.asks);
   if (why) return why;
+  // "run the tests and push it", «أعد فحص Linux لطلب 21 ثم ادمجه»: an order after and / then / ثم / و starts a clause of its own, and the
+  // words before it are another step, not its objects (TASK-642)
+  const start = orderStart(allWords, allPlain);
+  const [raw, words, plain] = [allRaw, allWords, allPlain].map((list) => list.slice(start));
   const polite = plain.some((word) => POLITE.has(word));
   const firstWord = plain.findIndex((word) => !FILLER.has(word));
   const kinds = new Set();
@@ -227,7 +268,8 @@ const clauseKinds = (clause, { opening = true } = {}) => {
       if (OPEN.has(plain[lead])) { used.add(lead); PUSH.forEach((kind) => kinds.add(kind)); }
       return;
     }
-    if (ENGLISH.has(word) && (at === firstWord || ENGLISH_LEAD.has(before) || MAKE.has(before)) && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
+    const onlyLeadsBefore = actions.length > 0 || plain.slice(0, at).every((other, i) => used.has(i) || FILLER.has(other) || POLITE.has(other) || ENGLISH_LEAD.has(other) || MAKE.has(other) || ENGLISH_BEFORE.has(other));
+    if (ENGLISH.has(word) && (at === firstWord || ENGLISH_LEAD.has(before) || MAKE.has(before)) && onlyLeadsBefore && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
       used.add(at);
       actions.push(at);
       english.push([at, ENGLISH.get(word)]);

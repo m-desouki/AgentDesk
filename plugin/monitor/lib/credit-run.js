@@ -66,6 +66,7 @@ const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
 const { prefixOf, STAND_INS, standIn } = require('./credit-leftovers');
+const { creditFolderName } = require('./credit-folder');
 const { WAITS, serviceEnd, mayHideAnswer, reasonOf } = require('./credit-wait');
 
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
@@ -136,10 +137,10 @@ const claudeArgs = (model, capUsd, keyCommand, isReview = false) => {
 // No hook and no file watcher of the repository runs, and no GIT_* variable points it elsewhere.
 const git = (cwd, args) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 };
 const makeWorktree = ({ repo, worktreesDir, base, task, id }) => {
-  const worktree = path.join(worktreesDir, `credit-${task}-${id}`);
+  const worktree = path.join(worktreesDir, creditFolderName(task, id));
   const branch = `credit/${task.toLowerCase()}-${id}`;
   let made;
   try {
@@ -242,7 +243,8 @@ const outcomeOf = ({ stopped, isStarted, result, retry }) => {
   if (!result.is_error) return 'done';
   const text = String(result.result || '');
   if (/apiKeyHelper/.test(text)) return 'no-key-given'; // before the status: claude asks Console without a key then, and is refused
-  if (result.api_error_status === 401 || /invalid.{0,3}api.key|authentication/i.test(text)) return 'bad-key';
+  // the words only where there is no status: "407 Proxy Authentication Required" is no refused key
+  if (result.api_error_status === 401 || (statusOf(result.api_error_status) === null && /invalid.{0,3}api.key|authentication_error/i.test(text))) return 'bad-key';
   if (/not scoped to a workspace/i.test(text)) return 'org-key'; // the API then wants a header that names one, and we send none
   if (/credit balance/i.test(text)) return 'no-credit';
   if (/usage limits|spend limit/i.test(text)) return 'console-limit';
@@ -295,7 +297,7 @@ const spentOf = (run, model, capUsd, ended) => {
 // The watcher's words are read here, once: the credit host lives on after an update removed this folder (credit-host.js), and starts runs then too.
 const WATCH = fs.readFileSync(path.join(__dirname, 'credit-watch.sh'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).join('\n');
 const startWatcher = (seconds) => {
-  const child = spawn('/bin/sh', ['-c', WATCH, 'credit-watch.sh', String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+  const child = spawn('/bin/sh', ['-c', WATCH, 'credit-watch.sh', String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true, windowsHide: true });
   const heard = { text: '', isGone: false, wake: () => {} };
   const watcher = { onGone: () => {} };
   // its timer is a process of its own, and must not outlive it
@@ -442,7 +444,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       channel = await openKeyChannel(key);
       if (run.stopped) { finish(); return; }
       // a process group of its own, so that a stop also ends what claude started
-      child = spawn(claude, claudeArgs(model, capUsd, channel.command, isReview), { cwd: tree.worktree, env: childEnv(scratch, extraEnv, minutes), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      child = spawn(claude, claudeArgs(model, capUsd, channel.command, isReview), { cwd: tree.worktree, env: childEnv(scratch, extraEnv, minutes), stdio: ['pipe', 'pipe', 'pipe'], detached: true, windowsHide: true });
       child.on('error', finish);
       child.on('exit', () => channel.close()); // its number may be another program's from here on
       child.on('close', finish);

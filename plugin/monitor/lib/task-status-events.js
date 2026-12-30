@@ -19,6 +19,7 @@ const { readStateJsonOr } = require('./state-file');
 const { readFolderFile } = require('./project-file');
 const { parseFrontmatter } = require('./frontmatter');
 const { isJob } = require('./job-host');
+const { taskIdOfFile } = require('./task-bases');
 
 const LEDGER = 'task-status.json';
 const FROM = 'To Do';
@@ -42,13 +43,13 @@ const builderTaskOf = (row) => {
 };
 
 // ---- The task file ----
-const TASK_FILE = /^task-(\d+(?:\.\d+)*)(?![\d.])[^/]*\.md$/i;
-// The one file of this task in the main checkout's tasks folder, '' when there is none or more than one.
+// The one file of this task in the main checkout's tasks folder, '' when there is none or more than one. A file is known by the one rule
+// the page uses (lib/task-bases.js): "task-12.md" with no title is TASK-12's too.
 const taskFileOf = (backlogDir, id) => {
   const dir = path.join(backlogDir, 'tasks');
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return ''; }
-  const mine = names.filter((name) => { const found = TASK_FILE.exec(name); return found && plainId(`TASK-${found[1]}`) === id; });
+  const mine = names.filter((name) => { const found = taskIdOfFile(name); return found && plainId(found) === plainId(id); });
   return mine.length === 1 ? path.join(dir, mine[0]) : '';
 };
 

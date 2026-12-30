@@ -7,12 +7,12 @@
 // Both times count only while an agent place is free and the load is not in danger. Before anything is said, the server
 // is asked for a pass of its own (askPass), so a pause, a hold or a full house of a moment ago counts. Nothing is told while the owner
 // paused the work, or from a record the server has not written for FRESH_MS.
-const http = require('http');
 const path = require('path');
 const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { tasksOf } = require('./agent-tasks');
 const { sameTask } = require('./task-id');
+const { getAnswer } = require('./http-answer');
 
 const FILE = 'ready-tasks.json';
 const TOLD_FILE = 'ready-told.json';
@@ -51,13 +51,11 @@ const dueReady = (stateDir, now = Date.now()) => {
 
 // The server's pass now, from what the files say now. True only when this state folder's record was written by it: a server that is
 // down, or another project's on the port, leaves it as it was.
-const askPass = (stateDir, port) => new Promise((resolve) => {
+const askPass = (stateDir, port) => {
   const startedAt = Date.now();
-  const done = () => resolve(Date.parse(readyLedger(stateDir).at || '') >= startedAt);
-  const request = http.get({ host: '127.0.0.1', port, path: '/api/schedule/ready-pass', timeout: PASS_MS }, (response) => { response.resume(); response.on('end', done); });
-  request.on('timeout', () => request.destroy(new Error('timeout')));
-  request.on('error', () => resolve(false));
-});
+  return getAnswer({ host: '127.0.0.1', port, path: '/api/schedule/ready-pass', timeout: PASS_MS })
+    .then(() => Date.parse(readyLedger(stateDir).at || '') >= startedAt, () => false);
+};
 
 // [{ id, ended }]: the ready tasks that are due, marked told. ended: its dependency or wait ended, said the first time (else: still unstarted).
 const takeReady = (stateDir, now = Date.now()) => {
