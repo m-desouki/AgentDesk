@@ -60,7 +60,7 @@ const latestNotes = ({ requests, decisions, decideClicks, read, applied = {}, no
     const isNew = Boolean(answer) && note.forCard === true && read.get(note.id) !== stamp && !(Date.parse(textOf(decideClicks.get(decision.id)?.createdAt)) > Date.parse(answeredAt));
     if (!decision.open && !(isNew && now - Date.parse(answeredAt) < CLOSED_CARD_MS)) continue;
     const closed = decision.open ? {} : { closed: closedBy(decision, decideClicks.get(decision.id), note, applied) };
-    notes.push({ ...closed, id: note.id, target: note.target, comment: textOf(note.comment), createdAt: textOf(note.createdAt), status: textOf(note.status), ...(answer ? { answer: textOf(answer), answeredAt, stamp, isNew } : {}) });
+    notes.push({ ...closed, id: note.id, target: note.target, comment: textOf(note.comment), createdAt: textOf(note.createdAt), status: textOf(note.status), ...(note.clientId ? { clientId: textOf(note.clientId) } : {}), ...(answer ? { answer: textOf(answer), answeredAt, stamp, isNew } : {}) });
   }
   return notes;
 };

@@ -52,6 +52,22 @@ test('0.2.1: a lock whose holder is alive is not broken after 10 s, only after H
   assert.equal(shortLockStale({ holder: { at: 'x' }, ageMs: 10001 }, 10000, alive), true, 'no pid: by age, as before');
 });
 
+// TASK-672 (audit P7-L2): A holds the lock in the middle of a write, B waits, the lid closes for 3 minutes. On wake B saw a lock older
+// than 2 minutes with a live pid, broke it and wrote over A's change. The time asleep is no age of a live holder's lock.
+test('a live holder\'s lock is not broken by a waiter that slept through its age', () => {
+  const lock = path.join(tmpDir(), 'agents.json.lock');
+  const body = JSON.stringify({ pid: 4242, space, at: new Date().toISOString() });
+  fs.writeFileSync(lock, body);
+  const threeMinutesAgo = (Date.now() - 3 * 60 * 1000) / 1000;
+  fs.utimesSync(lock, threeMinutesAgo, threeMinutesAgo);
+  let calls = 0;
+  const now = () => Date.now() + (calls++ > 0 ? 3 * 60 * 1000 : 0); // after its first look the waiter's clock is 3 minutes on, its monotonic one is not
+  assert.throws(() => withFileLock(lock, () => assert.fail('two writers at once'), { waitMs: 150, alive: () => true, now }), /could not lock/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), body, 'the holder keeps its lock');
+  assert.equal(shortLockStale({ holder: { pid: 4242, space }, ageMs: 3 * 60 * 1000 }, 10000, () => true, 3 * 60 * 1000), false);
+  assert.equal(shortLockStale({ holder: { pid: 4242, space }, ageMs: 3 * 60 * 1000 }, 10000, () => true, 0), true, 'awake, it is a hung writer as before');
+});
+
 test('20 processes updating one file lose no write', () => {
   const file = path.join(tmpDir(), 'count.json');
   const script = `const { updateJson } = require(${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'safe-write.js'))}); updateJson(${JSON.stringify(file)}, (d) => { d[process.argv[1]] = true; });`;

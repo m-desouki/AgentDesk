@@ -17,13 +17,13 @@ const { envValue } = require('./env-names');
 const INHIBIT = ['--what=idle:sleep', '--mode=block', '--who=AgentDesk', '--why=A test gate is running'];
 const INHIBIT_PROBE_MS = 5000;
 const keepLinuxAwake = ({ env, spawn, spawnSync }) => {
-  const tried = spawnSync('systemd-inhibit', [...INHIBIT, 'true'], { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: INHIBIT_PROBE_MS, env });
+  const tried = spawnSync('systemd-inhibit', [...INHIBIT, 'true'], { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: INHIBIT_PROBE_MS, env, windowsHide: true });
   if (tried.error && tried.error.code === 'ENOENT') return 'keep awake: no systemd-inhibit here, the machine may sleep during the gate';
   if (tried.error || tried.status !== 0) {
     const why = String((tried.error && tried.error.message) || tried.stderr || '').trim().split('\n')[0].slice(0, 200);
     return `keep awake: systemd-inhibit does not work here (${why || `exit ${tried.status}`}), the machine may sleep during the gate`;
   }
-  const child = spawn('systemd-inhibit', [...INHIBIT, 'cat'], { stdio: ['pipe', 'ignore', 'ignore'], env });
+  const child = spawn('systemd-inhibit', [...INHIBIT, 'cat'], { stdio: ['pipe', 'ignore', 'ignore'], env, windowsHide: true });
   child.on('error', () => { /* gone since the try: the gate runs as before */ });
   child.stdin.on('error', () => { /* it ended before us */ });
   child.stdin.unref?.();
@@ -41,7 +41,7 @@ const keepAwake = (pid, { platform = process.platform, env = process.env, spawn 
     catch (error) { return `keep awake: could not start systemd-inhibit (${error.message})`; }
   }
   try {
-    const child = spawn('caffeinate', ['-i', '-s', '-w', String(pid)], { stdio: 'ignore' });
+    const child = spawn('caffeinate', ['-i', '-s', '-w', String(pid)], { stdio: 'ignore', windowsHide: true });
     child.on('error', () => { /* no caffeinate: the gate runs as before */ });
     child.unref();
     return `keep awake: caffeinate -i -s -w ${pid}`;
@@ -68,7 +68,7 @@ const sleepWatch = ({ now = Date.now, sampleMs = SLEEP_SAMPLE_MS, jumpMs = SLEEP
 const batteryWarning = ({ platform = process.platform, spawnSync = require('child_process').spawnSync } = {}) => {
   if (platform !== 'darwin') return '';
   try {
-    const out = String(spawnSync('pmset', ['-g', 'batt'], { encoding: 'utf8', timeout: 5000 }).stdout || '');
+    const out = String(spawnSync('pmset', ['-g', 'batt'], { encoding: 'utf8', timeout: 5000, windowsHide: true }).stdout || '');
     return /'Battery Power'/.test(out) ? 'warning: on battery power: closing the lid puts the Mac to sleep and interrupts this gate' : '';
   } catch { return ''; }
 };
@@ -103,25 +103,31 @@ const describeReflog = (entries, max = 3) => {
   return subjects.length > max ? `${shown}; and ${subjects.length - max} more` : shown;
 };
 
-// Wait while the load is above `max` (or while busy(load) says so), checking every pollMs, at most waitMs (Infinity: until it is quiet).
-// onWait(load) is called once, when the wait starts; onStill(load, waitedMs) every remindMs after that, so a long wait is never silent;
-// onPoll(load, waitedMs) after every check. Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate runs
-// on a busy machine.
-const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], busy = null, sleep, now = Date.now, onWait = () => {}, onStill = () => {}, onPoll = () => {}, remindMs = Infinity }) => {
-  const started = now();
+// Wait while the load is above `max` (or while busy(load, waitedMs) says so), checking every pollMs, at most waitMs (Infinity: until it
+// is quiet). onWait(load) is called once, when the wait starts; onStill(load, waitedMs) every remindMs after that, so a long wait is never
+// silent; onPoll(load, waitedMs) after every check. Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate
+// runs on a busy machine. canGiveUp(): false while the wait is not about the load alone (the load guard holds every new gate): then the
+// limit does not end it (TASK-672, audit P4-F21). waitedMs counts awake time: a turn that took more than one poll longer than asked (the
+// machine slept, and the load average is not updated asleep) counts as one poll (TASK-672, audit P4-F22).
+const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], busy = null, canGiveUp = () => true, sleep, now = Date.now, onWait = () => {}, onStill = () => {}, onPoll = () => {}, remindMs = Infinity }) => {
+  let started = now();
   const isBusy = busy || ((value) => max > 0 && value > max);
   let current = load();
-  if (!isBusy(current)) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
-  if (!(waitMs > 0)) return { load: current, waitedMs: 0, waited: false, gaveUp: true };
+  if (!isBusy(current, 0)) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
+  if (!(waitMs > 0) && canGiveUp()) return { load: current, waitedMs: 0, waited: false, gaveUp: true };
   onWait(current);
   let reminded = started;
-  while (isBusy(current)) {
+  while (isBusy(current, now() - started)) {
     const left = waitMs - (now() - started);
-    if (left <= 0) return { load: current, waitedMs: now() - started, waited: true, gaveUp: true };
-    sleep(Math.min(pollMs, left));
+    if (left <= 0 && canGiveUp()) return { load: current, waitedMs: now() - started, waited: true, gaveUp: true };
+    const asked = left > 0 ? Math.min(pollMs, left) : pollMs;
+    const before = now();
+    sleep(asked);
+    const slept = now() - before - asked;
+    if (slept > pollMs) { started += slept; reminded += slept; }
     current = load();
     onPoll(current, now() - started);
-    if (now() - reminded >= remindMs && isBusy(current)) { reminded = now(); onStill(current, now() - started); }
+    if (now() - reminded >= remindMs && isBusy(current, now() - started)) { reminded = now(); onStill(current, now() - started); }
   }
   return { load: current, waitedMs: now() - started, waited: true, gaveUp: false };
 };

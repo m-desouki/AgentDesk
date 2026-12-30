@@ -60,7 +60,9 @@ const NEWER = item('TASK-2', 'Two, newer', "updated_date: '2026-11-20 10:00'\n")
 
 test('a project kept in a subfolder of a repository: its tasks and its worktrees\' copies are read', async (t) => {
   const repo = tmpDir('agentdesk-repo-');
-  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  // one hook: the folder goes after the server, which writes into it until it has ended (hooks run in the order they were added)
+  let server;
+  t.after(async () => { if (server) { server.child.kill('SIGTERM'); await server.exited; } fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   const port = freshPort();
   for (const [name, text] of Object.entries(backlogIn('app/backlog'))) write(repo, name, text);
   write(repo, 'app/.claude/monitor.json', JSON.stringify({ name: 'sub', port, net: false }));
@@ -68,8 +70,7 @@ test('a project kept in a subfolder of a repository: its tasks and its worktrees
   git(repo, 'init', '-q', '-b', 'main');
   commitAll(repo);
   worktreeWith(repo, path.join(repo, 'app/worktrees/task-2'), 'app/backlog/tasks/task-2 - Two.md', NEWER);
-  const server = startScript({ root: path.join(repo, 'app') }, 'server.js');
-  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  server = startScript({ root: path.join(repo, 'app') }, 'server.js');
   const state = await waitFor(async () => { try { return await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(); } catch { return null; } }, { what: 'the server' });
   assert.deepEqual(state.tasks.map((task) => `${task.id} ${task.title} ${task.checkout}`).sort(), ['TASK-1 One main', 'TASK-2 Two, newer task-2']);
 });

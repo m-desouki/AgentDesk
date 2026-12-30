@@ -54,6 +54,30 @@ test('gitMoves: NAME=value earlier in the command, GIT_DIR, --git-dir and --work
   assert.deepEqual(subcommands("cat <<EOF\ndon't $(git checkout main)\nEOF"), ['checkout /repo']);
 });
 
+// TASK-672 (audit P7-M2): stash, restore, cherry-pick, revert, apply, clean, am, bisect, commit and the like rewrite the files or move
+// HEAD too; their read-only forms stay allowed.
+test('gitMoves: the other commands that rewrite the files or move HEAD, and not their read-only forms', () => {
+  for (const command of ['git stash', 'git stash pop', 'git stash apply stash@{1}', 'git stash push -m x', 'git restore .', 'git restore --source=HEAD~2 -- a.js', 'git restore -SW a.js',
+    'git cherry-pick abc', 'git revert HEAD', 'git apply fix.patch', 'git clean -fdx', 'git am 0001.patch', 'git bisect start', 'git bisect good',
+    'git commit -m x', 'git commit --amend --no-edit', 'git checkout-index -a -f', 'git read-tree -u -m HEAD'])
+    assert.equal(subcommands(command).length, 1, command);
+  for (const command of ['git stash list', 'git stash show -p', 'git apply --check fix.patch', 'git apply --stat fix.patch', 'git clean -n', 'git clean -nd', 'git clean --dry-run',
+    'git restore --staged a.js', 'git bisect log', 'git commit --dry-run', 'git read-tree HEAD', 'git am --show-current-patch=diff'])
+    assert.deepEqual(subcommands(command), [], command);
+});
+
+// TASK-672 (audit P7-L9): `cd -`, `popd` and a `cd` inside a subshell left the reader in the wrong folder.
+test('gitMoves: cd -, pushd/popd and a subshell\'s cd lead the reader where the shell is', () => {
+  assert.deepEqual(subcommands('cd /wt && git status; cd - && git checkout main'), ['checkout /repo']);
+  assert.deepEqual(subcommands('cd /wt; cd -; cd -; git checkout main'), ['checkout /wt']);
+  assert.deepEqual(subcommands('cd - && git checkout main'), ['checkout /repo'], 'where cd - goes is not known: the folder stays');
+  assert.deepEqual(subcommands('pushd /wt; git checkout main; popd; git checkout main'), ['checkout /wt', 'checkout /repo']);
+  assert.deepEqual(subcommands('(cd /wt && git status); git checkout main'), ['checkout /repo']);
+  assert.deepEqual(subcommands('( cd /wt ) && git checkout main'), ['checkout /repo']);
+  assert.deepEqual(subcommands('(cd /wt && git checkout main)'), ['checkout /wt']);
+  assert.deepEqual(subcommands('cd /wt && echo $(git status) && git checkout main'), ['checkout /wt'], 'a $( is no subshell of the chain');
+});
+
 test('the refusal names the gate, the checkout and what to do instead', () => {
   const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
   assert.match(message, /checkout guard/);
@@ -122,7 +146,7 @@ test('gate.checkoutGuard: warn lets the command run with a warning, off does not
 
 test('hooks.json starts the checkout guard only for a Bash command that names one of the moves', async (t) => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" checkout; exit 0$/.test(hook.hooks[0].command));
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" pre; exit 0$/.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the checkout guard');
   const project = makeProject({ withGit: true });
   t.after(holdCheckout(project, project.root));
@@ -130,9 +154,36 @@ test('hooks.json starts the checkout guard only for a Bash command that names on
   const refused = viaShell('git checkout main');
   assert.equal(refused.status, 0, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  // decision-401: the filter wakes the guard for every command lib/checkout-guard.js knows, `am` only as a word
+  for (const command of ['git stash pop', 'git restore .', 'git cherry-pick abc', 'git revert HEAD', 'git commit -m x', 'git am 0001.patch', 'git bisect start', 'git apply fix.patch', 'git clean -fd', 'git read-tree -u -m HEAD']) {
+    const out = viaShell(command);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.stdout ? JSON.parse(out.stdout).hookSpecificOutput.permissionDecision : '', 'deny', command);
+  }
   // the filter reads the whole event: the name of the temporary folder must not be in it
-  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnlyRoot(t) }, '/project');
+  const ordinary = viaShell('ls -la', { CLAUDE_PLUGIN_ROOT: filterOnlyRoot(t) }, '/project');
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});
+
+// decision-401, end to end through hooks.json and on-bash.sh: the new moves are refused where a gate tests the checkout, their read-only
+// forms are not, and a checkout no gate holds is left alone.
+test('through the real hook: git stash pop and git commit are refused in a checkout a gate holds; stash list, commit --dry-run and a commit elsewhere pass', async (t) => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" pre; exit 0$/.test(hook.hooks[0].command));
+  const held = makeProject({ withGit: true });
+  const free = makeProject({ withGit: true });
+  t.after(holdCheckout(held, held.root));
+  const viaShell = (project, command) => {
+    const out = spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root }) });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout ? JSON.parse(out.stdout).hookSpecificOutput.permissionDecision || 'context' : '';
+  };
+  assert.equal(viaShell(held, 'git stash pop'), 'deny');
+  assert.equal(viaShell(held, 'git commit -m x'), 'deny');
+  assert.equal(viaShell(held, 'git stash list'), '');
+  assert.equal(viaShell(held, 'git commit --dry-run'), '');
+  assert.equal(viaShell(free, 'git commit -m x'), '', 'no gate holds this checkout');
+  assert.equal(viaShell(free, 'git stash pop'), '');
 });
 
 test('a project folder named after the moves and kill: ordinary commands are not refused, warned about or recorded', (t) => {
@@ -143,9 +194,10 @@ test('a project folder named after the moves and kill: ordinary commands are not
   t.after(holdCheckout(project, root));
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const guards = hooks.PreToolUse.filter((hook) => hook.matcher === 'Bash').map((hook) => hook.hooks[0].command);
-  // the fourth refuses a direct `backlog task create` where a cap is set, the fifth warns of a script in a shared temp folder, the sixth
-  // is the push guard (the folder's name holds "push", so its node hook runs); all must stay silent here too
-  assert.equal(guards.length, 6, 'the kill guard, the checkout guard, the branch guard, the task guard, the temp-folder warning and the push guard');
+  // one entry runs them all (TASK-86.7): the kill guard, the checkout guard, the branch guard, the task guard (a direct `backlog task create`
+  // where a cap is set), the temp-folder warning and the push guard (the folder's name holds "push", so its node hook runs); all must stay
+  // silent here too
+  assert.equal(guards.length, 1, 'one Bash entry: on-bash.sh pre');
   const viaShell = (guard, command) => spawnSync('sh', ['-c', guard], { cwd: root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: root }) });
 
   for (const guard of guards) for (const command of ['npm test', 'git status', `ls "${root}"`, `cd "${root}" && git log --oneline`, `git -C "${root}" diff`]) {

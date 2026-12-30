@@ -18,6 +18,8 @@ const { inQuotes } = require('./plain-name');
 const { readPlainFile } = require('./project-file');
 const { appendLine } = require('./safe-write');
 const { endOnRefusal, readStateJsonOr } = require('./state-file');
+const { ownedReason } = require('./merge-owner');
+const mergeStop = require('./merge-stop');
 
 const LEDGER = 'gate-ledger.jsonl';
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/i;
@@ -31,7 +33,7 @@ class MergeRefused extends Error {
 // No variable of the caller (a git hook sets some) may point git, or the gate's own git calls, at another repository.
 const REPO_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE', 'GIT_PREFIX'];
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !REPO_VARIABLES.includes(name)));
-const git = (cwd, args) => execFileSync('git', args, { cwd, env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }).trim();
+const git = (cwd, args) => execFileSync('git', args, { cwd, env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024, windowsHide: true }).trim();
 const orEmpty = (read) => { try { return read(); } catch { return ''; } };
 const whyOf = (error) => inQuotes([error.stdout, error.stderr].map((text) => String(text || '').trim()).filter(Boolean).join(' ') || error.message, 400);
 
@@ -54,13 +56,13 @@ const failedOn = (config, task, commit) => {
 // Runs the project's gate on the checkout `dir` -> 'pass' | 'fail' | 'none' (it did not run, or somebody stopped it).
 // Always the full lane: a TASK-n gate would take the fast one where the project has it.
 // batch: the tasks of `merge TASK-a:branch-a TASK-b:branch-b` whose merges the commit holds (lib/merge-batch.js); the gate's log and record name them.
-const runFullGate = ({ config, task, dir, commit, batch = [] }) => new Promise((resolve) => {
-  const env = { ...cleanEnv(), AGENTDESK_GATE_LANE: 'full', ...(batch.length ? { AGENTDESK_GATE_BATCH: batch.join(',') } : {}) };
-  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env, stdio: 'inherit' });
-  // a stop goes to the gate, which ends its tests; this process lives on to remove its worktree
-  const handlers = ['SIGTERM', 'SIGINT', 'SIGHUP'].map((signal) => [signal, () => { try { child.kill(signal); } catch { /* already gone */ } }]);
-  for (const [signal, handler] of handlers) process.on(signal, handler);
-  const settle = (result) => { for (const [signal, handler] of handlers) process.off(signal, handler); resolve(result); };
+// noTally: the gate is the remote gate's recheck, which counts the whole gate once itself (lib/gate-tally.js)
+const runFullGate = ({ config, task, dir, commit, batch = [], noTally = false }) => new Promise((resolve) => {
+  const env = { ...cleanEnv(), AGENTDESK_GATE_LANE: 'full', AGENTDESK_GATE_MERGE: '1', ...(batch.length ? { AGENTDESK_GATE_BATCH: batch.join(',') } : {}), ...(noTally ? { AGENTDESK_GATE_NO_TALLY: '1' } : {}) };
+  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env, stdio: 'inherit', windowsHide: true });
+  // a stop goes to the gate, which ends its tests; this process lives on to remove its worktree (lib/merge-stop.js)
+  const release = mergeStop.forward(child);
+  const settle = (result) => { release(); resolve(result); };
   child.on('error', () => settle('none'));
   child.on('close', (status) => settle(status === 0 ? 'pass' : status === 1 && failedOn(config, task, commit) ? 'fail' : 'none'));
 });
@@ -84,9 +86,40 @@ const removeWorktree = (repo, parent, dir) => {
   } catch (error) { console.error(`merge: the temporary worktree ${shownPath(dir)} could not be removed: ${whyOf(error)}`); }
 };
 
+// A temporary worktree of this process: <tmp>/agentdesk-merge-XXXX/tree, locked with a reason that names this process
+// (lib/merge-owner.js), and removed by a stop that comes while no gate runs (lib/merge-stop.js). -> { dir, done() }: done removes it.
+// add(dir, reason) makes the worktree; it may throw, and the folder is still removed by done().
+const tempWorktree = (repo, reason, add) => {
+  const parent = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agentdesk-merge-'));
+  const dir = path.join(parent, 'tree');
+  const forget = mergeStop.onStop(() => removeWorktree(repo, parent, dir));
+  const done = () => { forget(); removeWorktree(repo, parent, dir); };
+  return { dir, done, make: () => add(dir, ownedReason(reason)) };
+};
+
+// The last step of a merge: the protected branch moves to `commit`, only when the main checkout is still on it and it still points at
+// `base` (both read again right before: the owner may have switched branch since the gate ended). -> '' or why it did not move.
+const fastForward = (repo, target, base, commit) => {
+  const now = currentBranch(repo);
+  if (now !== target) return `the main checkout is now on ${now ? inQuotes(now) : 'no branch'}, not ${target}`;
+  if (commitOf(repo, `refs/heads/${target}`) !== base) return `${target} moved since the gate began`;
+  try { git(repo, ['merge', '-q', '--ff-only', commit]); } catch (error) { return whyOf(error); }
+  const moved = commitOf(repo, `refs/heads/${target}`);
+  if (moved !== commit) return `${target} is at ${moved.slice(0, 12) || 'no commit'} after git merge, not at ${commit.slice(0, 12)} (the main checkout is on ${inQuotes(currentBranch(repo) || 'no branch')})`;
+  return '';
+};
+
+// A gate whose checkout had files of its own before the tests began did not test `commit` alone: its record says dirtyAtStart (verify.js).
+// Files the tests left behind (dirty at the end only) say nothing about what was tested. One rule for the single and the batch form.
+const dirtyBeforeRun = (config, task, commit) => {
+  const record = readStateJsonOr(path.join(config.stateDir, 'checks.json'), {})[task];
+  return Boolean(record && record.dirtyAtStart && record.commit && commit.startsWith(record.commit));
+};
+
 // -> { outcome, line, commit }. outcome: 'merged' | 'failed' | 'not-run' | 'moved' (during the gate) | 'not-moved' (passed, but git refused
 // the last step). Throws MergeRefused before a gate ran. runGate: for tests, the same shape as runFullGate.
-const mergeGuarded = async ({ config, task: givenTask, branch, runGate = gateFor(config) }) => {
+const mergeGuarded = (options) => mergeStop.guard(() => mergeOnce(options));
+const mergeOnce = async ({ config, task: givenTask, branch, runGate = gateFor(config) }) => {
   if (!TASK_ID.test(givenTask || '')) throw new MergeRefused('the task must be written as TASK-n', { usage: true });
   if (!isBranchName(branch)) throw new MergeRefused('the branch must be the name of a git branch', { usage: true });
   const task = givenTask.toUpperCase();
@@ -99,12 +132,12 @@ const mergeGuarded = async ({ config, task: givenTask, branch, runGate = gateFor
   const tip = commitOf(repo, `refs/heads/${branch}`);
   if (!base || !tip) throw new MergeRefused(`there is no commit on the branch ${base ? branch : target}`);
 
-  const parent = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agentdesk-merge-'));
-  const dir = path.join(parent, 'tree');
+  const temp = tempWorktree(repo, 'a merge is tested here', (dir, reason) => git(repo, ['worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, base]));
+  const { dir } = temp;
   try {
     const message = `Merge ${task}: branch ${branch}`; // "Merge TASK-n" is what lib/merged-tasks.js reads
     try {
-      git(repo, ['worktree', 'add', '-q', '--lock', '--reason', 'a merge is tested here', '--detach', '--', dir, base]);
+      temp.make();
       git(dir, ['merge', '-q', '--no-ff', '--no-edit', '-m', message, tip]);
     } catch (error) { throw new MergeRefused(`the merge of ${branch} into ${target} could not be built: ${whyOf(error)}`); }
     const commit = commitOf(dir, 'HEAD');
@@ -116,14 +149,15 @@ const mergeGuarded = async ({ config, task: givenTask, branch, runGate = gateFor
     const { result, extra } = gateOutcome(await runGate({ config, task, dir, commit }));
     if (positions(repo, dir, target) !== before) return { outcome: 'moved', commit, line: `a HEAD or ${target} moved during the gate: nothing recorded, ${target} not moved by this command; run it again` };
     if (!['pass', 'fail'].includes(result)) return { outcome: 'not-run', commit, line: `the gate gave no result: nothing recorded, ${target} not moved` };
+    if (dirtyBeforeRun(config, task, commit)) return { outcome: 'not-run', commit, line: `the gate ran on a checkout that was not clean before its tests: nothing recorded, ${target} not moved` };
     const entry = { ...extra, commit, tree, task, result, at: new Date().toISOString() };
     appendLine(path.join(config.stateDir, LEDGER), entry);
     appendLine(guardLedgerOf(repo), entry);
     if (result === 'fail') return { outcome: 'failed', commit, line: `the gate failed on ${short}: ${target} not moved` };
-    try { git(repo, ['merge', '-q', '--ff-only', commit]); }
-    catch (error) { return { outcome: 'not-moved', commit, line: `the gate passed on ${short}, but git did not move ${target}: ${whyOf(error)}` }; }
+    const refused = fastForward(repo, target, base, commit);
+    if (refused) return { outcome: 'not-moved', commit, line: `the gate passed on ${short}, but git did not move ${target}: ${refused}` };
     return { outcome: 'merged', commit, line: `${target} is now at ${short}, which passed the full gate${extra.lane === 'remote' ? ` on ${extra.runner}` : ''}` };
-  } finally { removeWorktree(repo, parent, dir); }
+  } finally { temp.done(); }
 };
 
 // The ledger the git guard reads: in the git folder, where git never writes the files of a commit.
@@ -152,6 +186,6 @@ const main = async () => {
 module.exports = {
   LEDGER, TASK_ID, MergeRefused, guardLedgerOf, mergeGuarded, protectedBranchesOf,
   // for lib/merge-batch.js
-  git, commitOf, currentBranch, positions, removeWorktree, runFullGate, whyOf, gateFor, gateOutcome,
+  git, commitOf, currentBranch, positions, removeWorktree, tempWorktree, fastForward, dirtyBeforeRun, runFullGate, whyOf, gateFor, gateOutcome,
 };
 if (require.main === module) main();

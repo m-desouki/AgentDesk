@@ -17,7 +17,7 @@ const evaluate = (source, filename) => {
   return sandboxModule.exports;
 };
 
-const committedSource = () => execFileSync('git', ['show', 'HEAD:./i18n.js'], { cwd: path.dirname(LIVE_FILE), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
+const committedSource = () => execFileSync('git', ['show', 'HEAD:./i18n.js'], { cwd: path.dirname(LIVE_FILE), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 
 const load = () => {
   try { return require(LIVE_FILE); } catch (liveError) {

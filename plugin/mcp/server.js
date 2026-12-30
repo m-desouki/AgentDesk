@@ -40,7 +40,7 @@ const projectConfig = () => {
 
 const runScript = (script, args) => {
   projectConfig(); // fail early, with the config's own message
-  const result = spawnSync(nodeBinary(), [path.join(MONITOR_DIR, script), ...args], { cwd: PROJECT_DIR, encoding: 'utf8', timeout: SCRIPT_TIMEOUT_MS, env: { ...process.env, CLAUDE_CODE_SESSION_ID: sessionOfServer() } });
+  const result = spawnSync(nodeBinary(), [path.join(MONITOR_DIR, script), ...args], { cwd: PROJECT_DIR, encoding: 'utf8', timeout: SCRIPT_TIMEOUT_MS, env: { ...process.env, CLAUDE_CODE_SESSION_ID: sessionOfServer() }, windowsHide: true });
   if (result.error) throw new ToolError(`could not run ${script}: ${result.error.message}`);
   if (result.status !== 0) throw new ToolError((result.stderr || result.stdout || `${script} exited with ${result.status}`).trim());
   return result.stdout.trim();
@@ -100,7 +100,7 @@ const checkArguments = (tool, input) => {
   const { properties = {}, required = [] } = tool.inputSchema;
   for (const name of required) if (input[name] === undefined || input[name] === null || input[name] === '') throw new ToolError(`${tool.name}: "${name}" is required`);
   for (const [name, value] of Object.entries(input)) {
-    const schema = properties[name];
+    const schema = Object.hasOwn(properties, name) ? properties[name] : undefined; // not one every object has (constructor)
     if (!schema || value === undefined || value === null) continue;
     if (!TYPE_OF[schema.type](value)) throw new ToolError(`${tool.name}: "${name}" must be ${schema.type === 'array' ? 'a list' : `a ${schema.type}`}`);
     if (schema.enum && !schema.enum.includes(value)) throw new ToolError(`${tool.name}: "${name}" must be one of ${schema.enum.join(', ')}`);
@@ -113,7 +113,7 @@ const explanationProperties = {
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
   removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
-  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows them on the card as thumbnails that open large inside the monitor', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows a button for each on the card, which opens the picture in the photos app on this computer', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
@@ -177,14 +177,15 @@ const TOOLS = [
       properties: {
         id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'),
         role: { type: 'string', enum: ['planner', 'executor', 'reviewer', 'researcher'] }, status: { type: 'string', enum: ['working', 'done', 'failed', 'stopped'] },
-        task: text('TASK-n, DRAFT-n or decision-n'), note: text('Short note in the project language'), model: { type: 'string', enum: ['fable', 'opus', 'sonnet', 'haiku'] },
+        task: text('TASK-n, DRAFT-n or decision-n; "none" takes the task off the row, left out keeps it'), note: text('Short note in the project language'), model: { type: 'string', enum: ['fable', 'opus', 'sonnet', 'haiku'] },
         expectedMinutes: EXPECTED_MINUTES, waitingOn: WAITING_ON, addTask: text('TASK-n the working agent was also given, beside its own task (by a message, say): both then count as being worked on'),
       },
     },
     run: (input) => {
-      if (input.addTask && !input.role && !input.status) return runScript('agent.js', [agentRowId(input), '--add-task', input.addTask]);
+      // flags first, then -- and the model's words: a note that begins with "--" stays a note
+      if (input.addTask && !input.role && !input.status) return runScript('agent.js', ['--add-task', input.addTask, '--', agentRowId(input)]);
       if (!input.role || !input.status) throw new ToolError('monitor_agent: give role and status, or addTask alone');
-      return runScript('agent.js', [agentRowId(input), input.role, input.status, input.task || '', input.note || '', ...(input.model ? ['--model', input.model] : []), ...(input.addTask ? ['--add-task', input.addTask] : []), ...expectArgs(input), ...waitingArgs(input)]);
+      return runScript('agent.js', [...(input.model ? ['--model', input.model] : []), ...(input.addTask ? ['--add-task', input.addTask] : []), ...expectArgs(input), ...waitingArgs(input), '--', agentRowId(input), input.role, input.status, input.task || '', input.note || '']);
     },
   },
   {
@@ -205,8 +206,8 @@ const TOOLS = [
       if (input.progress == null && input.expectedMinutes == null && input.waitingOn == null) throw new ToolError('monitor_progress: give progress, expectedMinutes, waitingOn or more than one');
       // (0.2.43) the row key goes with the other selector, which agent.js uses only when no row carries the key
       const fallback = input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : input.match ? ['--match', input.match] : [];
-      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [input.id] : fallback.length ? fallback : ['--match', ''];
-      return runScript('agent.js', [...selector, ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input), ...waitingArgs(input)]);
+      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [] : fallback.length ? fallback : ['--match', ''];
+      return runScript('agent.js', [...selector, ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input), ...waitingArgs(input), ...(!input.row && input.id ? ['--', input.id] : [])]);
     },
   },
   {
@@ -233,8 +234,8 @@ const TOOLS = [
     },
     run: (input) => {
       const fallback = input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : input.match ? ['--match', input.match] : [];
-      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [input.id] : fallback.length ? fallback : ['--match', ''];
-      return runScript('agent.js', [...selector, '--verdict', input.verdict]);
+      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [] : fallback.length ? fallback : ['--match', ''];
+      return runScript('agent.js', [...selector, '--verdict', input.verdict, ...(!input.row && input.id ? ['--', input.id] : [])]);
     },
   },
   {
@@ -335,8 +336,9 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const handleLine = (line) => {
   let request;
   try { request = JSON.parse(line); } catch { return; } // not JSON-RPC: nothing to answer
+  if (!request || typeof request !== 'object') return; // "null", a number: no request
   if (request.id === undefined || request.id === null) return; // a notification
-  const method = METHODS[request.method];
+  const method = Object.hasOwn(METHODS, request.method) ? METHODS[request.method] : undefined;
   if (!method) return send({ jsonrpc: '2.0', id: request.id, error: { code: METHOD_NOT_FOUND, message: `unknown method ${request.method}` } });
   let outcome;
   try { outcome = method(request.params); }

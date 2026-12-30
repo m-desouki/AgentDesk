@@ -205,3 +205,15 @@ test('a cd target with a trailing slash does not double the path', () => {
   bash(root, 'cd src/ && echo x > a', { cwd: src });
   assert.deepEqual(roleLineOf(config).list.map((row) => row.file), ['src/a']);
 });
+
+test('TASK-676 P3-F9: a session entry of another shape in role-line.json is counted from anew, not thrown on', () => {
+  const { root, config } = started();
+  launch(root);
+  const file = path.join(config.stateDir, 'role-line.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.sessions.s1 = { handed: 1 };
+  fs.writeFileSync(file, JSON.stringify(data));
+  bash(root, 'echo x > notes.txt');
+  const line = roleLineOf(config);
+  assert.deepEqual([line.handed, line.own, line.list.map((row) => row.file)], [1, 1, ['notes.txt']]);
+});

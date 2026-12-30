@@ -59,6 +59,8 @@ const sameQuestion = (one, other) => {
   const b = wordsOf(other);
   const [shorter, longer] = a.size <= b.size ? [a, b] : [b, a];
   if (!shorter.size) return false;
+  // one word alone (a card titled «Deploy») says too little to cover a longer text that holds it
+  if (shorter.size < MIN_SHARED_WORDS && longer.size > shorter.size) return false;
   let shared = 0;
   for (const word of shorter) if (longer.has(word)) shared++;
   return shared >= Math.min(MIN_SHARED_WORDS, shorter.size) && shared / shorter.size >= MIN_SHARED_SHARE;
@@ -86,7 +88,7 @@ const decisionMadeMs = (front, file) => {
 const decisionCards = (backlogDir, details, sinceMs) => {
   const dir = path.join(backlogDir, 'decisions');
   let names = [];
-  try { names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith('.md')).slice(-MAX_DECISION_FILES); } catch { return []; }
+  try { names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith('.md')); } catch { return []; }
   const cards = [];
   for (const name of names) {
     const file = path.join(dir, name);
@@ -100,7 +102,8 @@ const decisionCards = (backlogDir, details, sinceMs) => {
     const id = fieldOf(front, 'id');
     cards.push({ id, title: fieldOf(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open, madeMs: decisionMadeMs(front, file) });
   }
-  return cards;
+  // the limit is for the cards, after the open ones are picked: by name it dropped open cards in a folder of many
+  return cards.sort((a, b) => a.atMs - b.atMs).slice(-MAX_DECISION_FILES);
 };
 
 // User actions: open ones, and ones closed (doneAt) at or after sinceMs.

@@ -82,6 +82,8 @@ test('a device kind the project does not list is never closed, even when it was 
   assert.deepEqual(verdicts(['emulator']), [['emulator', 'CLOSE'], ['sim', 'PROTECTED']]);
 });
 
+// A start time as ps prints it in C and UTC (lib/platform startOf): `Thu Nov 19 09:00:00 2026`.
+const cText = (date) => { const [day, , , , ] = date.toUTCString().split(' '); const pad = (n) => String(n).padStart(2, ' '); return `${day.slice(0, 3)} ${date.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${pad(date.getUTCDate())} ${date.toISOString().slice(11, 19)} ${date.getUTCFullYear()}`; };
 test('H2 registry: a pid counts only with its start time; a simulator claim covers one boot', () => {
   const stateDir = tmpDir();
   const alive = { alive: () => true };
@@ -103,14 +105,14 @@ test('H2 registry: a pid counts only with its start time; a simulator claim cove
   // claimed before booting: the next boot is ours, an older boot is not
   claims.claimSim(stateDir, 'UDID-3', '', '', alive);
   registry = claims.readClaims(stateDir);
-  assert.equal(claims.isSimClaimed(registry, 'UDID-3', new Date(Date.now() + 5000).toString().slice(0, 24)), true);
+  assert.equal(claims.isSimClaimed(registry, 'UDID-3', cText(new Date(Date.now() + 5000))), true);
   assert.equal(claims.isSimClaimed(registry, 'UDID-3', 'Thu Nov 19 09:00:00 2020'), false);
 });
 
 test('H2 registry: a simulator claimed before booting is pinned to the first boot it is seen in; a later boot is not covered', () => {
   const stateDir = tmpDir();
   const alive = { alive: () => true };
-  const boot = (msFromNow) => new Date(Date.now() + msFromNow).toString().slice(0, 24);
+  const boot = (msFromNow) => cText(new Date(Date.now() + msFromNow)); // as janitor.js reads it: C and UTC
   claims.claimSim(stateDir, 'UDID-9', '', 'TASK-3 review', alive);
   const firstBoot = boot(5000);
   const laterBoot = boot(3600 * 1000);

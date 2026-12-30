@@ -10,7 +10,7 @@
 //     view(value)           { beside, parts } (lib/credit-service.js): the work beside the coordinator's, and the parts of the list of results
 //   }
 const path = require('path');
-const { CREDIT_WORKTREE_NAME } = require('./credit-folder');
+const { CREDIT_WORKTREE_NAME, CREDIT_TASK } = require('./credit-folder');
 const { cliCommand } = require('./cli-command');
 
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]/; // tabs and new lines may stand in a message
@@ -23,7 +23,7 @@ const orNull = (isGood) => (value) => value === null || isGood(value);
 const bool = (value) => typeof value === 'boolean';
 const listOf = (isItem, max) => (value) => Array.isArray(value) && value.length <= max && value.every(isItem);
 const commit = (value) => typeof value === 'string' && /^[0-9a-f]{40,64}$/.test(value);
-const isTask = (value) => text(100)(value) && /^[A-Za-z]+-[\d.]+$/.test(value);
+const isTask = (value) => text(100)(value) && CREDIT_TASK.test(value);
 const isRunId = (value) => typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
 const finding = (value) => isPlain(value) && text(1000)(value.file) && text(4000, false)(value.text) && (value.line === undefined || Number.isInteger(value.line));
 const waits = (value) => isPlain(value) && word(value.kind) && (value.until === undefined || time(value.until)) && ['needUsd', 'leftUsd'].every((name) => value[name] === undefined || number(value[name]));
@@ -76,9 +76,18 @@ const fromHost = ({ worktreesDir, reviewsFile }) => {
     return {};
   };
   const left = (value) => run(value) || {};
-  // lib/credit-wire.js has looked at the shape of the rest already
+  // lib/credit-wire.js has looked at the shape of these; what it does not name is left out here
+  const RUNNING = { task: isTask, step: word, model: word, isHeld: bool };
+  const SERVICE = { kind: word, until: time, waiting: listOf(isTask, 5000) };
+  const BESIDE = { isOn: bool, stop: word, isHeld: bool, atOnce: number, unlabelled: number, next: listOf(isTask, 5000), yours: listOf(isTask, 5000), tooDear: listOf(isTask, 5000), wrongLabel: listOf(isTask, 5000) };
+  const SHARE = { ofTen: number, credit: number, started: number };
   const view = ({ beside, parts }) => ({
-    beside: { ...beside, left: beside.left.map(left).filter((one) => one.id && one.worktree), reviewsFile },
+    beside: {
+      ...pick(beside, BESIDE), reviewsFile, left: beside.left.map(left).filter((one) => one.id && one.worktree),
+      ...(beside.running && { running: beside.running.map((run) => pick(run, RUNNING)) }),
+      ...(beside.service !== undefined && { service: beside.service && pick(beside.service, SERVICE) }),
+      ...(beside.share !== undefined && { share: beside.share && pick(beside.share, SHARE) }),
+    },
     parts: { folders: parts.folders.map(left).filter((one) => one.id && one.worktree), ended: runs(parts.ended, 5000) },
   });
   return { state, reply, view };

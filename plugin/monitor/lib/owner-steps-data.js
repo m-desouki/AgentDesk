@@ -162,7 +162,8 @@ const OFFERS = anyOf(
 const NOT_THE_REST = `(?! (?:else|other|more|further)\\b)(?![^.]{0,25}${START}(?:تاني|تانيه|اخر|اخري)${END})`;
 // Later: "once the tests pass I will ask". Read in the ask's whole sentence, up to a semicolon: "once …, …" rules both halves.
 const LATER = anyOf(
-  `${START}(?:غير لما|لما|اول ما|بعد ما|بعدها|بعدين|ساعتها|بعد|هيستني|هستني|واستناك|هيبقي|ه?طلب)`,
+  // whole words: «لماذا» is why, and «طلب» alone is a request; only «هطلب», the future, is later
+  `${START}(?:غير لما|لما|اول ما|بعد ما|بعدما|بعدها|بعده|بعدهم|بعدين|ساعتها|بعد|هيستني|هستني|واستناك|هيبقي|هطلب\\p{L}{0,3})${END}`,
   `\\b(?:once|after|when|until)\\b${NOT_THE_REST}[^.]{0,60}\\b(?:need|wait|ask|you)`);
 // Nothing: "nothing is needed from you". It cancels only the ask in its own clause: "I will not push, TASK-7 needs your decision"
 // still asks. "and" opens a new clause after "not", but not after "nothing" ("nothing in the page and the server needs …").
@@ -226,7 +227,7 @@ const TELLS_OF_THE_PAST = /\b(?:changed|was|were|did|got|failed|broke)\b|(?<!\p{
 const ANSWERED_AT_ONCE = /^(?:yes|no|نعم|لا|ايوه)\s*(?:[.,:\u060C]|\s[-\u2013\u2014]\s)/u;
 
 // The phrase the owner is told to type.
-const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
+const TYPE_PHRASE = /(?<!\p{L})[وف]?(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
 // For telling whether two texts are about one matter (lib/question-cards.js): words that name no subject, and the words of asking.
 const STOP_WORDS = 'a an the to of on in for and or but is am are was be been do does did shall should will would can could may might '

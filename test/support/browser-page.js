@@ -27,7 +27,8 @@ const TEST_MS = 5 * WAIT_MS;
 // The built page in Chrome, against a server of its own. config, files: of the project. moreEnv(dir), preload: for the server.
 const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload = [] } = {}) => {
   const port = freshPort();
-  const project = makeProject({ withGit: true, config: { port, language: 'en', ...config }, ...(files ? { files } : {}) });
+  // net: false: the server would ping the real network, and a slow one puts an alert on the page under test
+  const project = makeProject({ withGit: true, config: { port, language: 'en', net: false, ...config }, ...(files ? { files } : {}) });
   const dir = tmpDir('agentdesk-gear-');
   const env = { AGENTDESK_HOME: path.join(dir, 'desk'), NODE_OPTIONS: ['calm-load.js', ...preload].map((file) => `--require ${path.join(__dirname, file)}`).join(' ') };
   Object.assign(env, moreEnv(dir, env));

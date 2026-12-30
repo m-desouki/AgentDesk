@@ -58,6 +58,11 @@
 //                     - in the coordinator session, a line of the last message gives a task a state word (done, merged, passed, running,
 //                       or the Arabic ones) that the record shows to be false (lib/state-claims.js; each once, any doubt is silence,
 //                       TASK-539). Off with "coordinatorReminders": false.
+//                     - (TASK-664) a click this session picked (or one picked with no session named, in the coordinator session) whose
+//                       work ended: every task of it Done or merged on main after the click (tasks labelled decision-N or named on the
+//                       card, or the task it was on); or no task does its work 30 minutes after the click. Asks to close each with a
+//                       message; closes nothing. Each click at most twice per state (lib/pending-clicks.js pickedWaits). Off with
+//                       "coordinatorReminders": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth (and fewer than 10) of its prose letters, with code, ids,
 //                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
@@ -126,10 +131,10 @@ const { deadPageNote } = require('../monitor/lib/page-health');
 const { compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf, offLanguage, offLanguageText } = require('../monitor/lib/reply-language');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
-const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
+const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
 const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
 const { idleStopOf, idleStopText, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
-const { askStopFacts, readOrMissing, isPlanReached, tasksAtWork, placesLine } = require('../monitor/lib/places-line');
+const { askStopFacts, readOrMissing, isPlanReached, modelLimitNote, tasksAtWork, placesLine } = require('../monitor/lib/places-line');
 const { isRootOf } = require('../monitor/lib/checkouts');
 const { snapshotOf, falseClaims, claimsText } = require('../monitor/lib/state-claims');
 
@@ -262,6 +267,34 @@ const resultAsk = (config, sessionId, event, mayAsk) => {
   return asked.length ? resultText(asked) : '';
 };
 
+// Clicks this session picked whose work ended, or that no task does after 30 minutes (lib/pending-clicks.js, TASK-664): named so the
+// coordinator closes each with a message. Each click at most MAX_PICKED_ASKS times in each of the two states, whatever the session.
+// Closes nothing. Off with "coordinatorReminders": false, and not in a quiet turn.
+const MAX_PICKED_ASKS = 2;
+const takePickedNudges = (config, waits) => {
+  if (!waits.length) return [];
+  const given = [];
+  updateJson(nudgesFile(config), (nudges) => {
+    const nowMs = Date.now();
+    nudges.picked = nudges.picked && typeof nudges.picked === 'object' ? nudges.picked : {};
+    for (const [key, record] of Object.entries(nudges.picked)) if (nowMs - Date.parse((record && record.at) || 0) > KEEP_NUDGES_MS) delete nudges.picked[key];
+    for (const wait of waits) {
+      const key = `${wait.request.id}:${wait.state}`;
+      const count = Number((nudges.picked[key] || {}).count) || 0;
+      if (count >= MAX_PICKED_ASKS) continue;
+      nudges.picked[key] = { count: count + 1, at: new Date(nowMs).toISOString() };
+      given.push(wait);
+    }
+  }, {}, { onCorrupt: 'reset' });
+  return given;
+};
+const pickedAsk = (config, event, turn) => {
+  if (!config.coordinatorReminders.enabled || turn.quiet) return '';
+  const waits = pickedWaits(config, event.session_id || 'session', { isCoordinator: isCoordinatorSession(config, event) });
+  const given = takePickedNudges(config, waits);
+  return given.length ? pickedText(given) : '';
+};
+
 // Work ready at the end of a turn (lib/idle-stop.js, TASK-549, TASK-633): the server's list «Ready now» as fields, from this project's
 // monitor only. Whatever cannot be read (no server, another project's, an old server, a broken file) never blocks.
 // The same situation (the same items, waits and cycles) is refused at most MAX_IDLE_REFUSALS times a session; another one starts afresh.
@@ -299,7 +332,7 @@ const idleAsk = async (config, event, ownerPending) => {
     agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows), onIt: tasksAtWork(rows), autoGate: Boolean(config.autoGate && config.autoGate.enabled),
   });
   if (!result || !takeIdleNudge(config, event.session_id || 'session', idleKeyOf(result))) return '';
-  return idleStopText(result, cliCommand);
+  return [idleStopText(result, cliCommand), modelLimitNote(config.stateDir)].filter(Boolean).join('\n');
 };
 
 // The current turn of a session, in its record: { at: when its prompt came, quiet: only /agentdesk:status or stop }. The prompt opens it.
@@ -459,8 +492,6 @@ const onUserPromptSubmit = async (config, event) => {
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
-  // the push guard's ledger (TASK-532): this prompt replaces the one before, whoever sent it
-  try { require('../monitor/lib/push-guard').notePrompt(event); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
   const parts = isCoordinatorSession(config, event) ? [roleWithLanguage(config)] : [];
   if (!guardOn(config)) return;
@@ -469,10 +500,14 @@ const onUserPromptSubmit = async (config, event) => {
   try { if (parts.length && config.coordinatorReminders.enabled && !taskNotifications(event.prompt).size) { snapshot = snapshotOf(config); if (snapshot) parts.push(snapshot); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Free places, with every prompt of the coordinator, a hand-back's too. The credit's places are left out when the record above gives them.
   try { if (parts.length && config.coordinatorReminders.enabled && !NO_WATCHER_NEEDED.test(command)) { const places = await placesLine(config, { isCreditSaid: /places free/.test(snapshot) }); if (places) parts.push(places); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
-  const pending = pendingRequests(config);
-  if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
-  const watcher = watcherStatus(config.stateDir);
-  if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && await monitorExpected(config) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
+  // Its own failure must not take the reminders with it.
+  try { const pending = pendingRequests(config); if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length)); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  let watcher = null;
+  // Its own failure must not take the reminders with it.
+  try {
+    watcher = watcherStatus(config.stateDir);
+    if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && await monitorExpected(config) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
+  } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
@@ -480,14 +515,14 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders with it.
   try { const stop = creditStopNote(config, sessionId); if (stop) parts.push(stop); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
-  try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  try { const changes = watcher ? await creditChangesNote(config, sessionId, watcher) : ''; if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = await tellReady(config.stateDir, config.port); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)}`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
     // Its own failure must not take the reminders below with it.
     try { if (isCoordinatorSession(config, event) && agentResultIn(event.prompt)) parts.push(HANDBACK_REMINDER); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
-    const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
-    if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
+    // Its own failure must not take the reminders above with it.
+    try { const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) }); if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors)); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
     // Its own failure must not take the reminders above with it.
     try { parts.push(...statusTexts(config, event.session_id || 'session')); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   }
@@ -509,10 +544,13 @@ const onStop = async (config, event) => {
   dropAskedOf(config, event);
   // Its own failure must not take the reminders below with it.
   try { noteTurnEnd(config, { beganAt: turn.at, model: event.model }); } catch (error) { logFailure(config, 'Stop', error); }
-  settleGoneJobs(config, event);
+  // Its own failure must not take the marks and reminders below with it.
+  try { settleGoneJobs(config, event); } catch (error) { logFailure(config, 'Stop', error); }
   // Its own failure must not take the marks below with it.
   try { adoptListed(config, event); } catch (error) { logFailure(config, 'Stop', error); }
-  for (const monitor of [config, ...othersOf(config, event)]) { noteRunningAgents(monitor, event); noteMissingAgents(monitor, event); }
+  for (const monitor of [config, ...othersOf(config, event)]) {
+    try { noteRunningAgents(monitor, event); noteMissingAgents(monitor, event); } catch (error) { logFailure(monitor, 'Stop', error); }
+  }
   const mayBlock = guardOn(config) && !event.stop_hook_active;
   let undelivered = '';
   // Its own failure must not take the reminders below with it.
@@ -521,50 +559,59 @@ const onStop = async (config, event) => {
   let wrongLanguage = '';
   // Its own failure must not take the reminders below with it.
   try { if (!turn.quiet) wrongLanguage = languageAsk(config, event); } catch (error) { logFailure(config, 'Stop', error); }
-  const watcher = watcherStatus(config.stateDir);
-  const fresh = leftToWatcher(watcher, Date.now());
-  const pending = pendingRequests(config).filter((row) => !fresh(row));
-  const watcherWanted = watcherMissing(watcher) && !turn.quiet && await serverListening(config.port);
-  const { questions: found, asks, lastText } = turnFacts(event, turn);
+  // A step that fails is logged and leaves its default: what the other steps found is still said.
+  const step_ = (read, fallback) => { try { return read(); } catch (error) { logFailure(config, 'Stop', error); return fallback; } };
+  const watcher = step_(() => watcherStatus(config.stateDir), null);
+  const pending = step_(() => { const fresh = leftToWatcher(watcher, Date.now()); return pendingRequests(config).filter((row) => !fresh(row)); }, []);
+  let watcherWanted = false;
+  try { watcherWanted = Boolean(watcher) && watcherMissing(watcher) && !turn.quiet && await serverListening(config.port); } catch (error) { logFailure(config, 'Stop', error); }
+  const { questions: found, asks, lastText } = step_(() => turnFacts(event, turn), { questions: [], asks: [], lastText: '' });
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
   const about = { message: lastText, sinceMs: Date.parse(turn.at || '') || 0 };
   // A card made in this turn covers a line only when it is the one new card and the message leaves one thing with the owner;
   // otherwise the card must cover the line itself: a card about Y does not silence a question about X.
-  const rawStep = config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : '';
-  const notOwn = othersCards(config, sessionId);
-  const newIds = newCardIds(dirs, about.sinceMs);
-  const turnCards = cardsOf(dirs, about.sinceMs);
+  const rawStep = step_(() => (config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : ''), '');
+  const notOwn = step_(() => othersCards(config, sessionId), []);
+  const readIds = step_(() => newCardIds(dirs, about.sinceMs), null);
+  const readCards = step_(() => cardsOf(dirs, about.sinceMs), null);
+  const cardsUnknown = readIds === null || readCards === null; // then no card is called missing
+  const newIds = readIds || [];
+  const turnCards = readCards || [];
   const newCards = turnCards.filter((card) => newIds.includes(card.id));
-  const own = standingCards(newCards, notOwn, [...found.map((question) => question.text), rawStep, ...asks.map((ask) => ask.text)].join('\n'));
-  const questions = withoutReworded(found, own.length === 1 ? own[0] : null);
-  const lone = own.length === 1 && thingCount(questions.map((question) => question.line), rawStep, config.ownerSteps.enabled ? asks.map((ask) => ask.text) : []) === 1;
+  const own = step_(() => standingCards(newCards, notOwn, [...found.map((question) => question.text), rawStep, ...asks.map((ask) => ask.text)].join('\n')), []);
+  const questions = step_(() => withoutReworded(found, own.length === 1 ? own[0] : null), found);
+  const lone = step_(() => own.length === 1 && thingCount(questions.map((question) => question.line), rawStep, config.ownerSteps.enabled ? asks.map((ask) => ask.text) : []) === 1, false);
   const covers = (line) => lone || cardCovers(dirs, line, about);
-  const unanswered = questions.filter((question) => !covers(question.text)).map((question) => question.line);
+  const unanswered = step_(() => questions.filter((question) => !covers(question.text)).map((question) => question.line), []);
   const stepLine = unanswered.length ? '' : rawStep;
-  const step = stepLine && !covers(stepLine) ? stepLine : '';
+  const step = step_(() => (stepLine && !covers(stepLine) ? stepLine : ''), '');
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], claims: [], later: '', missing: '' };
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && isCoordinatorSession(config, event)) wanted.claims = falseClaims(config, lastText, { background: runningTasks(event) }); } catch (error) { logFailure(config, 'Stop', error); }
   // Its own failure must not take the reminders below with it.
-  try { wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText, sinceMs: about.sinceMs }); } catch (error) { logFailure(config, 'Stop', error); }
-  if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
-  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
+  try { if (!cardsUnknown) wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText, sinceMs: about.sinceMs }); } catch (error) { logFailure(config, 'Stop', error); }
+  if (config.ownerSteps.enabled) wanted.later = step_(() => unrecordedWorkOf(lastText), '');
+  if (config.ownerSteps.enabled) wanted.asks = step_(() => asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn })), []);
   let stale = '';
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
+  let openPicked = '';
+  // Its own failure must not take the reminders below with it.
+  try { openPicked = pickedAsk(config, event, turn); } catch (error) { logFailure(config, 'Stop', error); }
   let idle = '';
   // Its own failure must not take the reminders below with it. A question, a step or an offer to the owner, or a card made in this turn, ends it rightly.
   try {
     const ownerPending = found.length > 0 || asks.length > 0 || Boolean(rawStep) || newCards.length > 0 || wanted.requests.length > 0 || Boolean(wanted.missing);
     if (config.coordinatorReminders.enabled && !turn.quiet && isCoordinatorSession(config, event)) idle = await idleAsk(config, event, ownerPending);
   } catch (error) { logFailure(config, 'Stop', error); }
-  if (!idle && !stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.claims.length && !wanted.later && !wanted.missing) return;
-  const given = takeNudges(config, event.session_id || 'session', wanted);
+  if (!idle && !stale && !openPicked && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.claims.length && !wanted.later && !wanted.missing) return;
+  // nothing to take back from the counts when they cannot be written: these wait for the next turn, the rest below is still said
+  const given = step_(() => takeNudges(config, event.session_id || 'session', wanted), { requests: [], watcher: false, questions: [], step: false, asks: [], claims: [], later: false, missing: false });
   const reasons = [];
   if (given.requests.length) {
     const fresh = pending.filter((row) => given.requests.includes(row.id));
-    reasons.push(pendingText(await describePending(config, fresh), fresh.length));
+    try { reasons.push(pendingText(await describePending(config, fresh), fresh.length)); } catch (error) { logFailure(config, 'Stop', error); }
   }
   if (given.watcher) reasons.push(watcherText(watcher));
   reasons.push(...given.questions.map(questionText));
@@ -574,6 +621,7 @@ const onStop = async (config, event) => {
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
   if (given.missing) reasons.push(mattersText(...wanted.missing.split(':').slice(0, 2).map(Number)));
   if (stale) reasons.push(stale);
+  if (openPicked) reasons.push(openPicked);
   if (undelivered) reasons.push(undelivered);
   if (idle) reasons.push(idle);
   // The rewrite in the monitor's language takes the place of "do not repeat": it is the one thing to write again.
@@ -657,6 +705,10 @@ const main = async () => {
     const handler = HANDLERS[eventName];
     // Only the main session, except PostToolUse: a gate or deploy a subagent starts in the background needs its job row too.
     if (!handler || (event.agent_id && eventName !== 'PostToolUse')) return;
+    // the push guard's ledger (TASK-532): this prompt replaces the one before, whoever sent it. First, and apart from the config and the
+    // steps of the handler, so that nothing that fails there leaves an older go-ahead standing (TASK-642).
+    let ledgerFailure = null;
+    if (eventName === 'UserPromptSubmit') { try { require('../monitor/lib/push-guard').notePromptWhereGuarded(event); } catch (error) { ledgerFailure = error; } }
     try { config = loadConfigIfPresent(whereOf(event)); }
     catch (error) {
       if (!isBrokenConfig(error)) throw error;
@@ -666,6 +718,7 @@ const main = async () => {
       return;
     }
     if (!config) return; // not a monitored project
+    if (ledgerFailure) logFailure(config, eventName, ledgerFailure);
     await handler(config, event);
   } catch (error) { logFailure(config, eventName, error); }
 };

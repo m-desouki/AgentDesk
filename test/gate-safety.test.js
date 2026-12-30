@@ -164,6 +164,30 @@ test('waitForLoad: busy() decides when given (the load guard holds a gate whatev
   assert.deepEqual([result.waited, result.waitedMs], [true, 2000]);
 });
 
+// TASK-672 (audit P4-F21): a limit on the load wait ended the load guard's hold too, and a limit of 0 did not wait for it at all.
+test('waitForLoad: the limit does not end a wait that canGiveUp() refuses to give up, a limit of 0 included', () => {
+  let held = 5; // the guard holds for five polls, far past the 1 s limit
+  const result = safety.waitForLoad({ max: 10, waitMs: 1000, pollMs: 1000, load: () => 1, busy: () => held-- > 0, canGiveUp: () => false, ...clock() });
+  assert.deepEqual([result.waited, result.gaveUp, result.waitedMs], [true, false, 4000]);
+  let holds = 3;
+  const zero = safety.waitForLoad({ max: 10, waitMs: 0, pollMs: 1000, load: () => 1, busy: () => holds-- > 0, canGiveUp: () => false, ...clock() });
+  assert.deepEqual([zero.waited, zero.gaveUp, zero.waitedMs], [true, false, 2000]);
+  const free = safety.waitForLoad({ max: 10, waitMs: 1000, pollMs: 1000, load: () => 25, canGiveUp: () => true, ...clock() });
+  assert.equal(free.gaveUp, true, 'a wait for the load alone still ends at its limit');
+});
+
+// TASK-672 (audit P4-F22): a machine sleep counted as time waited: the limit ran out, the 30-minute card came at once.
+test('waitForLoad: a turn that took far longer than the poll (a sleep) counts as one poll, for the limit, onStill and busy()', () => {
+  let t = 0;
+  let turn = 0;
+  const sleep = (ms) => { turn += 1; t += turn === 2 ? 40 * 60000 : ms; }; // the second poll: the lid is closed for 40 minutes
+  const waited = [];
+  const loads = [25, 25, 25, 25, 5];
+  const result = safety.waitForLoad({ max: 10, waitMs: 10 * 60000, pollMs: 30000, remindMs: 600000, load: () => loads.shift(), busy: (load, ms) => { waited.push(ms); return load > 10; }, now: () => t, sleep });
+  assert.deepEqual([result.gaveUp, result.waitedMs], [false, 4 * 30000], 'four polls of awake time');
+  assert.deepEqual(waited, [0, 0, 30000, 60000, 90000, 120000]);
+});
+
 // --- verify.js, end to end ---
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1' };
 const flagProject = () => {
@@ -245,9 +269,14 @@ test('while the load guard holds the project a TASK gate waits, a MAIN gate does
   const hold = (project) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() })); };
   const task = make();
   hold(task);
+  // the guard file goes stale (30 s) about 3 s from now: the hold ends then. The 1 s limit of the load wait does not end it (TASK-672, P4-F21)
+  fs.writeFileSync(path.join(task.stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() - 27000).toISOString() }));
+  const began = Date.now();
   const held = runScript(task, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0', VERIFY_LOAD_WAIT_S: '1', VERIFY_LOAD_POLL_S: '0.2' } });
   assert.equal(held.status, 0, held.stderr + held.stdout);
   assert.match(held.stdout, /TASK-7: waiting, the monitor holds new gates while the load is in danger/);
+  assert.ok(Date.now() - began >= 2500, 'held until the guard let go, past the 1 s limit');
+  assert.doesNotMatch(held.stdout, /ran anyway/);
   const main = make();
   hold(main);
   const free = runScript(main, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0', VERIFY_LOAD_WAIT_S: '30' } });
@@ -348,6 +377,24 @@ test('ensureNodeModules: a worktree without node_modules gets a relative link to
   assert.equal(fs.readlinkSync(path.join(worktree, 'node_modules')), path.join('..', '..', 'app', 'node_modules'));
   assert.ok(fs.existsSync(path.join(worktree, 'node_modules', 'x')));
   assert.deepEqual(ensureNodeModules({ target: worktree, mainRepo: main }), { ok: true, line: '' }, 'second run: nothing to do');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// TASK-644 (A4-13): a merge that changes a dependency passed against the old modules and was recorded as a pass of that commit
+test('ensureNodeModules for a merge: a package-lock.json that differs (or is on one side only) links nothing and stops the gate', () => {
+  const { root, main, worktree } = nodeModulesFixture();
+  fs.writeFileSync(path.join(main, 'package-lock.json'), '{"v":1}\n');
+  fs.writeFileSync(path.join(worktree, 'package-lock.json'), '{"v":2}\n');
+  const refused = ensureNodeModules({ target: worktree, mainRepo: main, merge: true });
+  assert.equal(refused.ok, false);
+  assert.match(refused.line, /package-lock\.json differs from the one in .*app/);
+  assert.equal(fs.existsSync(path.join(worktree, 'node_modules')), false, 'nothing linked');
+  assert.equal(ensureNodeModules({ target: worktree, mainRepo: main }).ok, true, 'a task gate still links, with a note');
+  fs.rmSync(path.join(worktree, 'node_modules'));
+  fs.rmSync(path.join(main, 'package-lock.json'));
+  assert.equal(ensureNodeModules({ target: worktree, mainRepo: main, merge: true }).ok, false, 'a lock file the main checkout does not have');
+  fs.writeFileSync(path.join(main, 'package-lock.json'), '{"v":2}\n');
+  assert.equal(ensureNodeModules({ target: worktree, mainRepo: main, merge: true }).ok, true, 'the same lock file: linked');
   fs.rmSync(root, { recursive: true, force: true });
 });
 

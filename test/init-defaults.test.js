@@ -9,9 +9,20 @@ const { CLI_FILE, tmpDir, projectEnv, quietPort, git } = require('./helpers');
 const { writeBinding } = require('../plugin/monitor/lib/session-binding');
 
 const psWorks = spawnSync('ps', ['-p', String(process.pid)]).status === 0;
+// What a test undoes when it ends, the last made first: what runs in a folder is ended before the folder is removed (t.after runs
+// in the order it was given, the other way round, and stops at the first step that throws).
+const undone = new WeakMap();
+const atEnd = (t, step) => {
+  if (!undone.has(t)) {
+    const steps = [];
+    undone.set(t, steps);
+    t.after(async () => { for (const next of steps.reverse()) await next(); });
+  }
+  undone.get(t).push(step);
+};
 const folder = (t, ...names) => {
   const top = tmpDir('init-defaults-');
-  t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+  atEnd(t, () => fs.rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const dir = path.join(top, ...names);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -24,7 +35,7 @@ const config = (root) => JSON.parse(fs.readFileSync(path.join(root, '.claude', '
 const listen = async (t, port) => {
   const server = net.createServer();
   await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  atEnd(t, () => server.close());
 };
 
 test('init with no values takes the folder name and a free port from 6400, and says both', (t) => {
@@ -74,7 +85,7 @@ test('a chosen port is none that a neighbour or a bound monitor names, or that a
 
   const elsewhere = folder(t, 'c');
   writeBinding('session-of-the-test', { file: path.join(first, '.claude', 'monitor.json'), root: first, name: 'a' });
-  t.after(() => fs.rmSync(path.join(process.env.AGENTDESK_HOME, 'sessions', 'session-of-the-test.json'), { force: true }));
+  atEnd(t, () => fs.rmSync(path.join(process.env.AGENTDESK_HOME, 'sessions', 'session-of-the-test.json'), { force: true }));
   assert.equal(init(elsewhere).status, 0);
   assert.notEqual(config(elsewhere).port, free, 'a monitor this account knows keeps its port too');
 
@@ -141,13 +152,29 @@ test('an entry whose project is gone or changed its port holds nothing', (t) => 
   assert.equal(next.status, 0, `that project names another port now: ${next.stderr}`);
 });
 
+const isRunning = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+const ended = async (pid) => { for (let i = 0; i < 200 && isRunning(pid); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+// The pids `start` recorded for what it left running. `stop` does not wait for the janitor to be gone, and both write into the folder.
+const startedPids = (root) => ['server', 'janitor'].flatMap((service) => {
+  try { return [JSON.parse(fs.readFileSync(path.join(root, '.monitor', 'state', 'run', `${service}.json`), 'utf8')).pid]; } catch (e) { if (e.code !== 'ENOENT') throw e; return []; }
+});
+// Runs the CLI in a project; what `start` leaves running is stopped, and waited for, when the test ends.
+const monitor = (t, root) => {
+  const run = (verb) => spawnSync(process.execPath, [CLI_FILE, verb], { cwd: root, env: projectEnv({ root }), encoding: 'utf8' });
+  atEnd(t, async () => {
+    const pids = startedPids(root);
+    run('stop');
+    for (const pid of pids) await ended(pid);
+  });
+  return run;
+};
+
 test('start lists the port of a project the list does not know', { skip: !psWorks && 'ps is blocked here (sandbox)' }, (t) => {
   const root = folder(t, 'older');
   assert.equal(init(root, String(ownPort())).status, 0);
   fs.rmSync(portsFile(), { force: true });
   fs.rmSync(`${portsFile()}.prev`, { force: true });
-  const run = (verb) => spawnSync(process.execPath, [CLI_FILE, verb], { cwd: root, env: projectEnv({ root }), encoding: 'utf8' });
-  t.after(() => run('stop'));
+  const run = monitor(t, root);
   const out = run('start');
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(entryOf(root), [config(root).port]);
@@ -162,11 +189,12 @@ test('a list that is a link, writable by others, broken or too large is not used
   const spoil = [
     [/it is a link/, () => { fs.writeFileSync(elsewhere, good); fs.symlinkSync(elsewhere, portsFile()); }],
     [/other users can write it/, () => { fs.writeFileSync(portsFile(), good); fs.chmodSync(portsFile(), 0o622); }],
-    [/it is not valid JSON/, () => fs.writeFileSync(portsFile(), good.replace('}', ',}'), { mode: 0o600 })],
+    // The corruption is intended: a trailing comma before the last brace makes the JSON invalid.
+    [/it is not valid JSON/, () => fs.writeFileSync(portsFile(), good.replace(/\}\s*$/, ',}'), { mode: 0o600 })],
     [/it is not a JSON object/, () => fs.writeFileSync(portsFile(), '[]', { mode: 0o600 })],
     [/it is too large/, () => fs.writeFileSync(portsFile(), good.padEnd(1024 * 1024 + 1), { mode: 0o600 })],
   ];
-  t.after(() => fs.rmSync(portsFile(), { force: true }));
+  atEnd(t, () => fs.rmSync(portsFile(), { force: true }));
   for (const [why, make] of spoil) {
     fs.rmSync(portsFile(), { force: true });
     make();
@@ -185,8 +213,7 @@ test('start leaves a port to the other project whose config names it, and says s
   const other = folder(t, 'wants');
   assert.equal(init(other, String(ownPort())).status, 0);
   fs.writeFileSync(path.join(other, '.claude', 'monitor.json'), JSON.stringify({ ...config(other), port, janitor: { enabled: false } }));
-  const run = (verb) => spawnSync(process.execPath, [CLI_FILE, verb], { cwd: other, env: projectEnv({ root: other }), encoding: 'utf8' });
-  t.after(() => run('stop'));
+  const run = monitor(t, other);
   const out = run('start');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, new RegExp(`^port list: port ${port} stays listed for the project in .*keeps`, 'm'));
@@ -202,7 +229,8 @@ test('two projects that ended with one port: the second start says whose it is',
   assert.equal(init(second, 'second', String(ownPort())).status, 0);
   fs.writeFileSync(path.join(second, '.claude', 'monitor.json'), JSON.stringify({ ...config(second), port: Number(port) }));
   const server = spawn(process.execPath, [CLI_FILE, 'serve'], { cwd: first, env: projectEnv({ root: first }), stdio: 'ignore' });
-  t.after(() => server.kill('SIGTERM'));
+  const exited = new Promise((resolve) => server.once('exit', resolve));
+  atEnd(t, () => { server.kill('SIGTERM'); return exited; });
   const answers = async () => { try { return (await fetch(`http://127.0.0.1:${port}/api/whoami`)).ok; } catch { return false; } };
   for (let i = 0; i < 100 && !(await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   const out = spawnSync(process.execPath, [CLI_FILE, 'start'], { cwd: second, env: projectEnv({ root: second }), encoding: 'utf8' });

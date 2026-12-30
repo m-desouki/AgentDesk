@@ -40,13 +40,16 @@ const declaresDependencies = (dir) => {
 };
 const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
 const sameFile = (a, b) => { try { return readPlainFile(a) === readPlainFile(b); } catch { return true; } };
+// For a merge: a lock file on one side only is a difference too; one that cannot be read is not known to be the same.
+const textOrNone = (file) => { try { return readPlainFile(file); } catch (error) { return error.code === 'ENOENT' ? null : undefined; } };
+const lockDiffers = (a, b) => { const left = textOrNone(a), right = textOrNone(b); return left === undefined || right === undefined || left !== right; };
 
 // The link is a symlink, and a `node_modules/` ignore line matches folders only: git listed it as `?? node_modules`, so every gate in a
 // linked worktree was "dirty" (no cache, "+ uncommitted changes") and the janitor never removed the merged worktree (0.2.41).
 // `/node_modules` in the shared info/exclude covers the link in every worktree; it is added once, never twice.
 const excludeLink = (target) => {
   try {
-    const git = (...args) => String(execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+    const git = (...args) => String(execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })).trim();
     // only a checkout's own top folder: a target inside another repo must not write that repo's exclude file
     if (realOf(git('rev-parse', '--show-toplevel')) !== realOf(target)) return;
     const file = path.resolve(target, git('rev-parse', '--git-path', 'info/exclude'));
@@ -58,7 +61,9 @@ const excludeLink = (target) => {
 };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
-const ensureNodeModules = ({ target, mainRepo }) => {
+// merge: the gate of `merge` (TASK-644, audit A4-13). It tests a commit for the ledger, so modules of another package-lock.json would
+// make its pass a pass of other code: with a lock file that differs from the main checkout's, nothing is linked and the gate does not run.
+const ensureNodeModules = ({ target, mainRepo, merge = false }) => {
   if (!declaresDependencies(target)) return { ok: true, line: '' };
   const link = path.join(target, 'node_modules');
   if (fs.existsSync(link)) { if (isLink(link)) excludeLink(target); return { ok: true, line: '' }; }
@@ -66,6 +71,9 @@ const ensureNodeModules = ({ target, mainRepo }) => {
   try { fs.lstatSync(link); dangling = true; } catch { /* nothing there */ }
   if (dangling) return { ok: false, line: `node_modules in ${shownPath(target)} is a broken link: remove it and run npm ci there, or link it to ${shownPath(path.join(mainRepo, 'node_modules'))}` };
   const mainModules = path.join(mainRepo, 'node_modules');
+  if (merge && realOf(target) !== realOf(mainRepo) && lockDiffers(path.join(target, 'package-lock.json'), path.join(mainRepo, 'package-lock.json'))) {
+    return { ok: false, line: `its package-lock.json differs from the one in ${shownPath(mainRepo)}, so that checkout's node_modules would test other modules than the merge has: a merge that changes dependencies is not gated with linked modules (merge it by hand after a gate in a worktree where npm ci ran)` };
+  }
   if (realOf(target) === realOf(mainRepo) || !fs.existsSync(mainModules)) {
     return { ok: false, line: `${shownPath(target)} has no node_modules${realOf(target) === realOf(mainRepo) ? '' : ` and ${shownPath(mainRepo)} has none to link`}: run npm ci in ${shownPath(target)}` };
   }

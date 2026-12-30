@@ -16,8 +16,15 @@ const endOf = (run) => run.updatedAt || run.lastActivity || '';
 const startOf = (run) => ms(run.startedAt) || ms(endOf(run));
 const movesTask = (run) => Boolean(run) && !run.sideOf && ['executor', 'reviewer'].includes(run.role) && !isJob({ kind: run.kind, id: run.id || run.name });
 
-// The runs that move the task, the latest first.
-const stageRuns = (runs) => (runs || []).filter(movesTask).sort((a, b) => startOf(b) - startOf(a) || ms(endOf(b)) - ms(endOf(a)));
+// A finished build that only merged main into a reviewed branch (TASK-653): the auto gate checked it with git and wrote the time on its
+// row (lib/auto-gate.js keepReviews). It built nothing new, so the review before it still says where the task stands. A run that was
+// started again or resumed since is a build like any other. The page's workers carry `true`, worked out by the server.
+const onlyMergedMain = (run) => run.status === 'done' && (run.mainMergeOnly === true
+  || (ms(run.mainMergeOnly) > 0 && ms(run.mainMergeOnly) >= Math.max(ms(run.startedAt), ms(run.resumedAt))));
+
+// Every build and review of the task, the latest first; stageRuns: those that move it.
+const buildsAndReviews = (runs) => (runs || []).filter(movesTask).sort((a, b) => startOf(b) - startOf(a) || ms(endOf(b)) - ms(endOf(a)));
+const stageRuns = (runs) => buildsAndReviews(runs).filter((run) => !onlyMergedMain(run));
 
 // The build was reviewed and an executor ran again after that review. A review older than every build looked at something else (a
 // plan, a mockup), so it does not count. sorted: stageRuns(), the finished executor first.
@@ -60,4 +67,4 @@ const stageFromRuns = (runs) => {
   return { run, step, state: run.status === 'failed' ? 'fail' : 'wait', since: endOf(run), rereview: done && own === 0 && isFixAfterReview(sorted), fix };
 };
 
-module.exports = { movesTask, stageRuns, stageFromRuns, saidWaitOf };
+module.exports = { movesTask, onlyMergedMain, buildsAndReviews, stageRuns, stageFromRuns, saidWaitOf };

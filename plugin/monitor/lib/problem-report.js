@@ -39,7 +39,7 @@ const fullNameOfUser = () => {
   if (systemFullName !== null) return systemFullName;
   systemFullName = '';
   try {
-    if (process.platform === 'darwin') systemFullName = execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (process.platform === 'darwin') systemFullName = execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
     else if (process.platform === 'linux') {
       const uid = String(os.userInfo().uid);
       const entry = fs.readFileSync('/etc/passwd', 'utf8').split('\n').map((line) => line.split(':')).find((fields) => fields[2] === uid);

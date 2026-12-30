@@ -9,6 +9,8 @@
 // The state machine takes its tools as arguments, so the tests drive it without a backlog, a server or a clock.
 const fs = require('fs');
 const path = require('path');
+const { startMs, startOf: platformStartOf, sameStart, START_FORMAT } = require('./platform');
+const { pidAlive } = require('./pid-alive');
 
 const CARD_AFTER_MS = 30 * 60 * 1000;
 
@@ -92,7 +94,8 @@ const answerFrom = (requestsFile, id, labels, ask) => {
   return optionOf(copy, labels);
 };
 
-// The cards of gates that wait now: <state>/run/load-cards/<ID>.json = { card, task, pid, start }.
+// The cards of gates that wait now: <state>/run/load-cards/<ID>.json = { card, task, pid, start, startFormat }. start is the gate's start time
+// as lib/platform reads it (startFormat: in C and UTC); a file of an older version has no startFormat and holds the gate's local time.
 const cardsDir = (stateDir) => path.join(stateDir, 'run', 'load-cards');
 const GATE_ID = /^(?:MAIN|TASK-\d+(?:\.\d+)*)$/;
 const cardFile = (stateDir, task) => path.join(cardsDir(stateDir), `${task}.json`);
@@ -100,7 +103,7 @@ const rememberCard = (stateDir, entry) => {
   if (!GATE_ID.test(entry.task)) return;
   fs.mkdirSync(cardsDir(stateDir), { recursive: true });
   const file = cardFile(stateDir, entry.task);
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(entry));
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...entry, ...(entry.start && { startFormat: START_FORMAT }) }));
   fs.renameSync(`${file}.tmp`, file);
 };
 const forgetCard = (stateDir, task) => { try { fs.rmSync(cardFile(stateDir, task), { force: true }); } catch { /* gone */ } };
@@ -111,6 +114,14 @@ const forgetCard = (stateDir, task) => { try { fs.rmSync(cardFile(stateDir, task
 // earlier than the minute the gate started. Anything else is never closed: only the file goes.
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const titlePattern = (template, task) => new RegExp(`^${template.split(/(\{\w+\})/).map((part) => (part === '{id}' ? literal(task) : /^\{\w+\}$/.test(part) ? '.+' : literal(part))).join('')}$`);
+// Is the gate that left a card still the process of this number? format: how `start` was written (sameStart). A card file without a start time
+// proves no gate. Where the two cannot be told apart (another language, `ps` gives no answer) it runs: an open card is not closed on a guess.
+const gateRuns = (pid, start, format = '', { startOf = platformStartOf } = {}) => pidAlive(pid) && Boolean(start) && sameStart(start, startOf(pid), format) !== false;
+
+// How the remembered start time of this gate was written (its file is still there while it is swept): '' for an older version's.
+const formatOf = (stateDir, task, gateStart) => {
+  try { const entry = JSON.parse(fs.readFileSync(cardFile(stateDir, task), 'utf8')); return entry.start === gateStart ? String(entry.startFormat || '') : ''; } catch { return ''; }
+};
 const isLoadCard = ({ backlogDir, stateDir, card, task, gateStart, translate, language }) => {
   const decisions = require('./decisions');
   const name = decisions.decisionFile(backlogDir, card);
@@ -127,12 +138,12 @@ const isLoadCard = ({ backlogDir, stateDir, card, task, gateStart, translate, la
   const labels = (details && Array.isArray(details.options) ? details.options : []).map((option) => String(option?.label || ''));
   if (labels.length !== 2 || labels[0] !== translate(language, 'lcard.start') || labels[1] !== translate(language, 'lcard.wait')) return false;
   const made = require('./backlog-time').timeOf(fieldOf(front, 'date'));
-  const started = Date.parse(String(gateStart || ''));
+  const started = startMs(gateStart, formatOf(stateDir, task, gateStart));
   return Number.isFinite(made) && Number.isFinite(started) && made >= Math.floor(started / 60000) * 60000;
 };
 
 // Cards whose gate is gone (killed while it waited): closed as superseded, with a feed line, once the decision proves it is that gate's
-// load card (isLoadCard: proven(card, task, start)); otherwise only the file goes. alive(pid, start) says whether that process still runs;
+// load card (isLoadCard: proven(card, task, start)); otherwise only the file goes. alive(pid, start, startFormat) says whether that process still runs;
 // only: one gate id (the next run of that gate), or every card (the server).
 const sweepOrphans = ({ stateDir, alive, supersede, proven = () => false, feed = () => {}, translate = (_language, key) => key, language = 'en', only = '' }) => {
   let names = [];
@@ -144,7 +155,7 @@ const sweepOrphans = ({ stateDir, alive, supersede, proven = () => false, feed =
     let entry = null;
     try { entry = JSON.parse(fs.readFileSync(path.join(cardsDir(stateDir), name), 'utf8')); } catch { entry = null; }
     const card = entry && /^decision-\d+$/.test(String(entry.card)) ? entry.card : '';
-    if (card && entry.task === task && Number.isInteger(entry.pid) && entry.pid > 1 && alive(entry.pid, entry.start)) continue;
+    if (card && entry.task === task && Number.isInteger(entry.pid) && entry.pid > 1 && alive(entry.pid, entry.start, entry.startFormat)) continue;
     let real = false;
     try { real = Boolean(card) && proven(card, task, entry.start); } catch { real = false; }
     if (real) {
@@ -162,7 +173,7 @@ const askIssuedSync = (port) => (ids) => {
   const { spawnSync } = require('child_process');
   if (!Number.isInteger(Number(port)) || !ids.every((id) => /^[0-9a-f]{8,32}$/.test(id))) return { unreachable: 'no port or a bad id' };
   const script = `require(${JSON.stringify(path.join(__dirname, 'issued-check.js'))}).askIssued(${Number(port)}, ${JSON.stringify(ids)}).then((a) => process.stdout.write(JSON.stringify(a.known ? { known: [...a.known], requests: a.requests } : a)))`;
-  const run = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 5000 });
+  const run = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 5000, windowsHide: true });
   try { const answer = JSON.parse(run.stdout); return answer.known ? { known: new Set(answer.known), requests: answer.requests } : { unreachable: answer.unreachable || 'no answer' }; }
   catch { return { unreachable: 'no answer' }; }
 };
@@ -184,12 +195,12 @@ const systemCard = ({ config, task, translate, minutesText }) => {
         task: 'none',
         startsNothing: true,
       };
-      const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'card.js'), 'decision', JSON.stringify(card)], { env, encoding: 'utf8', timeout: 60000 });
+      const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'card.js'), 'decision', JSON.stringify(card)], { env, encoding: 'utf8', timeout: 60000, windowsHide: true });
       return (/decision-\d+/.exec(String(run.stdout || '')) || [])[0] || '';
     },
     answer: (id) => answerFrom(path.join(config.stateDir, 'requests.jsonl'), id, labels, askIssuedSync(config.port)),
-    supersede: (id) => { spawnSync('backlog', ['decision', 'edit', id, '-s', 'superseded'], { cwd: config.repo, encoding: 'utf8', timeout: 60000, stdio: 'ignore' }); },
+    supersede: (id) => { spawnSync('backlog', ['decision', 'edit', id, '-s', 'superseded'], { cwd: config.repo, encoding: 'utf8', timeout: 60000, stdio: 'ignore', windowsHide: true }); },
   };
 };
 
-module.exports = { isLoadCard, titlePattern, createLoadCard, answerFrom, optionOf, systemCard, sweepOrphans, rememberCard, forgetCard, cardFile, askIssuedSync, CARD_AFTER_MS };
+module.exports = { isLoadCard, titlePattern, createLoadCard, answerFrom, optionOf, systemCard, sweepOrphans, rememberCard, forgetCard, gateRuns, cardFile, askIssuedSync, CARD_AFTER_MS };

@@ -37,6 +37,16 @@ const keepWords = (command) => command.replace(QUOTED, (found, heredoc, single, 
 });
 const ungap = (text) => text.replaceAll(GAP, ' ');
 
+// $(git branch --show-current) and $(git rev-parse --abbrev-ref HEAD) with nothing but redirections before their ")" name the current
+// branch: read as HEAD here, while the redirections are still in the text (argumentsOf cuts a word at its first one, and what follows a
+// `;` or `||` inside the substitution would go with it)
+const OWN_NAME = /\$\([\s\0]*git[\s\0]+(?:-C[\s\0]+[^\s\0;&|()<>`$]+[\s\0]+)?(?:branch[\s\0]+--show-current|rev-parse[\s\0]+--abbrev-ref[\s\0]+HEAD)(?:[\s\0]+(?:\d|&)?>>?[\s\0]*(?:&[\d-]|[^\s\0;&|()<>`$]+))*[\s\0]*\)/g;
+
+// A `…` substitution becomes `$_BT$(…)`: the reader of the git commands splits at a backtick, and a push or update-ref target written
+// with one would be lost. As a $ name it is refused like any other only the shell knows, and the commands in it are still read.
+const markBackticks = (command, substitutions) => substitutions(command).filter(({ at }) => command[at] === '`').reverse()
+  .reduce((text, { at, body }) => `${text.slice(0, at)}$_BT$(${body})${text.slice(at + body.length + 2)}`, command);
+
 // The words git gets: without redirections and the brackets that close a group.
 const argumentsOf = (words) => {
   const found = [];
@@ -52,7 +62,7 @@ const argumentsOf = (words) => {
 const plainWords = (words, withValue = []) => words.filter((word, at) => !word.startsWith('-') && !withValue.includes(words[at - 1]));
 
 const currentBranch = (dir) => {
-  try { return execFileSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+  try { return execFileSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); }
   catch { return ''; } // no branch checked out, or not a git folder
 };
 
@@ -63,7 +73,7 @@ const protectedBranches = (dir) => {
   const file = require('../monitor/lib/config').findConfigFile(dir);
   if (!file) return null;
   let raw;
-  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return DEFAULT_BRANCHES; } // unreadable: the default
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return DEFAULT_BRANCHES; } // unreadable: the default
   if (!raw || typeof raw !== 'object') return DEFAULT_BRANCHES;
   try { return require('../monitor/lib/branch-name').protectedBranchesIn(raw); } catch { return { invalid: true }; }
 };
@@ -74,18 +84,16 @@ const MAY_CHANGE = new Set(['push', 'merge', 'pull', 'rebase', 'update-ref']);
 
 // The protected branch that a push would write, or ''.
 const UNKNOWN = Symbol('a target only the shell knows');
-const pushed = (args, branches, current, command) => {
+const pushed = (args, branches, current) => {
   if (args.some((word) => ['--all', '--branches', '--mirror'].includes(word))) return branches[0] || '';
   const refs = plainWords(args, ['-o', '--push-option', '--repo', '--receive-pack', '--exec']).slice(args.some((word) => /^--repo(?:=|$)/.test(word)) ? 0 : 1);
   if (!refs.length) return !args.includes('--tags') && branches.includes(current) ? current : '';
   for (const ref of refs) {
     const target = shortName(ref.slice(ref.lastIndexOf(':') + 1));
     if (/^\+?:$/.test(ref)) return branches[0] || ''; // every branch both sides have
-    // HEAD, @ and $(git branch --show-current) or $(git rev-parse --abbrev-ref HEAD) stand for the current branch; another name only the
-    // shell knows could be any branch
-    const ownName = target.startsWith('$(') && /--show-current|--abbrev-ref/.test(command);
-    if (target.includes('$') && !ownName) return UNKNOWN;
-    const name = target === 'HEAD' || target === '@' || ownName ? current : target;
+    // HEAD and @ stand for the current branch (OWN_NAME is read as HEAD before this); a name only the shell knows could be any branch
+    if (/[$`]/.test(target)) return UNKNOWN;
+    const name = target === 'HEAD' || target === '@' ? current : target;
     const hit = branches.find((branch) => branch === name || (name.includes('*') && branch.startsWith(name.split('*')[0])));
     if (hit) return hit;
   }
@@ -103,7 +111,7 @@ const resetMoves = (args, dir) => {
 const changed = ({ subcommand, args, dir, command }, branches, current) => {
   const onCurrent = branches.includes(current) ? current : '';
   const named = (word) => (word && branches.includes(shortName(word)) ? shortName(word) : '');
-  if (subcommand === 'push') return pushed(args, branches, current, command);
+  if (subcommand === 'push') return pushed(args, branches, current);
   if (subcommand === 'reset') return onCurrent && resetMoves(args, dir) ? onCurrent : '';
   if (subcommand === 'merge') return args.some((word) => ENDS_ONLY.has(word)) ? '' : onCurrent;
   if (subcommand === 'pull') return plainWords(args).slice(1).some((ref) => !named(ref)) ? onCurrent : ''; // another branch merged in
@@ -115,8 +123,10 @@ const changed = ({ subcommand, args, dir, command }, branches, current) => {
   }
   if (subcommand === 'update-ref') {
     if (args.includes('--stdin')) return branches.find((branch) => command.includes(`refs/heads/${branch}`)) || '';
-    const [ref] = plainWords(args, ['-m']);
-    return ref === 'HEAD' ? onCurrent : named(ref);
+    const [ref = ''] = plainWords(args, ['-m']);
+    // a ref only the shell knows, unless it is said to be no branch (refs/tags/$v and the like)
+    if (/[$`]/.test(ref) && !/^refs\/(?!heads\/)[\w-]+\//.test(ref)) return UNKNOWN;
+    return shortName(ref) === 'HEAD' ? onCurrent : named(ref);
   }
   return '';
 };
@@ -137,10 +147,15 @@ const configsHooksPath = (args) => {
 // GIT_CONFIG_KEY_n=core.hooksPath or GIT_CONFIG_PARAMETERS naming it, in git's environment: in front of git, or exported earlier
 const envSetsHooksPath = (env) => [...env].some(([name, value]) => (/^GIT_CONFIG_KEY_\d+$/.test(name) && HOOKS_PATH.test(value))
   || (name === 'GIT_CONFIG_PARAMETERS' && /core\.hookspath/i.test(value)));
+// The options of commit and merge whose value is the next word: that word is a text, not an option (`-m "-n flag removed"`)
+const TAKES_VALUE = /^(?:-[aeqsvnpio]*[mFCct]|--(?:message|file|author|date|reuse-message|reedit-message|fixup|squash|template|trailer|cleanup))$/;
+const withoutValues = (words) => words.filter((word, at) => !TAKES_VALUE.test(words[at - 1] || ''));
 const skipsHooks = ({ subcommand, args, gitOptions, env }) => {
   if (setsHooksPath(gitOptions) || envSetsHooksPath(env) || (subcommand === 'config' && configsHooksPath(args))) return true;
-  const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
-  return options.includes('--no-verify') || (subcommand === 'commit' && options.some((word) => /^-[aeqsv]*n/.test(word))); // commit -n is the same
+  const before = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+  const options = ['commit', 'merge'].includes(subcommand) ? withoutValues(before) : before;
+  // git takes any unique start of a long option: --no-verif, --no-v (a shorter one git refuses itself) (TASK-642)
+  return options.some((word) => word.length >= '--no-v'.length && '--no-verify'.startsWith(word)) || (subcommand === 'commit' && options.some((word) => /^-[aeqsv]*n/.test(word))); // commit -n is the same
 };
 
 // The branch after `git checkout x` or `git switch x`, for the commands behind it in the same chain.
@@ -155,7 +170,8 @@ const branchAfter = ({ subcommand, args, dir }, branches, current) => {
 // Why this command is refused, or ''.
 const refusal = (command, cwd) => {
   const branchOf = new Map();
-  for (const call of require('../monitor/lib/checkout-guard').gitCalls(keepWords(command), cwd)) {
+  const { gitCalls, substitutions } = require('../monitor/lib/checkout-guard');
+  for (const call of gitCalls(markBackticks(keepWords(command).replace(OWN_NAME, 'HEAD'), substitutions), cwd)) {
     const dir = ungap(call.dir);
     // a folder that is not there (yet), as after `cd "$DIR"`: the project is that of the session
     const branches = protectedBranches(fs.existsSync(dir) ? dir : cwd);
@@ -170,7 +186,7 @@ const refusal = (command, cwd) => {
     // `cd "$D"`: the shell's folder is not known here, nor its branch
     if (!branchOf.has(dir)) branchOf.set(dir, /[$`]/.test(dir) ? '' : currentBranch(dir));
     const branch = changed(git, branches, branchOf.get(dir));
-    if (branch === UNKNOWN) return `Refused by the AgentDesk branch guard: \`git push\` to a branch only the shell knows (a $ name) could write a protected branch; name the branch in the command. For a protected one, use agentdesk merge TASK-n.`;
+    if (branch === UNKNOWN) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` on a branch only the shell knows (a $ or backtick name) could write a protected branch; name the branch in the command. For a protected one, use agentdesk merge TASK-n.`;
     if (branch) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` would change the protected branch ${branch}. ${instead}`;
     branchOf.set(dir, branchAfter(git, branches, branchOf.get(dir)));
   }

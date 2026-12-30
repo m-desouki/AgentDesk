@@ -59,6 +59,15 @@ for (const language of ['ar', 'en']) {
     const models = await run("[...document.querySelectorAll('#icon-legend > .il-models:last-child > [data-model]')].map((el) => { const dot = el.querySelector('.mdot'); return [el.dataset.model, el.textContent, dot.className, getComputedStyle(dot).width, getComputedStyle(dot).maskImage.startsWith('url'), el.lastElementChild.getBoundingClientRect().width > 1]; })");
     assert.deepEqual(models, ['fable', 'opus', 'sonnet', 'haiku'].map((m) => [m, m[0].toUpperCase() + m.slice(1), `mdot m-${m}`, '14px', true, true]), 'the cloud of the model column, each with its name');
     assert.equal(await run("getComputedStyle(document.querySelector('#icon-legend > .il-models'), '::before').width"), '1px', 'the divider belongs to the clouds, so it never ends a line alone');
+    await size(1440, 900); // one row: where the group stands can be told
+    // the order on the screen: Fable to Haiku from left to right, each cloud left of its name; in Arabic the group stands at the strip's far left
+    const at = await run("(() => { const x = (el) => el.getBoundingClientRect().left, k = document.getElementById('icon-legend'), g = k.querySelector('.il-models'), m = [...g.querySelectorAll('[data-model]')]; return { lefts: m.map(x), clouds: m.every((el) => x(el.querySelector('.mdot')) < x(el.lastElementChild)), strip: x(k), group: x(g), end: g.getBoundingClientRect().right, signs: [...k.querySelectorAll(':scope > [data-legend]')].map(x) }; })()");
+    assert.deepEqual(at.lefts, [...at.lefts].sort((a, b) => a - b), 'Fable, Opus, Sonnet, Haiku from left to right');
+    assert.ok(at.clouds, 'each cloud left of its name');
+    if (language === 'ar') {
+      assert.ok(at.group - at.strip < 1, `at the far left of the strip, ${at.group - at.strip}px from it`);
+      assert.ok(at.signs.every((left) => left >= at.end), 'every sign to the right of the group');
+    } else assert.ok(at.signs.every((left) => left < at.group), 'in English the group still closes the row');
     assert.equal(await run("document.querySelectorAll('#now-sec > .ph > :not(#icon-legend) .mdot, #model-legend').length"), 0, 'no model colours in the heading line');
     // the dash of the model column says for itself what the key once said
     const none = i18n.translate(language, 'model.none');

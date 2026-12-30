@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { tmpDir } = require('./helpers');
-const { selectTests, PROJECT_POINTERS } = require('../scripts/test');
+const { selectTests, PROJECT_POINTERS, parseShard, shardFiles, readDurations, testsEnv } = require('../scripts/test');
 
 const SKIPS = JSON.parse(fs.readFileSync(path.join(__dirname, 'windows-skips.json'), 'utf8'));
 const FILES = fs.readdirSync(__dirname).filter((name) => name.endsWith('.test.js'));
@@ -166,4 +166,114 @@ test('a gate\'s full run says in its log which parallelism it took; a run of nam
   const gate = { AGENTDESK_GATE_RUN: 'MAIN' };
   assert.match(runScriptAs(t, 'linux', [], gate).stdout, /^test concurrency: (full \(no other test run or gate seen\)|half the cores: .+)$/m);
   assert.doesNotMatch(runScriptAs(t, 'linux', ['test/passes.test.js'], gate).stdout, /^test concurrency:/m);
+});
+
+// TASK-651: the remote gate runs the suite in shards, AGENTDESK_TEST_SHARD=<i>/<n>, one container each.
+test('a shard is <i>/<n> with i from 1 to n and n at most 64', () => {
+  assert.deepEqual(parseShard('2/6'), { index: 2, total: 6 });
+  assert.deepEqual(parseShard('64/64'), { index: 64, total: 64 });
+  for (const bad of ['0/6', '7/6', '1/65', '1/0', '1/6 ', '-1/6', '1/6/2', 'a/b', '', undefined, '1.5/6']) assert.equal(parseShard(bad), null, String(bad));
+});
+
+test('the shards hold every file exactly once, the longest first each into the part with the least time, the same parts every time', () => {
+  const files = ['a.test.js', 'b.test.js', 'c.test.js', 'd.test.js', 'e.test.js', 'new.test.js'];
+  const durations = { 'a.test.js': 300, 'b.test.js': 200, 'c.test.js': 150, 'd.test.js': 100, 'e.test.js': 50, 'gone.test.js': 999 };
+  const parts = (total) => Array.from({ length: total }, (_, at) => shardFiles(files, durations, { index: at + 1, total }));
+  // a 300 -> 1; b 200 -> 2; c 150 -> 3; new weighs the median, 150 -> 3; d 100 -> 2; e 50: all at 300, the lowest number wins -> 1
+  assert.deepEqual(parts(3), [['a.test.js', 'e.test.js'], ['b.test.js', 'd.test.js'], ['c.test.js', 'new.test.js']]);
+  for (const total of [1, 2, 3, 4, 6, 9]) {
+    const all = parts(total).flat();
+    assert.deepEqual(all.toSorted(), files, `${total} parts: every file once`);
+    assert.deepEqual(parts(total), parts(total), 'the same parts every time');
+  }
+  assert.deepEqual(parts(9).filter((part) => part.length === 0).length, 3, 'more parts than files leaves some empty');
+  assert.deepEqual(shardFiles(files, {}, { index: 1, total: 2 }), ['a.test.js', 'c.test.js', 'e.test.js'], 'no times: every file weighs the same');
+  assert.deepEqual(shardFiles(['x.test.js'], { 'x.test.js': 'slow' }, { index: 1, total: 1 }), ['x.test.js'], 'a time that is no number is no time');
+});
+
+test('the suite\'s durations name test files that exist, in whole seconds', () => {
+  const durations = readDurations();
+  assert.ok(Object.keys(durations).length > FILES.length / 2, 'most files have a time');
+  assert.deepEqual(Object.keys(durations).filter((file) => !FILES.includes(file)), [], 'rerun node scripts/test-durations.js <log> for the files that are gone');
+  assert.deepEqual(Object.entries(durations).filter(([, seconds]) => !Number.isInteger(seconds) || seconds < 1), []);
+});
+
+test('AGENTDESK_TEST_SHARD runs one part of the suite and names its files; with a named file or a bad value nothing runs', (t) => {
+  const first = runScriptAs(t, 'linux', [], { AGENTDESK_TEST_SHARD: '1/2' });
+  const second = runScriptAs(t, 'linux', [], { AGENTDESK_TEST_SHARD: '2/2' });
+  assert.match(first.stdout, /^test shard 1\/2: 1 of 2 files: test\/fails\.test\.js$/m);
+  assert.match(second.stdout, /^test shard 2\/2: 1 of 2 files: test\/passes\.test\.js$/m);
+  assert.deepEqual([first.status, first.ran], [1, ['fails']]);
+  assert.deepEqual([second.status, second.ran], [0, [CONFIG_LINE, 'second']], 'the tests do not get AGENTDESK_TEST_SHARD');
+  const empty = runScriptAs(t, 'linux', [], { AGENTDESK_TEST_SHARD: '3/3' });
+  assert.equal(empty.status, 1, 'a part with no file is no pass');
+  assert.match(empty.stderr, /no test files to run/);
+  const named = runScriptAs(t, 'linux', ['test/passes.test.js'], { AGENTDESK_TEST_SHARD: '1/2' });
+  assert.deepEqual([named.status, named.ran], [1, []]);
+  assert.match(named.stderr, /AGENTDESK_TEST_SHARD cuts the whole suite: name no file with it/);
+  const bad = runScriptAs(t, 'linux', [], { AGENTDESK_TEST_SHARD: '3/2' });
+  assert.deepEqual([bad.status, bad.ran], [1, []]);
+  assert.match(bad.stderr, /AGENTDESK_TEST_SHARD is "3\/2", not <i>\/<n>/);
+  assert.equal(testsEnv({ AGENTDESK_TEST_SHARD: '1/2', KEEP: 'x' }).AGENTDESK_TEST_SHARD, undefined);
+  assert.equal(testsEnv({ AGENTDESK_TEST_SHARD: '1/2', KEEP: 'x' }).KEEP, 'x');
+});
+
+test('test-durations: each top-level test\'s time goes to the one file whose text makes its name; a nested test is its parent\'s', () => {
+  const { topLevelTests, fileTimes, meanTimes, literals } = require('../scripts/test-durations');
+  const tap = ['TAP version 13', '# Subtest: the gate\'s one', '    ok 1 - inner', '    ---', '    duration_ms: 5', '    ...', 'ok 1 - the gate\'s one', '  ---', '  duration_ms: 1500.5', '  ...',
+    'ok 2 - two', '  ---', '  duration_ms: 2500', '  ...', 'not ok 3 - three \\# x', '  ---', '  duration_ms: 1000', '  ...', 'ok 4 - shared # SKIP no', '  ---', '  duration_ms: 3', '  ...'].join('\n');
+  const tests = topLevelTests(tap);
+  assert.deepEqual(tests, [{ name: 'the gate\'s one', ms: 1500.5 }, { name: 'two', ms: 2500 }, { name: 'three # x', ms: 1000 }, { name: 'shared', ms: 3 }]);
+  assert.deepEqual(literals("it's"), ["'it\\'s'", '"it\'s"', '`it\'s`']);
+  const sources = { 'a.test.js': "test('the gate\\'s one', () => {}); test('shared', () => {});", 'b.test.js': 'test("two", () => {}); test(`three # x`, () => {}); test(\'shared\', () => {});' };
+  assert.deepEqual(fileTimes(sources, tests), { 'a.test.js': 1.5005, 'b.test.js': 3.5 }, 'a name in two files counts for neither');
+  assert.deepEqual(meanTimes([{ 'b.test.js': 3.5, 'a.test.js': 0.2 }, { 'b.test.js': 6.5 }]), { 'a.test.js': 1, 'b.test.js': 5 });
+});
+
+// TASK-672 (audit P8-3): the limit was a deadline on the day's clock, so a closed lid used it up.
+test('the run\'s time limit counts awake time: a long gap counts as one short step, a clock set back as nothing', () => {
+  const { runClock } = require('../scripts/test');
+  let at = 1000;
+  const used = runClock({ now: () => at, maxStepMs: 5000 });
+  at += 1000; assert.equal(used(), 1000);
+  at += 40 * 60 * 1000; assert.equal(used(), 6000, 'forty minutes asleep count as five seconds');
+  at -= 60 * 60 * 1000; assert.equal(used(), 6000, 'a clock set back adds nothing');
+  at += 1000; assert.equal(used(), 7000);
+});
+
+// TASK-672 (audit P8-15): at the limit only the runner got SIGTERM and SIGKILL; a test file that ignores SIGTERM, and what it started,
+// stayed. Its pid is written to a file; after the run it must be gone.
+test('at the time limit the whole tree of the tests ends, not the runner alone', { skip: process.platform === 'win32' && 'no ps', timeout: 60000 }, (t) => {
+  try { require('child_process').execFileSync('ps', ['-axo', 'pid=,ppid='], { stdio: 'ignore' }); } catch { t.skip('ps is not allowed here'); return; }
+  const root = tmpDir('test-script-tree-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['scripts', 'test']) fs.mkdirSync(path.join(root, dir));
+  fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'test.js'), path.join(root, 'scripts', 'test.js'));
+  fs.writeFileSync(path.join(root, 'test', 'windows-skips.json'), '{}');
+  const pidFile = path.join(root, 'kid.pid');
+  fs.writeFileSync(path.join(root, 'test', 'hangs.test.js'), `
+    const { spawn } = require('child_process');
+    process.on('SIGTERM', () => {});
+    require('node:test')('hangs', () => new Promise(() => {
+      const kid = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+      require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(kid.pid));
+      setInterval(() => {}, 1000);
+    }));`);
+  const env = { ...process.env, AGENTDESK_TEST_LOCK: 'off', AGENTDESK_TEST_TIMEOUT_S: '2' };
+  delete env.NODE_TEST_CONTEXT;
+  const out = spawnSync(process.execPath, [path.join(root, 'scripts', 'test.js'), 'test/hangs.test.js'], { cwd: root, env, encoding: 'utf8', timeout: 45000 });
+  assert.match(out.stderr, /stopped after 2s/);
+  const kid = Number(fs.readFileSync(pidFile, 'utf8'));
+  let alive = true;
+  for (let i = 0; i < 20 && alive; i += 1) {
+    try { process.kill(kid, 0); spawnSync('sleep', ['0.1']); } catch { alive = false; }
+  }
+  if (alive) { try { process.kill(kid, 'SIGKILL'); } catch { /* gone */ } }
+  assert.equal(alive, false, 'the process a test file started does not outlive the run');
+});
+
+// TASK-676 (audit P8-5): guards starts `node --test` itself, so it must strip the project pointers as `npm test` does
+test('`npm run guards` gives its tests the same environment as `npm test`', () => {
+  const guards = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'guards.js'), 'utf8');
+  assert.match(guards, /env: testsEnv\(\), windowsHide: true/);
 });

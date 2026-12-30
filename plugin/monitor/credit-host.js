@@ -31,9 +31,10 @@ const { format } = require('util');
 const { loadConfig } = require('./lib/config');
 const { createCreditService } = require('./lib/credit-service');
 const spend = require('./lib/credit-spend');
-const { FORMAT, takeHostFile, lookAfter } = require('./lib/credit-host-file');
+const { FORMAT, takeHostFile, lookAfter, markNow, sinceMark } = require('./lib/credit-host-file');
 const { openWire, isForHost, MAX_TO_HOST } = require('./lib/credit-wire');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
+const { sameStart } = require('./lib/platform');
 const { appendStateText, readStateJson } = require('./lib/state-file');
 const { aboutThisInstall } = require('./lib/problem-report');
 const { stampErrors } = require('./lib/server-errors');
@@ -116,14 +117,15 @@ const main = () => {
     if (call !== 'state') return credit.handle(call, body, { hasCookie: true }); // the server has looked for it: lib/credit-wire.js
     try { return [200, await credit.state()]; } catch (e) { console.error('credit: the state could not be read', (e && e.code) || 'error'); return [500, { error: 'internal error' }]; }
   };
-  const hear = (message) => {
+  // from: the connection the question came on. A late answer must not reach the next server, which counts its ids from 1 too.
+  const hear = (message, from) => {
     if (message.end) { end('asked to'); return; }
     if (message.look) { credit.look(); return; }
-    answer(message).then(([status, value]) => { showView(); say({ reply: message.id, status, value }); });
+    answer(message).then(([status, value]) => { showView(); if (peer === from) from.say({ reply: message.id, status, value }); });
   };
   const meet = (stream) => {
     told = '';
-    const wire = openWire(stream, { isGood: isForHost, maxLine: MAX_TO_HOST, onMessage: hear, onGone: (why) => {
+    const wire = openWire(stream, { isGood: isForHost, maxLine: MAX_TO_HOST, onMessage: (message) => hear(message, wire), onGone: (why) => {
       peer = null;
       if (why !== 'closed') { end('a message that is none'); return; }
       if (!announced || sinceAnnounced() > PLANNED_MS) { end('the monitor is gone'); return; }
@@ -160,15 +162,17 @@ const main = () => {
     if (!Number.isInteger(known?.pid) || !pidAlive(known.pid)) return false;
     if (performance.now() - atDoor.askedAt < SERVER_ASK_MS || !known.procStart) return true;
     const start = inspectPids([known.pid]).get(known.pid)?.start;
-    if (start && start !== known.procStart) return false;
+    if (sameStart(known.procStart, start, known.startFormat) === false) return false; // a record of an older version is read by sameStart
     atDoor.askedAt = performance.now();
     return true;
   };
-  let saidAt = performance.now();
+  let said = markNow(); // by both clocks: after a sleep the file is as old as the sleep was long, and a server that looks then finds no host
   const look = () => {
     if (!record.check()) return; // it ends
     if (!held.isMine()) { end('its file is not its own any more'); return; }
-    if (performance.now() - saidAt > STILL_HERE_MS) { saidAt = performance.now(); held.stillHere(); }
+    // no run could get the key from it any more (lib/credit-service.js isRunnable); the next yes starts a new host
+    if (!fs.existsSync(process.execPath) && !credit.beside().running.length) { end('the Node.js it was started with is gone, as after an update of it; turn the work on again'); return; }
+    if (sinceMark(said) > STILL_HERE_MS) { said = markNow(); held.stillHere(); }
     if (announced && isLate()) { if (peer) announced = null; else { end('no monitor came back'); return; } }
     if (atDoor && performance.now() - atDoor.since > SERVER_GRACE_MS) {
       if (isServerThere()) atDoor.misses = 0;

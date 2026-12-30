@@ -1,11 +1,7 @@
 // The "Today" card: counts since local midnight, from the records only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const { todaySummary, startOfLocalDay, deployRecords } = require('../plugin/monitor/lib/today');
-const i18n = require('../plugin/monitor/i18n');
 
 const now = new Date(2026, 10, 19, 15, 30, 0).getTime(); // local time: the day boundary is the machine's own midnight
 const HOUR = 3600 * 1000;
@@ -36,21 +32,8 @@ test('today: deploy.json is the last deploy and its history, newest first', () =
   assert.deepEqual(deployRecords(null), []);
 });
 
-test('today card: four numbers from the dictionary (cost and deployed tasks live in the strip and the Deploys panel), in both languages', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
-  const begin = html.indexOf('/* today-card:begin */'); const end = html.indexOf('/* today-card:end */');
-  const todayCardHtml = vm.runInNewContext(`${html.slice(begin, end)}; todayCardHtml`);
-  const text = (language) => (key, vars) => i18n.translate(language, key, vars);
-  const today = { agents: 7, gatesPassed: 4, gatesFailed: 1, decisionsClosed: 2, deploys: 1, deployedTasks: ['TASK-40', 'TASK-39'], costUsd: 10.8, costPartial: false };
-  const english = todayCardHtml(today, text('en'));
-  // Each cell is an icon and the number; the label is the tooltip and a hidden text for screen readers.
-  for (const piece of ['</svg>4</b><span class="sr">Gates passed</span>', '</svg>1</b><span class="sr">Gates failed</span>', '</svg>2</b><span class="sr">Decisions closed</span>', '</svg>7</b><span class="sr">Agents run</span>']) assert.ok(english.includes(piece), piece);
-  assert.equal(english.includes('Tasks deployed') || english.includes('Est. cost'), false, 'said once elsewhere on the page');
-  assert.match(english, /class="today-cell bad" title="Gates failed"><b><svg[^>]*>.*?<\/svg>1<\/b>/);
-  const arabic = todayCardHtml({ ...today, costPartial: true }, text('ar'));
-  assert.equal(/[٠-٩]/.test(arabic), false, 'Western digits');
-  assert.equal(todayCardHtml(null, text('en')), '');
-});
+// The Today card left the page (TASK-670): its numbers are the «Whole project» panel of the Agents tab, test/project-totals.test.js.
+// The server still counts the day: the Deploys panel says what went out today.
 
 test('today: agents exclude job rows, gates failed counts runs, decisions closed come from the server list', () => {
   const agents = {

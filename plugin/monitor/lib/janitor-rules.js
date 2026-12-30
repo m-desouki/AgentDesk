@@ -1,5 +1,6 @@
 // Pure rules for the service janitor. No process, file or network access in here: everything takes plain data,
 // so the tests can feed fake process lists. Exception: this project's own folders are resolved once. monitor/janitor.js does the real inventory and the real kills.
+const fs = require('fs');
 const path = require('path');
 const { realPath } = require('./checkouts');
 const { named, escapeRegExp } = require('./plain-name');
@@ -26,6 +27,7 @@ const YOUNG_SECONDS = 10 * 60; // anything younger is assumed to be in use
 const SIM_MAX_SECONDS = 30 * 60; // simulators/emulators older than this need an agent that mentions them
 const STALE_AGENT_SECONDS = 6 * 3600; // a "working" agent not updated for this long is treated as abandoned (ASK, never kill)
 const { worksOn } = require('./agent-tasks');
+const { sameTask } = require('./task-id');
 const SIM_WORDS = require('./i18n-safe').match.simulator; // the word in either language
 const { CREDIT_WORKTREE_NAME } = require('./credit-folder');
 const WORKTREES_DIR = config.worktreesDir;
@@ -33,8 +35,10 @@ const WORKTREES_DIR = config.worktreesDir;
 const bothForms = (dir) => [...new Set([dir, realPath(dir)])];
 const PROJECT_ROOTS = bothForms(PROJECT_ROOT);
 const MAIN_APPS = bothForms(MAIN_APP);
-const TASK_IN_PATH = new RegExp(`(?:${bothForms(WORKTREES_DIR).map(escapeRegExp).join('|')})/(TASK-\\d+(?:\\.\\d+)*)(?:/|$)`);
-const TASK_IN_ARGS = /\b(TASK-\d+(?:\.\d+)*)\b/;
+// worktrees/task-12 and `gate task-12` name TASK-12 as well (the branches are lowercase; verify.js takes either case)
+const TASK_IN_PATH = new RegExp(`(?:${bothForms(WORKTREES_DIR).map(escapeRegExp).join('|')})/(TASK-\\d+(?:\\.\\d+)*)(?:/|$)`, 'i');
+const TASK_IN_ARGS = /\b(TASK-\d+(?:\.\d+)*)\b/i;
+const isGateFor = (gateTasks, task) => gateTasks.some((gate) => sameTask(gate, task));
 
 const parseEtime = (text) => ageSeconds(text) || 0; // not known: young, never closed for its age
 
@@ -47,6 +51,9 @@ const parsePs = (text) => text.split('\n').map((line) => {
 const CHROME_DRIVER_MAX_SECONDS = 30 * 60; // a task-less headless Chrome whose driver process is still alive is kept this long
 // Broad on purpose: used only to PROTECT (a gate, its whole tree and its ancestors). A false match protects too much, never too little.
 const GATE_MENTION = /(?:monitor\/|\s)verify(?:\.next)?\.js(?:\s|$)/;
+// A `merge` (cli/agentdesk.js merge, or lib/merge-guarded.js itself): the macOS lane of the remote gate runs under it with no verify.js
+// above, in a temporary worktree and with no task id (TASK-644, audit A4-12). Its tree is a running gate's too.
+const MERGE_MENTION = /(?:agentdesk(?:\.js)?["']?\s+merge\s|lib\/merge-guarded\.js(?:\s|$))/;
 
 const SHELL = /^(?:ba|z|da)?sh$/;
 const NODE_VALUE_OPTS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
@@ -122,9 +129,9 @@ const classify = (proc) => {
 
 const taskOf = (proc) => {
   const fromCwd = TASK_IN_PATH.exec(proc.cwd || '');
-  if (fromCwd) return fromCwd[1];
+  if (fromCwd) return fromCwd[1].toUpperCase();
   const fromCmd = TASK_IN_PATH.exec(proc.command) || (proc.kind === 'gate' && TASK_IN_ARGS.exec(proc.command));
-  return fromCmd ? fromCmd[1] : '';
+  return fromCmd ? fromCmd[1].toUpperCase() : '';
 };
 
 // Started inside this project: its own cwd or command line names the project root, or (startedInProject) an ancestor's does.
@@ -225,6 +232,8 @@ const protectedPids = (procs, { ports = {}, selfPid = process.pid } = {}) => {
   const gates = procs.filter((p) => GATE_MENTION.test(p.command)).map((p) => p.pid);
   for (const pid of descendantsOf(gates, procs)) add(pid, 'running gate');
   for (const g of gates) for (const a of ancestorsOf(g, map)) add(a, 'running gate');
+  const merges = procs.filter((p) => MERGE_MENTION.test(p.command)).map((p) => p.pid);
+  for (const pid of descendantsOf(merges, procs)) add(pid, 'running merge');
   for (const p of procs) {
     if (/monitor\/server\.js/.test(p.command) || /\bbacklog\b.*\bbrowser\b/.test(p.command) || /(?:agentdesk|dockstrator)(?:\.js)?["']?\s+(?:serve|start)\b/.test(p.command)) add(p.pid, 'monitor / backlog board');
     if (/(?:hooks\/record-agent|mcp\/server)\.js/.test(p.command)) add(p.pid, 'monitor plugin');
@@ -318,7 +327,7 @@ const decideUnowned = (svc, ctx) => {
   // a test run is kept while whatever started it is alive; a tree whose gate/agent died (npm and sh still above it) is an orphan
   if (svc.kind === 'node-test' && svc.ownerPid) return { action: 'KEEP', why: 'has a live parent' };
   if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
-  if (svc.task && runningGateTasks.includes(svc.task)) return { action: 'KEEP', why: `gate running for ${svc.task}` };
+  if (svc.task && isGateFor(runningGateTasks, svc.task)) return { action: 'KEEP', why: `gate running for ${svc.task}` };
   if (svc.task && active.some((a) => worksOn(a, svc.task))) return { action: 'KEEP', why: `active agent on ${svc.task}` };
 
   // Notes and gates only spare a device here. One that nothing spares is judged below like any other service.
@@ -351,7 +360,7 @@ const plan = ({ procs, cwds, ports, agents, sims = [], gateTasks = [], selfPid, 
   const claimedPids = claims.pids || new Set();
   const claimedUdids = claims.udids || new Set();
   const protectedMap = protectedPids(procs, { ports, selfPid });
-  const gateProcTasks = procs.filter((p) => GATE_MENTION.test(p.command)).map((p) => (TASK_IN_ARGS.exec(p.command) || [])[1]).filter(Boolean);
+  const gateProcTasks = procs.filter((p) => GATE_MENTION.test(p.command)).map((p) => ((TASK_IN_ARGS.exec(p.command) || [])[1] || '').toUpperCase()).filter(Boolean);
   const runningGateTasks = [...new Set([...gateProcTasks, ...gateTasks])];
   // strict here (a real `node …verify.js` process): a wrapper script that only mentions verify.js can be hours old and would spare every leftover
   const mainGates = procs.filter((p) => classify(p) === 'gate' && !TASK_IN_ARGS.test(p.command));
@@ -367,10 +376,21 @@ const PERMANENT_WORKTREES = config.permanentWorktrees; // checkouts that live fo
 const WORKTREE_REMOVE_IDLE_SECONDS = 2 * 3600;
 const WORKTREE_ASK_IDLE_SECONDS = 24 * 3600;
 const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w])/;
+// `git worktree add worktrees/task-620 -b task-620`: the lowercase name the coordinator gives. task-86-7 is TASK-86.7 only when the
+// backlog has that sub-task (taskExists); otherwise it has no task id. Only the whole name: task-620-wake or task-620b say nothing
+// sure about their task (TASK-667).
+const LOWER_TASK_WORKTREE_NAME = /^task-(\d+(?:-\d+)*)$/;
 
 const ENDED_STATUSES = ['done', 'failed', 'stopped'];
 
-const worktreeTask = (name) => (TASK_IN_WORKTREE_NAME.exec(name) || CREDIT_WORKTREE_NAME.exec(name) || [])[1] || '';
+const worktreeTask = (name, taskExists = null) => {
+  const lower = LOWER_TASK_WORKTREE_NAME.exec(name);
+  if (lower) {
+    const id = `TASK-${lower[1].replace(/-/g, '.')}`;
+    return !lower[1].includes('-') || (taskExists && taskExists(id)) ? id : '';
+  }
+  return (TASK_IN_WORKTREE_NAME.exec(name) || CREDIT_WORKTREE_NAME.exec(name) || [])[1] || '';
+};
 
 // Why the run behind a credit worktree keeps it, '' when it does not (also for any other worktree). The run's row in agents.json is
 // `credit-<id>` (lib/credit-claims.js). A working row counts however old it is, and so does a status nobody knows. A row that failed or
@@ -384,41 +404,62 @@ const creditRunKeeps = (name, agents, agentsUnknown) => {
   return 'its run on Console credit has not ended';
 };
 
+// A background job (kind "job": a gate or test run an agent started) ends as `stopped` when it is over: that is no unfinished work.
+const endedJob = (row) => row.kind === 'job' && row.status === 'stopped';
+// An agent row that stopped or failed, where a later row of the same role on the same task ended `done`: the work was started
+// again and finished (TASK-637: an executor stopped after 13 s, the next one finished it). The role is the `role` field, or the
+// first word of the id (exec-, plan-, review-).
+const roleOf = (row) => String(row.role || String(row.id || '').split('-')[0]);
+const finishedLater = (row, rows, task) => {
+  const since = Date.parse(row.updatedAt || row.startedAt || 0) || 0;
+  return rows.some((other) => other !== row && other.status === 'done' && other.kind !== 'job' && roleOf(other) === roleOf(row) && worksOn(other, task)
+    && (Date.parse(other.startedAt || other.updatedAt || 0) || 0) >= since);
+};
+
 // verdict for one worktree: { action: 'REMOVE'|'KEEP'|'ASK'|'PROTECTED', why, task, idleSec }
 // wt = { name, branch ('' when detached), locked, unmergedCount, changedCount (null = git could not tell), lastActivityMs,
 //        ignoredFiles: what keepWorthyIgnored names (git removes ignored files without a word) }
 // REMOVE needs everything at once: merged into main, clean, nothing ignored worth keeping, on a branch, no agent or gate on its
 // TASK, idle for 2h.
 // Anything else is never removed; after 24h idle it becomes ASK so the coordinator can decide.
-const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTasks = [], now = Date.now(), boundWork = '' } = {}) => {
-  const task = worktreeTask(wt.name);
+// taskStatus(id): the status of the task's file, null when the backlog has none (janitor.js); not given, the status is not looked at.
+const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTasks = [], now = Date.now(), boundWork = '', taskStatus = null } = {}) => {
+  const folder = path.basename(String(wt.name)); // a worktree outside worktrees/ is named by its path (janitor.js); the rules read its folder
+  const task = worktreeTask(folder, taskStatus && ((id) => taskStatus(id) !== null));
   const taskAgents = task ? agentRows(agents).filter((a) => worksOn(a, task)) : [];
   const lastAgentMs = Math.max(0, ...taskAgents.map((a) => Date.parse(a.updatedAt || a.startedAt || 0) || 0));
   const idleSec = Math.max(0, Math.floor((now - Math.max(wt.lastActivityMs || 0, lastAgentMs)) / 1000));
   const verdict = (action, why) => ({ action, why, task, idleSec });
-  if (PERMANENT_WORKTREES.includes(wt.name)) return verdict('PROTECTED', 'permanent worktree');
+  if (PERMANENT_WORKTREES.includes(wt.name) || PERMANENT_WORKTREES.includes(folder)) return verdict('PROTECTED', 'permanent worktree');
   if (wt.locked) return verdict('PROTECTED', 'locked with git worktree lock');
-  if (task && runningGateTasks.includes(task)) return verdict('KEEP', `gate running for ${task}`);
+  if (task && isGateFor(runningGateTasks, task)) return verdict('KEEP', `gate running for ${task}`);
   const { active, open } = agentSets(agents, now);
   if (task && active.some((a) => worksOn(a, task))) return verdict('KEEP', `active agent on ${task}`);
-  const runKeeps = creditRunKeeps(wt.name, agents, agentsUnknown);
+  const runKeeps = creditRunKeeps(folder, agents, agentsUnknown);
   if (runKeeps) return verdict('KEEP', runKeeps);
   // (0.2.42) ignoredFiles null: `git status --ignored` failed, so what a removal would delete is not known
   if (wt.unmergedCount === null || wt.changedCount === null || wt.ignoredFiles === null) return verdict('KEEP', 'git could not read its state');
 
+  // what keeps it, for the table (why) and, each in the project's language, for the card (blockers: lib/janitor-reasons.js)
   const blockers = [];
-  if (wt.unmergedCount > 0) blockers.push(`${wt.unmergedCount} commits not in ${named(MAIN_BRANCH)}`);
-  if (wt.changedCount > 0) blockers.push(`${wt.changedCount} uncommitted or untracked files`);
   const ignoredFiles = wt.ignoredFiles || [];
-  if (ignoredFiles.length) blockers.push(`${ignoredFiles.length} ignored files would be lost (${ignoredFiles.slice(0, 3).map((file) => listedPath(file)).join(', ')}${ignoredFiles.length > 3 ? ', …' : ''})`);
-  if (!wt.branch) blockers.push('detached HEAD');
-  if (!task) blockers.push('no TASK id in its name');
-  const unfinishedAgent = open.find((a) => task && worksOn(a, task));
-  if (unfinishedAgent) blockers.push(`agent ${named(unfinishedAgent.id)} is ${named(unfinishedAgent.status)}, not done`);
-  if (blockers.length) return verdict(idleSec > WORKTREE_ASK_IDLE_SECONDS ? 'ASK' : 'KEEP', blockers.join('; '));
+  const shownFiles = `${ignoredFiles.slice(0, 3).map((file) => listedPath(file)).join(', ')}${ignoredFiles.length > 3 ? ', …' : ''}`;
+  if (wt.unmergedCount > 0) blockers.push({ kind: 'unmerged', n: wt.unmergedCount, why: `${wt.unmergedCount} commits not in ${named(MAIN_BRANCH)}` });
+  if (wt.changedCount > 0) blockers.push({ kind: 'changed', n: wt.changedCount, why: `${wt.changedCount} uncommitted or untracked files` });
+  if (ignoredFiles.length) blockers.push({ kind: 'ignored', n: ignoredFiles.length, files: shownFiles, why: `${ignoredFiles.length} ignored files would be lost (${shownFiles})` });
+  if (!wt.branch) blockers.push({ kind: 'detached', why: 'detached HEAD' });
+  if (!task) blockers.push({ kind: 'noTask', why: 'no TASK id in its name' });
+  const unfinishedAgent = task && open.find((a) => worksOn(a, task) && !endedJob(a) && !finishedLater(a, agentRows(agents), task));
+  if (unfinishedAgent) blockers.push({ kind: 'agent', id: named(unfinishedAgent.id), status: named(unfinishedAgent.status), why: `agent ${named(unfinishedAgent.id)} is ${named(unfinishedAgent.status)}, not done` });
+  if (blockers.length) return { ...verdict(idleSec > WORKTREE_ASK_IDLE_SECONDS ? 'ASK' : 'KEEP', blockers.map((b) => b.why).join('; ')), blockers };
 
   if (idleSec < WORKTREE_REMOVE_IDLE_SECONDS) return verdict('KEEP', 'merged and clean, active in the last 2h');
   if (boundWork) return verdict('KEEP', boundWork);
+  // merged into main is not finished: a fresh worktree of a task in progress sits exactly on main (TASK-667: task-651, task-666)
+  if (taskStatus) {
+    const status = taskStatus(task);
+    if (!/^done$/i.test(String(status || '').trim())) return verdict('KEEP', `${task} is ${status ? named(status) : 'not in the backlog'}, not Done`);
+  }
   return verdict('REMOVE', `merged into ${named(MAIN_BRANCH)}, clean, no agent or gate, idle 2h+`);
 };
 
@@ -437,10 +478,50 @@ const planWorktrees = (worktrees, ctx) => worktrees.map((wt) => ({ ...wt, ...dec
 
 // The ids of the gates that run now, by checks.json. A gate waiting for the machine lock (phase 'queued') has no startedAt yet, only
 // queuedAt: it counts from there, with the longest machine wait (two levels of the lock and the orphan wait) on top of its run.
-const runningGates = (checks, { now = Date.now(), maxSeconds, machineWaitSeconds = 3600 } = {}) => Object.values(checks || {}).filter((c) => {
+// A queued record that names its gate's process (owner, ownerStartC: verify.js recordQueued) counts only while that very process runs:
+// a gate killed while it waited left its record "running, queued", and its task's worktree was kept for hours (TASK-644, audit A4-11).
+// ownerAlive(pid, start): for tests.
+const runningGates = (checks, { now = Date.now(), maxSeconds, machineWaitSeconds = 3600, ownerAlive = (pid, start) => require('./merge-owner').ownerAlive(pid, start) } = {}) => Object.values(checks || {}).filter((c) => {
   if (!c || c.result !== 'running') return false;
   if (c.startedAt) return (now - Date.parse(c.startedAt)) / 1000 < maxSeconds;
+  if (c.phase === 'queued' && Number.isInteger(c.owner) && c.owner > 1 && !ownerAlive(c.owner, c.ownerStartC || '')) return false;
   return c.phase === 'queued' && (now - Date.parse(c.queuedAt || 0)) / 1000 < maxSeconds + 2 * machineWaitSeconds + 300;
-}).map((c) => c.task);
+}).map((c) => (/^TASK-\d+(?:\.\d+)*$/i.test(String(c.task || '')) ? String(c.task).toUpperCase() : c.task));
 
-module.exports = { runningGates, SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };
+// How long a "running" gate record counts: the gate's own limit and five minutes, at least 35 minutes. No limit (0): as long as a
+// holder of the machine lock is believed (docs/REFERENCE.md).
+const NO_LIMIT_GATE_SECONDS = 4 * 3600;
+const gateMaxSeconds = (timeout) => {
+  const seconds = Number(timeout);
+  if (seconds === 0) return NO_LIMIT_GATE_SECONDS;
+  return Math.max(35 * 60, Number.isFinite(seconds) ? seconds + 5 * 60 : 0);
+};
+const machineWaitSecondsOf = (value) => (Number.isFinite(Number(value || 3600)) ? Number(value || 3600) : 3600);
+
+// A path on a volume that is not mounted right now (macOS /Volumes, Linux /mnt, /media, /run/media, a Windows drive): its worktree is
+// not gone, only out of reach, so nothing about it may be pruned or unlinked. It is out of reach when the folder that holds the
+// volumes is the nearest one there is, or (Linux) what is there is an empty mount point.
+const MOUNT_BASES = new Set(['/', '/Volumes', '/mnt', '/media', '/run', '/run/media']);
+const onMissingVolume = (target, { platform = process.platform, exists = fs.existsSync, list = (dir) => fs.readdirSync(dir) } = {}) => {
+  if (platform === 'win32') { const root = path.win32.parse(path.win32.resolve(target)).root; return /^[a-z]:\\$/i.test(root) && !exists(root); }
+  const full = path.posix.resolve(target);
+  if (!/^\/(?:Volumes|mnt|media|run\/media)\//.test(full)) return false;
+  let near = path.posix.dirname(full);
+  while (near !== '/' && !exists(near)) near = path.posix.dirname(near);
+  if (MOUNT_BASES.has(near)) return !exists(full);
+  if (near.startsWith('/Volumes/') || exists(full)) return false;
+  try { return list(near).length === 0; } catch { return true; }
+};
+
+// `simctl shutdown` that failed, or ran into its limit, leaves the simulator booted: said as a failure, not as closed. run(cmd, args,
+// timeout) -> the output, or null when the command failed.
+const shutdownSim = (udid, run) => {
+  const shut = run('xcrun', ['simctl', 'shutdown', udid], 60000);
+  const listed = run('xcrun', ['simctl', 'list', 'devices', 'booted', '-j']);
+  let booted = null;
+  try { booted = Object.values(JSON.parse(listed).devices).flat().some((d) => d.udid === udid && d.state === 'Booted'); } catch { /* not known */ }
+  if (booted || (booted === null && shut === null)) throw new Error('simctl shutdown did not close it');
+  return 'simctl shutdown';
+};
+
+module.exports = { gateMaxSeconds, machineWaitSecondsOf, onMissingVolume, shutdownSim, runningGates, SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, MERGE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };

@@ -134,7 +134,8 @@ const launchOf = (config, event, rowKey, keyAtStart = false) => {
     description: clip(redact(tagged.description || firstLine(input.prompt)), MAX_NOTE), // masked before it is cut: half a secret is not recognised
     ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
     ...(roleTag.role ? { role: roleTag.role } : {}),
-    ...(sub.creditReason ? { creditReason: redact(sub.creditReason) } : {}),
+    // a weak reason that was let through (the credit could not take the task then) is no bypass: the row shows none
+    ...(sub.creditReason && !sub.isWeak ? { creditReason: redact(sub.creditReason) } : {}),
     // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
     task: taskRefOf(input.description, input.prompt),
     ...(alsoTasks.length ? { alsoTasks } : {}),
@@ -176,8 +177,9 @@ const pastCredit = (config, event, credit) => {
     const text = `${input.description || ''}\n${input.prompt || ''}`;
     const agents = readAgents(config);
     const record = readDependencyRecord(config.backlogDir);
+    const sub = subTagOf(input.description);
     return creditFirstRefusal({
-      credit, agents, isBad: subTagOf(input.description).isBad,
+      credit, agents, isBad: sub.isBad, isWeak: sub.isWeak,
       launch: { role: describeLaunch(launch, launch.agentType).role, tasks: tasksOf(launch), text },
       isBuilt: (id) => hasBuild(config, agents, plainId(id)),
       taskOf: (id) => record.tasks.get(plainId(id)),

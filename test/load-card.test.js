@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createLoadCard, answerFrom, optionOf, sweepOrphans, rememberCard, cardFile, isLoadCard, CARD_AFTER_MS } = require('../plugin/monitor/lib/load-card');
+const { createLoadCard, answerFrom, optionOf, sweepOrphans, rememberCard, cardFile, isLoadCard, gateRuns, CARD_AFTER_MS } = require('../plugin/monitor/lib/load-card');
 const testRuns = require('../plugin/monitor/lib/test-runs');
+const { START_FORMAT } = require('../plugin/monitor/lib/platform');
 const { loadBusy, projectGates } = require('../scripts/test');
 const i18n = require('../plugin/monitor/i18n');
 
@@ -187,4 +188,25 @@ test('a load card is closed only when the decision proves it: this code\'s title
   const closed = [];
   sweepOrphans({ stateDir, alive: () => false, supersede: (id) => closed.push(id), proven: (card, task, gateStart) => isLoadCard({ backlogDir, stateDir, card, task, gateStart, translate: tr, language: 'ar' }) });
   assert.deepEqual(closed, ['decision-50']);
+});
+
+test('the gate of a load card is known by its start time, however that was written (TASK-650)', () => {
+  let now = 'Tue Dec 29 12:27:03 2026';
+  const runs = (start, format) => gateRuns(process.pid, start, format, { startOf: () => now });
+  assert.equal(runs('Tue 29 Dec 14:27:03 2026'), true, 'another zone and word order: the same gate');
+  assert.equal(runs('Tue 29 Dec 14:31:40 2026'), false, 'another process');
+  assert.equal(runs('Tue Dec 29 12:12:03 2026', START_FORMAT), false, 'read here too: the text must be the same');
+  assert.equal(runs(''), false, 'a card file with no start time proves no gate');
+  now = '';
+  assert.equal(runs('Tue Dec 29 12:27:03 2026', START_FORMAT), true, '`ps` gave no answer: the card stays');
+  assert.equal(gateRuns(2 ** 30, 'Tue Dec 29 12:27:03 2026', START_FORMAT), false, 'no such process');
+});
+
+test('the sweep hands the written format of a start time to the check (TASK-650)', (t) => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'load-card-format-'));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  rememberCard(stateDir, { card: 'decision-1', task: 'TASK-1', pid: 4242, start: 'Tue Dec 29 12:27:03 2026' });
+  const seen = [];
+  sweepOrphans({ stateDir, alive: (...args) => { seen.push(args); return true; }, supersede: () => {} });
+  assert.deepEqual(seen, [[4242, 'Tue Dec 29 12:27:03 2026', START_FORMAT]]);
 });

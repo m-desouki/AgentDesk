@@ -32,8 +32,18 @@ const NETWORK_NAMES = ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
 
 const lookAt = (file) => { try { return fs.lstatSync(file); } catch { return null; } };
 const folderIds = (dirs) => new Set(dirs.filter(Boolean).flatMap((dir) => { try { const { dev, ino } = fs.statSync(dir); return [`${dev}:${ino}`]; } catch { return []; } }));
-// Homebrew's folders belong to the group of administrators, who can change everything anyway. On Linux a user often has a group alone.
-const isOwnGroup = (gid) => gid === 0 || (process.platform === 'darwin' ? gid === 80 : gid === process.getuid());
+// Homebrew's folders belong to the group of administrators, who can change everything anyway. On Linux a user often has a group alone:
+// the user's own group, with no member named in /etc/group and nobody else's as their first one.
+const readOr = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const isOwnGroup = (gid, { platform = process.platform, uid = process.getuid(), own = process.getgid(), groups = () => readOr('/etc/group'), users = () => readOr('/etc/passwd') } = {}) => {
+  if (gid === 0) return true;
+  if (platform === 'darwin') return gid === 80;
+  if (gid !== own) return false;
+  const me = users().split('\n').map((line) => line.split(':')).filter((user) => user.length > 3);
+  const myName = me.find((user) => Number(user[2]) === uid)?.[0];
+  const members = groups().split('\n').map((line) => line.split(':')).filter((group) => Number(group[2]) === gid).flatMap((group) => String(group[3] || '').split(',').filter(Boolean));
+  return members.every((name) => name === myName) && !me.some((user) => Number(user[3]) === gid && Number(user[2]) !== uid);
+};
 const isOurs = (stat) => stat.uid === 0 || stat.uid === process.getuid();
 const canOthersWrite = (stat) => Boolean(stat.mode & 0o002) || (Boolean(stat.mode & 0o020) && !isOwnGroup(stat.gid));
 // Others may add files to a folder with the sticky bit (/tmp), but not replace ours.
@@ -78,9 +88,12 @@ const knownFolders = (home) => [path.join(home, '.local', 'bin'), path.join(home
 // Runs a program without a terminal and gives what it printed, or '' when it failed or took too long.
 const outputOf = (file, args, { cwd, env, ms }) => new Promise((resolve) => {
   let out = '';
-  const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+  const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true, windowsHide: true });
   let timer = null;
+  let done = false;
   const end = (text) => {
+    if (done) return; // the exit that follows the kill would signal the group again, after it may be gone
+    done = true;
     clearTimeout(timer);
     if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* nothing is left of it */ } }
     child.stdout.destroy();
@@ -167,4 +180,4 @@ const certificatesEnv = (env = process.env, projects = []) => {
   return certificates ? { NODE_EXTRA_CA_CERTS: certificates } : {};
 };
 
-module.exports = { findClaude, trustedPath, networkEnv, certificatesEnv, isSystemOff };
+module.exports = { isOwnGroup, outputOf, findClaude, trustedPath, networkEnv, certificatesEnv, isSystemOff };

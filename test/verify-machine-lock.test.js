@@ -42,6 +42,7 @@ test('a full gate of another project waits for the machine: one GATE-STEP, a que
   assert.equal(queued.wait.layer, 'machine');
   assert.equal(queued.wait.holder.project, 'proj-x');
   assert.equal(queued.wait.holder.task, 'MAIN');
+  assert.equal(queued.owner, gy.child.pid, 'it names its process, for the janitor (TASK-644)');
   assert.ok(fs.existsSync(path.join(y.stateDir, 'locks', 'id-MAIN.queued')), 'the gates behind it are told it is queued');
   await pause(2500);
   go(x.root);

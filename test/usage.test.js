@@ -560,3 +560,9 @@ test('prices: "pricing" in the config replaces or adds a model, false turns the 
   assert.equal(usage.summarizeUsage({ days: { [usage.dayKey(Date.now())]: { 'claude-opus-5-5': { input: 5, output: 5, cacheWrite: 5, cacheRead: 5, messages: 1 } } } }, { prices: null }).hasCost, false);
   for (const bad of [true, 'cheap', [], { 'claude-opus-5-5': { input: 1 } }, { x: { input: 1, output: 1, cacheWrite: 1, cacheRead: -1 } }, { x: { input: '1', output: 1, cacheWrite: 1, cacheRead: 1 } }]) assert.throws(() => configOf(bad), /"pricing"/, JSON.stringify(bad));
 });
+
+test('TASK-676 P3-F11: while the config is broken the writer says that nothing was written, so the counts are sent again', () => {
+  const { project, now, filter } = setup();
+  fs.writeFileSync(path.join(project.root, '.claude', 'monitor.json'), '{ "name": "x" "port": 1 }');
+  assert.equal(filter(JSON.stringify([answer('a', now)])).status, 1);
+});

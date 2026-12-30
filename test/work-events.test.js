@@ -77,7 +77,7 @@ test('a wait "on checks" that no gate or batch holds becomes stale after 5 minut
   assert.deepEqual(passAt(state, 4, { waits }).events, []);
   const out = passAt(state, 5, { waits });
   assert.deepEqual(kinds(out.events), ['wait-stale']);
-  assert.equal(out.events[0].text, 'TASK-634 waits "on checks" (recorded 05:00: goes into the next batch) but no gate or batch runs or is queued for it since 05:00: clear the wait or record what really holds it');
+  assert.equal(out.events[0].text, 'TASK-634 waits "on checks" (recorded 05:00 UTC: goes into the next batch) but no gate or batch runs or is queued for it since 05:00 UTC: clear the wait or record what really holds it');
   assert.deepEqual(out.state.stale.map((one) => one.task), ['TASK-634']);
   assert.deepEqual(passAt(out.state, 6, { waits }).events, [], 'once per wait');
   state = passAt(null, 0, { waits }).state;
@@ -152,7 +152,7 @@ test('settled: a stale wait cleared since, an idle spell that ended; holdsOf and
   assert.deepEqual(holdsOf('TASK-1', { autoGate: { running: { key: 'k', tasks: ['TASK-1'] } } }), { holds: true, why: 'the running batch holds it' });
   const no = holdsOf('TASK-623', { autoGate: { tried: [ended] }, facts: facts(), autoGateOn: true });
   assert.equal(no.holds, false);
-  assert.match(no.why, /^no gate or batch runs, and «Ready now» does not list TASK-623 for the gate; the last batch with it ended none at 05:11 and left it out$/);
+  assert.match(no.why, /^no gate or batch runs, and «Ready now» does not list TASK-623 for the gate; the last batch with it ended none at 05:11 UTC and left it out$/);
   assert.equal(holdsOf('TASK-2', { facts: facts({ ready: [{ item: 'TASK-2', action: 'task-gate' }] }), autoGateOn: true }).holds, true);
   assert.equal(holdsOf('TASK-2', { facts: facts({ ready: [{ item: 'TASK-2', action: 'task-gate' }] }), autoGateOn: true, autoGateWhy: 'tried already: TASK-2' }).holds, false);
   assert.deepEqual(leftOutOf({ tried: [ended] }).map(({ task, branch }) => `${task}:${branch}`), ['TASK-623:task-623', 'TASK-636:credit/task-636-e', 'TASK-629:task-629']);
@@ -244,4 +244,53 @@ test('with no coordinator session known (the role line off, no watcher heard), a
   assert.equal(heartbeat.watcherSession(stateDir), 'abc-123', 'kept after the watcher ended');
   heartbeat.beat(stateDir, { session: 'bad id; rm' });
   assert.equal(heartbeat.watcherSession(stateDir), '');
+});
+
+test('a queued gate that starts is the same gate: no second start, no false failure; its real end is told', () => {
+  const queued = { task: 'TASK-5', result: 'running', phase: 'queued', lane: 'local', queuedAt: at(1), commit: SHA(6) };
+  let out = passAt(passAt(null, 0).state, 1, { checks: { 'TASK-5': queued } });
+  assert.deepEqual(kinds(out.events), ['gate-start']);
+  const started = { task: 'TASK-5', result: 'running', lane: 'local', queuedAt: at(1), startedAt: at(3), commit: SHA(6) };
+  const running = passAt(out.state, 3, { checks: { 'TASK-5': started } });
+  assert.deepEqual(running.events, []);
+  // verify.js's finished record has neither startedAt nor queuedAt
+  const finished = (result) => ({ 'TASK-5': { task: 'TASK-5', result, lane: 'local', commit: SHA(6), finishedAt: at(9) } });
+  assert.deepEqual(kinds(passAt(running.state, 9, { checks: finished('passed') }).events), ['gate-end']);
+  assert.deepEqual(kinds(passAt(running.state, 9, { checks: finished('failed') }).events), ['gate-fail']);
+  // one that never got its turn
+  assert.deepEqual(kinds(passAt(out.state, 9, { checks: finished('failed') }).events), ['gate-fail']);
+  assert.match(passAt(running.state, 9, { checks: {} }).events[0].text, /ended with no result/);
+});
+
+test('a gate run again between two passes is no failure: an info line for the earlier run, the new one starts', () => {
+  const gate = (n, minute) => ({ MAIN: { task: 'MAIN', result: 'running', lane: 'local', startedAt: at(minute), commit: SHA(n) } });
+  const first = passAt(passAt(null, 0).state, 1, { checks: gate(1, 1) });
+  const { events } = passAt(first.state, 2, { checks: gate(2, 2) });
+  assert.deepEqual(kinds(events), ['gate-start', 'gate-end:info']);
+  assert.match(events[1].text, /a newer run replaced it/);
+});
+
+// TASK-647 (R27): a gate that was killed leaves its record at "running" until the janitor corrects it.
+test('the record of a dead gate counts as no running gate: idle and stale waits are still told, and it holds nothing', () => {
+  const checks = { 'TASK-5': { task: 'TASK-5', result: 'running', lane: 'local', startedAt: at(0), commit: SHA(6) } };
+  const gateRunning = () => false;
+  const ready = facts({ ready: [{ item: 'TASK-9', action: 'start-build' }] });
+  const input = { checks, gateRunning, facts: ready, waits: { 'TASK-5': { on: 'checks', at: at(0), why: 'its gate' } } };
+  let out = passAt(passAt(null, 0, input).state, 4, input);
+  out = passAt(out.state, 9, input);
+  assert.deepEqual(kinds(out.events).sort(), ['idle', 'wait-stale']);
+  assert.match(nowText(out.state, { facts: ready }), /no gate or batch runs/);
+  assert.equal(holdsOf('TASK-5', { checks, gateRunning }).holds, false);
+  assert.equal(holdsOf('TASK-5', { checks, gateRunning: () => true }).holds, true);
+});
+
+test('TASK-664: a batch end names the picked clicks still open on what it merged, and asks to close each with a message', () => {
+  const first = passAt(null, 10).state;
+  const merged = { ...ended, outcome: 'merged', merged: ['TASK-623', 'TASK-629'], left: ['TASK-636'] };
+  const openClicks = { 'TASK-623': ['d8f1589df9bbb255 decide decision-367'], 'TASK-636': ['aaaaaaaaaaaaaaaa decide decision-1'] };
+  const { events } = passAt(first, 12, { autoGate: { tried: [merged] }, openClicks });
+  const end = events.find((event) => event.kind === 'batch-end');
+  assert.match(end.text, /open clicks on what merged: d8f1589df9bbb255 decide decision-367 \(TASK-623\); close each with monitor_request_close and a message/);
+  assert.doesNotMatch(end.text, /decision-1\b/, 'a task left out is not merged');
+  assert.doesNotMatch(passAt(passAt(null, 10).state, 12, { autoGate: { tried: [merged] } }).events.find((event) => event.kind === 'batch-end').text, /open clicks/);
 });

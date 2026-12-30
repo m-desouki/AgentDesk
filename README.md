@@ -4,6 +4,8 @@
 
 # AgentDesk
 
+<a href="docs/images/demo.mp4"><img src="docs/images/demo.gif" width="860" alt="A 43-second demo of the monitor: agents work in parallel, a decision is answered with one click, a change passes the test gate and is merged, then the Agents tab shows the whole project. Click for the MP4."></a>
+
 **Run Claude Code as a team lead: agents do the work, a local page shows it, and your main branch moves only to work that passed its tests.**
 
 [![Tests](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml)
@@ -176,10 +178,11 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 | On the page | What it tells you |
 | --- | --- |
-| **The top of the page** | Five cells: agents at work, the gate, the deploy, the machine's load and what the project has used. Under them, only when there is something to say: a failed gate or agent, a run far past its usual time, and the server's own health list, such as a click watcher that stopped or a result that has not reached you, each with when it began |
-| **The role line** | How many agents the coordinator handed work to, and how many times it edited files itself. It turns red when it did, and **Show** lists the edits |
-| **The status line** | On the same line: when the full gate last passed (point at it to see the commit), and how many tasks are open, against your cap when you set one |
-| **Ready now** | What could start now, in order, and what each other task waits for. A click opens the whole list |
+| **The alert strip** | One strip under the header with every alert of the page: three counts, Critical (red), Needs you (amber) and Info (grey), the most important alert, and **All (N)**, which opens every row under its level: a failed gate or agent, a run far past its usual time, a slow internet connection, and the server's own health list, such as a click watcher that stopped or a result that has not reached you, each with when it began |
+| **The top of the page** | Five cells: agents at work, the gate, the deploy, the machine's load and what the project has used |
+| **The role line** | An Info row of the strip: how many agents the coordinator handed work to, and how many times it edited files itself; **Show files** lists the edits |
+| **The status line** | An Info row of the strip: when the full gate last passed (point at it to see the commit), and how many tasks are open, against your cap when you set one |
+| **Ready now** | An Info row of the strip: what could start now, in order, and what each other task waits for. A click opens the whole list |
 | **Finished since your last message** | What ended while you were away, the failed ones first |
 | **Live operations** | Each running task: its progress and stage, its model, and the elapsed time against the usual time. A task that does not run shows what it waits for. ≈ marks an estimate |
 | **Remaining** | Open tasks that are not running, and what each one waits for |
@@ -208,7 +211,7 @@ Click or type, and the session receives it and carries on. A card can also:
 - let you tick several options of one decision and send them with **Send selected**, when they can be taken together;
 - say what you lose with a choice, in a line that starts "This removes:";
 - show the exact words to type in the chat, with **Copy**, for what needs your own words;
-- carry up to six pictures, shown as thumbnails on the card; a click opens one large inside the monitor;
+- carry up to six pictures, one button each on the card; a click opens the picture in your computer's photos app;
 - take a note from you beside its buttons, and show the coordinator's answer to it.
 
 You need not watch the page: under the gear you can turn on desktop notifications and a sound for a new card or a failed gate.
@@ -313,11 +316,12 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 
 ## Privacy and safety
 
-**Your data stays on your machine.** The server listens on `127.0.0.1` only. There is no telemetry and no update check, and the page loads nothing from the network. Two things touch it, and a third only if you turn it on:
+**Your data stays on your machine.** The server listens on `127.0.0.1` only. There is no telemetry and no update check, and the page loads nothing from the network. Two things touch it, and two more only if you turn them on:
 
 - **The connection icon** sends one `ping` to 1.1.1.1 every 10 seconds. `"net": false` turns it off.
 - **A problem report**, only if you choose to send one. The window shows what will be sent, with the diagnostics on a switch, a button opens a filled-in form on GitHub, and it is published only when you press Create there.
 - **Work on your Console credit**, off until you turn it on. Each task's text and the project files it reads go to Anthropic, and such tasks then start by themselves ([SECURITY.md](SECURITY.md#work-on-console-credit)).
+- **The remote gate**, off until you turn it on (`gate.remote`) or run `agentdesk remote-gate check`. Each merge sends the merge commit, with the whole history of the repository, over `ssh` to the server you named, and gets the test log back. That server can read all of it ([how it works](docs/REFERENCE.md#the-remote-gate)).
 
 ### What the plugin does in your sessions
 

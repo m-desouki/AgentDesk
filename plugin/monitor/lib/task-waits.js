@@ -23,6 +23,7 @@ const { keyOf, sameTask } = require('./task-id');
 const FILE = 'task-waits.json';
 const KINDS = ['task', 'release', 'checks', 'review', 'time', 'owner', 'other'];
 const MAX_WHY = 200;
+const GONE_AFTER_MS = 10 * 60 * 1000; // a task made a moment ago may not be read yet
 const SERVER_LOCK_WAIT_MS = 100; // the server tries again at its next build
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d{1,6}){0,4}$/;
 const MOMENT = /^(\d{4})-(\d\d)-(\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/;
@@ -124,16 +125,15 @@ const statusInFolder = (tasksDir, id) => {
   const stampOf = (row) => timeOf(row.updated_date) || timeOf(row.created_date) || 0;
   return String(rows.sort((a, b) => stampOf(b) - stampOf(a))[0]?.status || '');
 };
-const releaseTagArgs = (mainBranch) => ['for-each-ref', `--merged=${mainBranch}`, '--format=%(refname:short)', 'refs/tags/v*'];
-const tagsOf = (out) => out.split('\n').map((line) => line.trim()).filter(Boolean);
-
 // A review, research or plan run leaves the task waiting, and so does a helper of another run (sideOf). A row with no role is a build.
 const isBuild = (agent) => !agent.sideOf && (!agent.role || agent.role === 'executor');
 
-// facts: { now, agents: rows, statusOf(id): on the board, ownStatusOf(id): in the main checkout, tags: the release tags, null when not known }.
-// What is not known ends nothing.
-const hasEnded = (id, wait, { now, agents, statusOf, ownStatusOf, tags }) => {
+// facts: { now, agents: rows, statusOf(id): on the board, ownStatusOf(id): in the main checkout, tags: the release tags (lib/shipped.js), null when not known,
+//   isGone(id) }.
+// isGone(id), when given: no folder holds a file of the task (deleted, not archived). What is not known ends nothing.
+const hasEnded = (id, wait, { now, agents, statusOf, ownStatusOf, tags, isGone = () => false }) => {
   if (statusOf(id) === 'Done') return true;
+  if (now - Date.parse(wait.at) > GONE_AFTER_MS && (isGone(id) || (wait.on === 'task' && isGone(wait.target)))) return true;
   const runs = agents.filter((agent) => tasksOf(agent).some((task) => sameTask(task, id)));
   const startedAfter = (agent) => Date.parse(agent.startedAt) > Date.parse(wait.at);
   const status = ownStatusOf(id);
@@ -155,4 +155,4 @@ const splitWaits = (waits, facts) => {
   return { live, ended };
 };
 
-module.exports = { FILE, MAX_WHY, WaitError, taskIdOf, parseOn, parseWhy, waitsIn, setWait, clearWait, forgetEnded, statusInFolder, releaseTagArgs, tagsOf, splitWaits };
+module.exports = { FILE, MAX_WHY, WaitError, taskIdOf, parseOn, parseWhy, waitsIn, setWait, clearWait, forgetEnded, statusInFolder, splitWaits };

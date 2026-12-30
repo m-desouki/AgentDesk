@@ -24,4 +24,22 @@ const storedIdOf = (backlogDir, ref) => {
   return given;
 };
 
-module.exports = { keyOf, sameTask, storedIdOf };
+// The task a Map keyed by task id holds for ref, however either is spelled (TASK-3 finds the key TASK-003). The index of a Map is built
+// once and again only when its size changed: for a Map that is filled first and then read.
+const indexes = new WeakMap();
+const taskIn = (tasks, ref) => {
+  if (!tasks || ref === undefined || ref === null || ref === '') return undefined;
+  const exact = tasks.get(ref);
+  if (exact !== undefined) return exact;
+  const key = keyOf(ref);
+  if (!key) return undefined;
+  let index = indexes.get(tasks);
+  if (!index || index.size !== tasks.size) {
+    index = { size: tasks.size, byKey: new Map() };
+    for (const [id, task] of tasks) { const at = keyOf(id); if (at && !index.byKey.has(at)) index.byKey.set(at, task); }
+    indexes.set(tasks, index);
+  }
+  return index.byKey.get(key);
+};
+
+module.exports = { keyOf, sameTask, storedIdOf, taskIn };

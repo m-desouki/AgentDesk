@@ -8,7 +8,10 @@
 //      that passed its gate waits for the merge or the deploy, not for another task), never for a stopped task (that one keeps the
 //      pause icon), and never a task whose own dependencies name this one back (a cycle would show two tasks waiting on each other).
 // Only an open (not Done) task that exists in the backlog counts: once it is Done, or archived, the row goes back to its own
-// pipeline state on the next build, so it never stays "waiting". A task never waits on itself. No dependencies.
+// pipeline state on the next build, so it never stays "waiting". A task never waits on itself. TASK-3 and TASK-003 are one task
+// (lib/task-id.js): a wait said one way finds the task whose file says the other.
+const { sameTask, taskIn } = require('./task-id');
+
 const TASK_REF = /^TASK-\d+(?:\.\d+)*$/;
 
 // 'task-9', ' TASK-9 ' → 'TASK-9'; anything else → ''.
@@ -34,15 +37,15 @@ const saysNone = (value) => /^none$/i.test(String(value ?? '').trim());
 const waitsOf = ({ row, said = '', dependencies = [], tasks }) => {
   if (!row || row.state !== 'wait' || row.busy) return [];
   const own = taskRefOf(row.id);
-  const taskOf = (ref) => tasks.get(ref) || tasks.get(ref.toLowerCase());
+  const taskOf = (ref) => taskIn(tasks, ref) || tasks.get(ref.toLowerCase());
   const isOpen = (ref) => {
-    if (!ref || ref === own) return false;
+    if (!ref || sameTask(ref, own)) return false;
     const task = taskOf(ref);
     return Boolean(task) && task.status !== 'Done';
   };
   const named = [taskRefOf(said)].filter(isOpen);
   if (saysNone(said) || row.stopped || row.beforeGate === false) return named;
-  const waitsBack = (ref) => listOf(taskOf(ref).dependencies).map(taskRefOf).includes(own);
+  const waitsBack = (ref) => listOf(taskOf(ref).dependencies).map(taskRefOf).some((dep) => sameTask(dep, own));
   return [...new Set([...named, ...listOf(dependencies).map(taskRefOf).filter((ref) => isOpen(ref) && !waitsBack(ref))])];
 };
 const waitingOnOf = (input) => waitsOf(input)[0] || '';

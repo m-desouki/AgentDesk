@@ -1,8 +1,9 @@
 // Builds the scheduler's snapshot from the monitor's state: every open task nobody is on, with its next step and what holds it, plus
 // the running work and the machine. Pure: the service passes in what it read. ready.js turns the snapshot into the list.
 const { priorityOf, areasOf, hasLabel, LABEL, PRIORITIES, shortModel } = require('./rules');
-const { stageFromRuns, saidWaitOf } = require('../task-stage');
+const { stageFromRuns, stageRuns, saidWaitOf } = require('../task-stage');
 const { waitContext, startHold } = require('../remaining');
+const { taskIn } = require('../task-id');
 
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 // Minutes, used until the records give a median (for the expected finish, lib/eta.js).
@@ -51,13 +52,25 @@ const stagesOf = ({ gate, deploy, gatesRunning = [], checks = {}, gateRuns, depl
 });
 
 // ---- the step a task waits on ----
+// A gate says nothing about work that changed since, nor against a review that began after it and asked for changes that are still owed,
+// with a new commit or without. moved: whether the task's branch holds commits the gated commit lacks (service.js asks git); undefined
+// when that is not known, then any build or review that STARTED after the gate did. Not one that ended after it: a builder often runs
+// the gate itself and closes its row afterwards.
+const isGateStale = (check, runs, moved) => {
+  if (moved) return true;
+  const began = ms(check.startedAt) || ms(check.finishedAt) - (Number(check.seconds) || 0) * 1000; // the finished record has no start in every version
+  const since = stageRuns(runs).filter((run) => ms(run.startedAt) > began);
+  if (since.some((run) => run.role === 'reviewer' && run.verdict === 'changes') && stageFromRuns(runs)?.fix) return true;
+  return moved === undefined && since.length > 0;
+};
 // From the pipeline row when there is one (server.js buildPipeline: 0 build, 1 review, 2 task gate, 3 merge, 4 MAIN, 5 deploy);
-// else from the task's own records: a passed or failed gate, then its latest build or review run (lib/task-stage.js).
+// else from the task's own records: a passed or failed gate, unless the work changed since (isGateStale), then its latest build or review
+// run (lib/task-stage.js).
 // A task still To Do whose worktree changed nothing has not been built, whatever ran on it (a run that only prepared the work is
 // recorded as an executor too).
-const stepOf = (task, row, runs, hasChanges) => {
+const stepOf = (task, row, runs, hasChanges, moved) => {
   if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', rereview: !!row.rereview, fix: !!row.fix };
-  const check = task.check;
+  const check = task.check && !isGateStale(task.check, runs, moved) ? task.check : null;
   if (check && check.result === 'passed' && task.merged === false) return { step: 3, state: 'wait', since: check.finishedAt };
   if (check && check.result === 'failed') return { step: 2, state: 'fail', since: check.finishedAt };
   const stage = task.status !== 'To Do' || hasChanges ? stageFromRuns(runs) : null;
@@ -80,12 +93,13 @@ const actionOf = ({ step, state, local, fix }, gates) => {
 };
 
 // state: the monitor's /api/state object. extra: { now, checks, gateRuns, changed (Set of task ids whose worktree has changes),
-// mergedAt (Map of task id -> when it was merged), onCredit, creditResults (Sets of task ids: a run on the owner's Console credit is on it;
+// mergedAt (Map of task id -> when it was merged), moved (Map of task id -> isGateStale's), onCredit, creditResults (Sets of task ids: a run on the owner's Console credit is on it;
 // its result waits for a review) }.
 const buildSnapshot = (state, extra = {}) => {
   const now = Number(extra.now) || Date.now();
   const checks = extra.checks || {};
   const changed = extra.changed || new Set();
+  const moved = extra.moved || new Map();
   const mergedAt = extra.mergedAt || new Map();
   const creditResults = extra.creditResults || new Set();
   const tasks = (state.tasks || []).filter((t) => TASK_ID.test(idOf(t)));
@@ -100,8 +114,8 @@ const buildSnapshot = (state, extra = {}) => {
 
   // Running work: every live recorded agent (side jobs too: they are heavy or not like any other).
   const running = (state.workers || []).filter((w) => w && w.active && !w.fromWorktree).map((w) => {
-    const task = byId.get(String(w.taskId || '').toUpperCase());
-    const also = (w.alsoTasks || []).map((id) => byId.get(id)).filter(Boolean);
+    const task = taskIn(byId, String(w.taskId || '').toUpperCase());
+    const also = (w.alsoTasks || []).map((id) => taskIn(byId, String(id).toUpperCase())).filter(Boolean); // task-12 and TASK-012 are TASK-12
     return { item: task ? idOf(task) : w.name, ...(also.length ? { also: also.map(idOf) } : {}), model: shortModel(w.model), areas: [...new Set([...areasOf(task), ...also.flatMap(areasOf)])] };
   });
   const busy = new Set([...running.flatMap((r) => [r.item, ...(r.also || [])]), ...gatesRunning, ...(extra.onCredit || [])]);
@@ -112,7 +126,9 @@ const buildSnapshot = (state, extra = {}) => {
   // Why a task must not start is the rule of «Remaining» (lib/remaining.js), and what the coordinator said a task waits on is read
   // by one rule too (lib/task-stage.js).
   const runsOf = new Map();
-  for (const w of workers) for (const id of [String(w.taskId || '').toUpperCase(), ...(w.alsoTasks || [])]) runsOf.set(id, [...(runsOf.get(id) || []), w]);
+  // each run filed under its task's id as the task list spells it, however the row wrote it
+  const runKey = (id) => idOf(taskIn(byId, String(id || '').toUpperCase())) || String(id || '').toUpperCase();
+  for (const w of workers) for (const id of [w.taskId, ...(w.alsoTasks || [])].map(runKey)) runsOf.set(id, [...(runsOf.get(id) || []), w]);
   const saidByTask = new Map([...runsOf].map(([id, runs]) => [id, saidWaitOf(runs)]));
   const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled && !card.withCoordinator });
 
@@ -128,7 +144,7 @@ const buildSnapshot = (state, extra = {}) => {
     const row = rows.get(id);
     if (task.status === 'Done' || task.mergedUnclosed || busy.has(id) || (row && ['run', 'done'].includes(row.state))) continue;
     const runs = runsOf.get(id) || [];
-    const where = stepOf(task, row, runs, changed.has(id));
+    const where = stepOf(task, row, runs, changed.has(id), moved.get(id));
     // the work is there and nobody has looked at it: the review is next, however the run ended
     const isCreditResult = creditResults.has(id) && where.step <= 1;
     const action = isCreditResult ? 'start-review' : actionOf(where, gates);

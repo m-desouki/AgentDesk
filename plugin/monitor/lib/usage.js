@@ -52,6 +52,7 @@ const tokenCount = (value) => (Number.isFinite(value) && value > 0 ? Math.floor(
 const emptyCounts = () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 });
 const addCounts = (into, from) => { for (const key of COUNTERS) into[key] = tokenCount(into[key]) + tokenCount(from[key]); return into; };
 
+const CLOCK_SKEW_MS = 60 * 1000;
 const timeOf = (iso) => Date.parse(iso) || 0;
 const emptyIndex = () => ({ version: INDEX_VERSION, activatedAt: '', activatedFrom: '', scannedAt: '', recordedAt: '', recent: [], pending: [], countedBy: [], days: {} });
 const indexFile = (stateDir) => path.join(stateDir, INDEX_NAME);
@@ -62,11 +63,12 @@ const isPending = (answer) => isPlain(answer) && typeof answer.id === 'string' &
 // The index with every field in its shape, or null for a file that is none: another version, or totals in another shape.
 const knownIndex = (index) => {
   if (!isPlain(index) || index.version !== INDEX_VERSION || typeof index.activatedAt !== 'string' || !isDays(index.days ?? {})) return null;
-  const isTime = (value) => typeof value === 'string' && timeOf(value) <= Date.now() + DAY_MS; // a later scannedAt would hold back every answer
+  const isTime = (value, ahead = DAY_MS) => typeof value === 'string' && timeOf(value) <= Date.now() + ahead;
+  // every answer up to scannedAt is left out as already counted: one ahead of the clock by more than a little would drop them all
   return {
     ...emptyIndex(), ...index, days: index.days ?? {}, recent: listOr(index.recent).filter((id) => typeof id === 'string'), pending: listOr(index.pending).filter(isPending),
     countedBy: listOr(index.countedBy).filter((version) => typeof version === 'string' && VERSION.test(version)).slice(-KEPT_VERSIONS),
-    scannedAt: isTime(index.scannedAt) ? index.scannedAt : '', recordedAt: isTime(index.recordedAt) ? index.recordedAt : '',
+    scannedAt: isTime(index.scannedAt, CLOCK_SKEW_MS) ? index.scannedAt : '', recordedAt: isTime(index.recordedAt) ? index.recordedAt : '',
   };
 };
 
@@ -94,7 +96,8 @@ const readAnswer = (answer, now) => {
 
 const addAnswer = (days, { at, model, counts }) => {
   const day = days[dayKey(at)] || (days[dayKey(at)] = {});
-  addCounts(day[model] || (day[model] = emptyCounts()), counts);
+  // own members only: a model may be named "constructor"
+  addCounts(Object.hasOwn(day, model) ? day[model] : (day[model] = emptyCounts()), counts);
 };
 const isInOldTotals = (index, answer) => answer.at <= timeOf(index.scannedAt);
 

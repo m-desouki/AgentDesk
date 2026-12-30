@@ -148,6 +148,22 @@ test('a broken file is not written over, and the command says so', () => {
   assert.equal(fs.readFileSync(fileOf(project), 'utf8'), '{ broken');
 });
 
+test('a wait for the release ends when a release made as one squashed commit off main is tagged', async (t) => {
+  const port = freshPort();
+  const project = projectOf({ config: { port } });
+  const squash = () => git(project.root, 'commit-tree', '-m', 'Release', 'HEAD^{tree}');
+  git(project.root, 'tag', 'v1.0.0', squash());
+  assert.equal(wait(project, 'TASK-9', '--on', 'release', '--why', 'the next version').status, 0);
+  assert.deepEqual(readJson(fileOf(project))['TASK-9'].tags, ['v1.0.0']);
+  const server = startScript(project, 'server.js', []);
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const read = async () => { try { const answer = await fetch(`http://127.0.0.1:${port}/api/state`); return answer.ok ? await answer.json() : null; } catch { return null; } };
+  const first = await waitFor(read, { what: 'the server', timeoutMs: 60000 });
+  assert.deepEqual(Object.keys(first.taskWaits), ['TASK-9'], 'the release it already knew ends nothing');
+  git(project.root, 'tag', '-a', '-m', 'v1.1.0', 'v1.1.0', squash());
+  await waitFor(async () => { const state = await read(); return state && !state.taskWaits['TASK-9']; }, { what: 'the wait to end', timeoutMs: 90000 });
+});
+
 test('the server gives the live waits, drops one that ended, and answers with a broken file', async (t) => {
   const port = freshPort();
   const project = projectOf({ config: { port } });
@@ -177,4 +193,17 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'To Do'));
   await waitFor(async () => { const state = await read(); return state && !state.taskWaits['TASK-9']; }, { what: 'the wait to end', timeoutMs: 90000 });
   assert.equal(fs.readFileSync(fileOf(project), 'utf8'), '{ broken');
+});
+
+// TASK-647 (R31): a deleted task never becomes Done, so its wait, or a wait on it, stayed for ever.
+test('a wait of a task that is gone, or on one that is gone, ends; what is not known ends nothing', () => {
+  const later = { now: NOW + 60 * 60000 };
+  const gone = (...ids) => ({ ...later, isGone: (id) => ids.includes(id) });
+  const onTask = waitOf({ on: 'task', target: 'TASK-8' });
+  assert.equal(isLive(onTask, gone('TASK-8')), false);
+  assert.equal(isLive(waitOf(), gone('TASK-9')), false);
+  assert.equal(isLive(onTask, gone()), true);
+  assert.equal(isLive(onTask, later), true);
+  // a wait set a moment ago may name a task the server has not read yet
+  assert.equal(isLive(onTask, { ...gone('TASK-8'), now: NOW + 60000 }), true);
 });

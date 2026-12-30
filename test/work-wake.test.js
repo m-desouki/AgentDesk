@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { makeProject, freshPort, startScript, runScript, waitFor, sleep, tmpDir } = require('./helpers');
+const { createWorkTail } = require('../plugin/monitor/lib/work-told');
 
 const quiet = path.join(tmpDir(), 'quiet-load.js');
 fs.writeFileSync(quiet, "require('os').loadavg = () => [0.5, 0.5, 0.5];\n");
@@ -65,6 +66,52 @@ test('a batch that ended wakes the watcher with its lines and what is true now; 
   const again = await watchOnce(project, t, { giveUpMs: 3000 });
   assert.equal(again.status, null, 'still waiting when it was stopped');
   assert.doesNotMatch(again.stdout, /WORK/);
+});
+
+test('the server lost its work state and numbers from 0 again: the saved cursor does not hide the new changes', async () => {
+  const stateDir = tmpDir('work-epoch-');
+  const events = [{ seq: 1, at: new Date().toISOString(), kind: 'gate-fail', act: true, urgent: true, text: 'g' }];
+  const ask = (epoch, seq) => async (port, after) => ({ epoch, seq, events: events.filter((event) => event.seq > after), now: '' });
+  const run = async (told, answer) => {
+    fs.writeFileSync(path.join(stateDir, 'work-told.json'), JSON.stringify(told));
+    const printed = [];
+    const tail = createWorkTail({ stateDir, port: 1, enabled: true, print: (line) => printed.push(line), ask: answer });
+    await tail.look({ force: true });
+    await tail.finish();
+    return { printed, told: JSON.parse(fs.readFileSync(path.join(stateDir, 'work-told.json'), 'utf8')) };
+  };
+  // seq below the cursor
+  let out = await run({ seq: 250, wakes: [] }, ask(undefined, 1));
+  assert.ok(out.printed.includes('WORK gate-fail g'), out.printed.join());
+  assert.equal(out.told.seq, 1);
+  // the new numbering is already past the cursor: only the epoch says so
+  events.push({ ...events[0], seq: 2, text: 'h' });
+  out = await run({ seq: 1, epoch: 'old', wakes: [] }, ask('new', 2));
+  assert.deepEqual(out.printed.filter((line) => line.startsWith('WORK gate-fail')), ['WORK gate-fail g', 'WORK gate-fail h']);
+  assert.deepEqual([out.told.seq, out.told.epoch], [2, 'new']);
+  // the same numbering: told once
+  out = await run({ seq: 2, epoch: 'new', wakes: [] }, ask('new', 2));
+  assert.deepEqual(out.printed, []);
+  // the server's epoch is kept with its state and is new without it
+  const pass = (prev) => require('../plugin/monitor/lib/work-events').workPass(prev, {}).state;
+  const state = pass(null);
+  assert.ok(state.epoch);
+  assert.equal(pass(state).epoch, state.epoch);
+  assert.notEqual(pass(null).epoch, state.epoch);
+});
+
+test('a streaming watcher saves its cursor as it prints: the next one does not print the same lines', async () => {
+  const stateDir = tmpDir('work-stream-');
+  const events = [{ seq: 1, at: new Date().toISOString(), kind: 'idle', act: true, text: 'i' }];
+  const ask = async (port, after) => ({ epoch: 'e', seq: 1, events: events.filter((event) => event.seq > after), now: '' });
+  fs.writeFileSync(path.join(stateDir, 'work-told.json'), JSON.stringify({ seq: 0, wakes: [] }));
+  const watch = async () => {
+    const printed = [];
+    await createWorkTail({ stateDir, port: 1, enabled: true, saveEach: true, print: (line) => printed.push(line), ask }).look({ force: true });
+    return printed;
+  };
+  assert.deepEqual(await watch(), ['WORK idle i']);
+  assert.deepEqual(await watch(), []);
 });
 
 test('wait --on checks is refused when no gate or batch holds the task, and says why', async (t) => {

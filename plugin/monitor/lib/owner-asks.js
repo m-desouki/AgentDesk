@@ -10,7 +10,7 @@ const { trackerIdsOf } = require('./tracker-ids');
 const MAX_ASKS = 5;
 const MAX_CHARS = 160;
 const MAX_LINE = 2000; // the rest of a longer line is not read, so no pattern gets slow on it
-const CODE_BLOCK = /(```|~~~)[\s\S]*?\1/g;
+const CODE_BLOCK = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1/gm; // a fence opens a line (as in owner-steps.js)
 const SENTENCE_END = /(?<=[.!?\u061F])\s+(?=\S)/;
 const QUOTED = /«[^«»\n]*»|\u201c[^\u201c\u201d\n]*\u201d|"[^"\n]*"/g;
 // 'like this'; an apostrophe between two letters is part of a word.
@@ -31,6 +31,14 @@ const isHowTo = (folded) => HOW_TO.has(normalizeWord((/[,\u060C]\s*([^\s,\u060C]
 
 // What stands inside quotes or inline code is a name, not the message's own words.
 const ownWords = (sentence) => fold(sentence.replace(/`[^`\n]*`/g, ' code ').replace(QUOTED, '«»').replace(SINGLE_QUOTED, '«»'));
+
+// The phrase as it is written: fold() changes case, letters and marks, so the quote that folds to it is looked for in the sentence.
+const phraseOf = (sentence) => {
+  const folded = ((D.TYPE_PHRASE.exec(fold(sentence)) || [])[1] || '').trim();
+  if (!folded) return '';
+  const written = [...sentence.matchAll(/[«"\u201c]([^»"\u201d]+)[»"\u201d]/g)].map((found) => found[1].trim()).find((quote) => fold(quote).trim() === folded);
+  return written || folded;
+};
 
 const unlisted = (sentence) => sentence.replace(/^- /, '').slice(0, MAX_CHARS);
 
@@ -74,7 +82,7 @@ const ownerAsksOf = (text) => {
   const asks = [];
   for (const sentence of sentencesOf(source)) {
     const kind = askKindOf(sentence);
-    if (kind) asks.push({ kind, text: unlisted(sentence), phrase: ((D.TYPE_PHRASE.exec(fold(sentence)) || [])[1] || '').trim() });
+    if (kind) asks.push({ kind, text: unlisted(sentence), phrase: phraseOf(sentence) });
     if (asks.length === MAX_ASKS) break;
   }
   return asks;

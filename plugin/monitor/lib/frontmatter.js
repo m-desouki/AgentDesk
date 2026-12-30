@@ -40,14 +40,15 @@ const quotedValue = (start, lines, at, indent) => {
 };
 
 const parseFrontmatter = (text) => {
-  const match = text.match(/^---\n([\s\S]*?)\n---/);
+  // a byte order mark and CRLF line ends, as some editors save a file, are not part of it
+  const match = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
   if (!match) return {};
   const data = {};
   let listKey = null;
   const lines = match[1].split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const item = line.match(/^(\s+)-\s+(.*)$/);
+    const item = line.match(/^(\s*)-\s+(.*)$/); // YAML lets a list under a key start at the key's own column too
     if (item && listKey) {
       const [whole, last] = quotedValue(item[2], lines, i, item[1].length);
       data[listKey].push(unquote(whole));

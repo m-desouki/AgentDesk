@@ -9,12 +9,14 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { readStateJsonOr } = require('./state-file');
+const { carriedTasksOf } = require('./task-refs');
 const { readTasks } = require('./status-reminder');
-const { tasksOf } = require('./agent-tasks');
+const { tasksOf, worksOn } = require('./agent-tasks');
 const { isJob } = require('./job-host');
 const { readChecks, isQueued } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
 const { hasLabel, LABEL } = require('./scheduler/rules');
+const { isHeld } = require('./scheduler/credit-fit');
 const { escapeRegExp } = require('./plain-name');
 const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
@@ -55,17 +57,37 @@ const creditLine = (config) => {
   if (record.problem) return '';
   if (record.stopped && record.stopped !== 'owner') return `Console credit: stopped (${String(record.stopped).slice(0, 30)}).`;
   if (!record.enabled) return 'Console credit: off.';
-  return `Console credit: on${[Number.isFinite(record.leftUsd) ? `$${record.leftUsd.toFixed(2)} left` : '', placesText(record), unlabelledText(config)].filter(Boolean).map((part) => `, ${part}`).join('')}.`;
+  return `Console credit: on${[Number.isFinite(record.leftUsd) ? `$${record.leftUsd.toFixed(2)} left` : '', placesText(record), unlabelledText(config, record), pastCreditText(config)].filter(Boolean).map((part) => `, ${part}`).join('')}.`;
 };
 // From the record alone: a run with no outcome is at work. What the server alone knows (results that wait for a review) is not counted.
 const placesText = (record) => `${Math.max(0, record.atOnce - record.runs.filter((run) => run && !run.outcome).length)} of ${record.atOnce} places free`;
-// Every open To Do task, also one that an area or a dependency holds back. '' when the tasks cannot be read or all have the label.
-const unlabelledText = (config) => {
+// A build of a task: an executor's row (a row with no role was one) or a run on Console credit.
+const isBuildRow = (row) => !isJob(row) && (row.credit === true || !row.role || row.role === 'executor');
+// The open tasks that could start on the credit if they had the label (TASK-659): To Do, no label that holds them, no agent at work on
+// them, never run there. A dependency is not looked at. '' when the tasks cannot be read or none is left.
+const unlabelledText = (config, record) => {
   try {
+    const busy = new Set(rowsOf(config).filter((row) => row.status === 'working' && !isJob(row)).flatMap(tasksOf).map((id) => id.toUpperCase()));
+    const tried = (id) => (record.tried || []).some((other) => worksOn({ task: other }, id));
     const count = [...readTasks(path.join(config.backlogDir, 'tasks')).values()]
-      .filter((task) => task.status === 'To Do' && !hasLabel(task, LABEL.creditOk)).length;
+      .filter((task) => task.status === 'To Do' && !hasLabel(task, LABEL.creditOk) && !isHeld(task))
+      .filter((task) => !busy.has(String(task.id).toUpperCase()) && !tried(String(task.id))).length;
     return count ? `${count} open ${count === 1 ? 'task' : 'tasks'} without ${LABEL.creditOk}` : '';
   } catch { return ''; }
+};
+// Of the last ten first builds on the subscription in agents.json (the earliest build row of each task, when it is not a run on the credit), how many were started with
+// [sub: reason] past the credit. Rows already archived are not read. '' when none was.
+const LAST_BUILDS = 10;
+const pastCreditText = (config) => {
+  const first = new Map();
+  for (const row of rowsOf(config).filter(isBuildRow).sort((one, other) => timeOf(one.startedAt) - timeOf(other.startedAt))) {
+    const [task] = tasksOf(row);
+    if (task && !first.has(task.toUpperCase())) first.set(task.toUpperCase(), row);
+  }
+  // a task first built on the credit has no first build on the subscription: its later fix rounds are not one
+  const last = [...first.values()].filter((row) => row.credit !== true).slice(-LAST_BUILDS);
+  const past = last.filter((row) => typeof row.creditReason === 'string' && row.creditReason).length;
+  return past ? `${past} of the last ${last.length} first builds went past the credit with [sub:]` : '';
 };
 // '' when the record has nothing under way and nothing from a gate. A part that cannot be read is left out.
 const snapshotOf = (config, now = Date.now()) => {
@@ -157,7 +179,7 @@ const claimsIn = (message) => {
 
 // ---- against the record ----
 const GIT_MS = 2000;
-const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: GIT_MS, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 });
+const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: GIT_MS, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 const numberIn = (id) => escapeRegExp(id.replace(/^TASK-/i, ''));
 
 // { merged, unmerged }. merged: a merge of the task stands on the main branch. unmerged, for the word "merged" alone, only when
@@ -174,7 +196,7 @@ const mergeFacts = (config, id) => {
   const refs = git(config.repo, ['for-each-ref', 'refs/heads', 'refs/remotes', '--format=%(refname)']).split('\n').filter(Boolean);
   const mains = [main, ...refs.filter((ref) => ref.startsWith('refs/remotes/') && ref.endsWith(`/${name}`))];
   const subjects = mains.flatMap((ref) => git(config.repo, ['log', ref, '--format=%s', '-i', '--grep=task', '--max-count=5000']).split('\n'));
-  if (subjects.some((subject) => isMerge.test(subject))) return { merged: true, unmerged: false };
+  if (subjects.some((subject) => isMerge.test(subject) || carriedTasksOf(subject).includes(id.toUpperCase()))) return { merged: true, unmerged: false };
   const isOwn = new RegExp(`^refs/(?:heads|remotes/[^/]+)/task[-_/](?:TASK-)?${number}(?![\\d.])`, 'i');
   const own = refs.filter((ref) => isOwn.test(ref));
   const lacks = (ref) => git(config.repo, ['cherry', main, ref]).split('\n').some((line) => line.startsWith('+'));
@@ -233,4 +255,4 @@ const falseClaims = (config, message, { background = [] } = {}) => {
 
 const claimsText = (wrong) => `AgentDesk: your message gives a task a state that the record does not show:\n${wrong.map(({ id, word, record }) => `- ${id} "${word}": ${record}.`).join('\n')}\nIf your line is wrong, correct it in one line. If it is right, or meant something else, just end the turn.`;
 
-module.exports = { SNAPSHOT_HEAD, snapshotOf, claimsIn, factsOf, mismatchOf, falseClaims, claimsText };
+module.exports = { SNAPSHOT_HEAD, snapshotOf, claimsIn, mergeFacts, factsOf, mismatchOf, falseClaims, claimsText };

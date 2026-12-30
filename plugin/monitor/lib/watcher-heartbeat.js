@@ -13,6 +13,9 @@ const { readStateJson, readStateJsonOr } = require('./state-file');
 const HEARTBEAT_EVERY_MS = 20 * 1000;
 const ALIVE_WITHIN_MS = 2 * 60 * 1000;
 const EXIT_GRACE_MS = 2 * 60 * 1000;
+// A record this far ahead of the clock was written before the clock was set back: it says nothing about now (a running watcher
+// writes a new one within HEARTBEAT_EVERY_MS).
+const CLOCK_SKEW_MS = 5000;
 
 const heartbeatFile = (stateDir) => path.join(stateDir, 'run', 'button-watcher.json');
 const readRecord = (stateDir) => readStateJsonOr(heartbeatFile(stateDir), null);
@@ -52,8 +55,8 @@ const watcherStatus = (stateDir, now = Date.now()) => {
   if (Number.isNaN(at)) return { alive: false, ageMs: null, exited: false, graceLeftMs: 0 };
   const ageMs = Math.max(0, now - at);
   const exitedAt = Date.parse(record.exitedAt || '');
-  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, blocked: record.blocked === true, graceLeftMs: Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
-  return { alive: ageMs <= ALIVE_WITHIN_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
+  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, blocked: record.blocked === true, graceLeftMs: exitedAt - now > CLOCK_SKEW_MS ? 0 : Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
+  return { alive: ageMs <= ALIVE_WITHIN_MS && at - now <= CLOCK_SKEW_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
 };
 
 // Until when a watcher looked (ms): its normal end, else its last heartbeat. null without a record.

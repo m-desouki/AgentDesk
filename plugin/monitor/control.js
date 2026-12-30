@@ -19,7 +19,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
+const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot, normalize } = require('./lib/config');
 const { configErrorText } = require('./lib/config-broken');
 const { staleHookWarning } = require('./lib/guard-install');
 const { isRootOf, isSameFolder } = require('./lib/checkouts');
@@ -29,7 +29,7 @@ const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('
 const { isBranchName } = require('./lib/branch-name');
 const { inspectPids, pidSpace, pidIsLocal, pidAlive, withFileLock } = require('./lib/file-lock');
 const { toolProblem, gitProblem } = require('./lib/system-tools');
-const { workingDirOf, listenersOn, parentOf, processListRefused } = require('./lib/platform');
+const { workingDirOf, listenersOn, parentOf, processListRefused, sameStart, START_FORMAT } = require('./lib/platform');
 const { offlineText } = require('./lib/diagnostics');
 const { CLI_FILE, cliCommand, shownPath, fitsInRule, allowRules } = require('./lib/cli-command');
 const { withoutSession, bindingUnknown, sessionIdIn, boundSessions } = require('./lib/session-binding');
@@ -53,6 +53,7 @@ const { oldNameLines, otherInstallLine } = require('./lib/marketplace-name');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('./lib/open-requests');
 const EXIT = require('./lib/exit-codes');
 const { portsFile, listedPorts, claimPort } = require('./lib/port-list');
+const { getAnswer } = require('./lib/http-answer');
 
 const WHOAMI_TIMEOUT_MS = 1500;
 const SERVER_READY_TIMEOUT_MS = 8000;
@@ -106,7 +107,9 @@ const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDi
   const info = seen.get(record.pid);
   if (!info) return seen.has(process.pid) ? 'gone' : 'unknown';
   if (!info.command.includes(SERVICES[service].script)) return 'gone';
-  if (record.procStart) return info.start === record.procStart ? 'running' : 'gone';
+  // a record of an older version in another language cannot be read: then it proves as little as one without a start time
+  const same = record.procStart ? sameStart(record.procStart, info.start, record.startFormat) : null;
+  if (same !== null) return same ? 'running' : 'gone';
   const cwd = cwdOf(record.pid);
   if (!cwd || !root) return 'unknown';
   return samePath(cwd, root) ? 'running' : 'gone';
@@ -146,18 +149,18 @@ const rotateLog = (file) => {
 
 // Who answers on the port: { project, root, pid } from a monitor, 'other' for anything else that listens, null when the port is free.
 // onSilent is called as well for an 'other' that gave no answer at all (too slow, or it dropped the connection): it may be our own.
-const askPort = (port, onSilent = () => {}) => new Promise((resolve) => {
-  const request = http.get({ host: '127.0.0.1', port, path: '/api/whoami', timeout: WHOAMI_TIMEOUT_MS, headers: { Host: `127.0.0.1:${port}` } }, (response) => {
-    let body = '';
-    response.on('data', (chunk) => { body += chunk; });
-    response.on('end', () => {
-      try { const who = JSON.parse(body); resolve(who && typeof who.root === 'string' ? { ...who, pid: Number.isInteger(who.pid) ? who.pid : 0 } : 'other'); }
-      catch { resolve('other'); }
-    });
-  });
-  request.on('timeout', () => { onSilent(); request.destroy(); resolve('other'); });
-  request.on('error', (e) => { if (e.code === 'ECONNRESET') onSilent(); resolve(e.code === 'ECONNREFUSED' ? null : 'other'); });
-});
+const WHOAMI_MAX_BYTES = 64 * 1024;
+const askPort = async (port, onSilent = () => {}) => {
+  let answer;
+  try { answer = await getAnswer({ host: '127.0.0.1', port, path: '/api/whoami', timeout: WHOAMI_TIMEOUT_MS, headers: { Host: `127.0.0.1:${port}` } }, { deadlineMs: WHOAMI_TIMEOUT_MS * 2, maxBytes: WHOAMI_MAX_BYTES }); }
+  catch (e) {
+    if (e.code === 'ECONNREFUSED') return null;
+    if (e.code === 'ECONNRESET' || e.code === 'ETIMEDOUT') onSilent(); // it may be our own: too slow, or it dropped the connection
+    return 'other';
+  }
+  try { const who = JSON.parse(answer.body); return who && typeof who.root === 'string' ? { ...who, pid: Number.isInteger(who.pid) ? who.pid : 0 } : 'other'; }
+  catch { return 'other'; }
+};
 
 // { who, isSilent }
 const lookAtPort = async (port) => {
@@ -217,7 +220,7 @@ const maybeOwn = (config, who) => {
 
 const writePidRecord = (config, service, pid) => {
   const procStart = inspectPids([pid]).get(pid)?.start || '';
-  fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid, space: pidSpace(), procStart, startedAt: new Date().toISOString(), script: SERVICES[service].script, ...(service === 'server' && { port: config.port }) })}\n`);
+  fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid, space: pidSpace(), procStart, startFormat: START_FORMAT, startedAt: new Date().toISOString(), script: SERVICES[service].script, ...(service === 'server' && { port: config.port }) })}\n`);
 };
 const startDetached = (config, service) => {
   const { script, args, log } = SERVICES[service];
@@ -228,7 +231,7 @@ const startDetached = (config, service) => {
   checkWritable(path.join(logsDir, log), { maxBytes: Infinity });
   const logFd = openToAppend(path.join(logsDir, log));
   // cwd = the project root, so the child (and everything it starts) resolves this project's config and no other
-  const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, stdio: ['ignore', logFd, logFd] });
+  const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, stdio: ['ignore', logFd, logFd], windowsHide: true });
   fs.closeSync(logFd);
   child.unref();
   try { writePidRecord(config, service, child.pid); } catch (e) {
@@ -296,7 +299,7 @@ const replaceBroken = async (config, who, trouble, args) => {
   if (await announceRestart(config)) console.log('credit host: told of the restart, the yes for work on Console credit stays');
   const server = await stopServer(config);
   if (!server.ok) throw new ControlError(`${found}. ${server.line}`);
-  const janitor = stopJanitor(config); // it runs from the same folder
+  const janitor = await stopJanitor(config); // it runs from the same folder
   return { isStopped: true, lines: [`${found}: restarting`, server.line, janitor.line] };
 };
 
@@ -308,7 +311,7 @@ const startServer = async (config, args) => {
   if (who && isMovedServer(config, who)) {
     const server = await stopServer(config);
     if (!server.ok) throw new ControlError(server.line);
-    replaced.push(server.line, stopJanitor(config).line);
+    replaced.push(server.line, (await stopJanitor(config)).line);
     who = null;
   }
   if (who && (who === 'other' || !isRootOf(who.root, config.root))) {
@@ -358,13 +361,13 @@ const janitorThere = (config, { record, state }) => {
 };
 // Longer than the lock's own default: under it `ps` looks at processes, which can take seconds on a busy machine.
 const JANITOR_LOCK_WAIT_MS = 20000;
-const startJanitor = (config) => {
+const startJanitor = async (config) => {
   const found = serviceRecord(config, 'janitor');
   const { state } = found;
   if (!config.janitor.enabled) {
     // one still running was started before the setting changed: it holds the old config, so it is stopped here
     if (state === 'gone' || state === 'foreign') return `janitor watcher: ${JANITOR_OFF}`;
-    const { ok, line } = stopJanitor(config);
+    const { ok, line } = await stopJanitor(config);
     if (!ok) process.exitCode = 1;
     return `janitor watcher: ${JANITOR_OFF}\n${line}`;
   }
@@ -417,11 +420,11 @@ const start = async (config, { usedPort: knownPort, args = [], replacesJanitor =
   if (listLine) console.log(listLine);
   // a restart's: only here, after the new server is up, so that a restart that fails leaves the old janitor at work
   if (replacesJanitor) {
-    const { ok, line } = stopJanitor(config);
+    const { ok, line } = await stopJanitor(config);
     (ok ? console.log : console.error)(line);
     if (!ok) process.exitCode = EXIT.FAILED;
   }
-  console.log(startJanitor(config));
+  console.log(await startJanitor(config));
   const staleGuard = staleHookWarning(config);
   if (staleGuard) console.error(staleGuard);
   const notIgnored = stateNotIgnored(config);
@@ -478,7 +481,8 @@ const stopServer = async (config, verb = 'stop') => { // verb: what the advice s
   }
   if (who.pidSpace && who.pidSpace !== pidSpace()) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port}: it runs in another container or sandbox (pid ${who.pid} there), so stop it where it was started` };
   const targets = new Set();
-  if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: false })) targets.add(who.pid);
+  // the pid an answer names is taken on its word only when it is the recorded one: any program can answer on the port and name another
+  if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: readPidRecord(config, 'server')?.pid !== who.pid })) targets.add(who.pid);
   for (const pid of listenersOn(config.port)) if (isServerProcess(pid, config.root, { checkCwd: true })) targets.add(pid);
   if (!targets.size) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port} (pid ${who.pid}): ${toolProblem('ps') || `\`ps\` does not show that process as this monitor's server; if a sandbox hides it, run this command outside the sandbox, and tell the user which command and why`}` };
   const wrappers = new Set();
@@ -495,15 +499,20 @@ const stopServer = async (config, verb = 'stop') => { // verb: what the advice s
   return { ok: true, line: `server: stopped (pid ${all.join(', ')})` };
 };
 
-const stopJanitor = (config, verb = 'stop') => {
+const JANITOR_ENDS_MS = 8000;
+const stopJanitor = async (config, verb = 'stop') => {
   const { record, state } = serviceRecord(config, 'janitor');
   if (state === 'unknown' || state === 'elsewhere') return { ok: false, line: `janitor: NOT stopped, pid ${record.pid} ${whyUnverified(config, 'janitor', state, verb, record)}` };
   if (state === 'foreign') return { ok: true, line: 'janitor: not running' };
   if (state !== 'running') { fs.rmSync(pidFile(config, 'janitor'), { force: true }); return { ok: true, line: 'janitor: not running' }; }
-  // (an unverifiable record returned above: it is never signalled and its pid file is kept)
-  process.kill(record.pid, 'SIGTERM');
+  // (an unverifiable record returned above: it is never signalled and its pid file is kept). It may end by itself meanwhile.
+  signal(record.pid, 'SIGTERM');
+  // its record stays until it is gone: without it a new janitor starts beside one that is in the middle of a round
+  const until = Date.now() + JANITOR_ENDS_MS;
+  while (pidAlive(record.pid) && Date.now() < until) await sleep(100);
+  const isEnding = pidAlive(record.pid);
   fs.rmSync(pidFile(config, 'janitor'), { force: true });
-  return { ok: true, line: `janitor: stopped (pid ${record.pid})` };
+  return { ok: true, line: isEnding ? `janitor: told to stop (pid ${record.pid}), still ending its round` : `janitor: stopped (pid ${record.pid})` };
 };
 
 // For a server that could not be stopped: signals nothing and removes nothing, and says what is there.
@@ -530,6 +539,9 @@ const announceRestart = async (config) => {
   try {
     const { who } = await lookAtPort(config.port);
     if (!who || who === 'other' || !isRootOf(who.root, config.root)) return false;
+    // the action token goes to the recorded server only, never to whatever else answers on the port
+    const { record, state } = serviceRecord(config, 'server');
+    if (state !== 'running' || record.pid !== who.pid) return false;
     const response = await fetch(`http://127.0.0.1:${config.port}/api/credit/restart`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(ANNOUNCE_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${config.port}`, 'X-AgentDesk': '1', 'X-Monitor-Token': readStateText(path.join(config.stateDir, 'action-token')).trim() } });
     return response.ok && (await response.json()).isKept === true;
@@ -542,7 +554,7 @@ const stop = async (config, { saysBound = true, ofRestart = false } = {}) => {
   const verb = ofRestart ? 'restart' : 'stop';
   const server = await stopServer(config, verb);
   // a server that stays keeps its janitor; a restart stops it only in the start() that follows, once the new server is up
-  const janitor = !server.ok ? leftJanitor(config, verb) : ofRestart ? { ok: true, line: '' } : stopJanitor(config);
+  const janitor = !server.ok ? await leftJanitor(config, verb) : ofRestart ? { ok: true, line: '' } : await stopJanitor(config);
   const host = ofRestart || !server.ok ? { ok: true, line: '' } : await endHost(config);
   for (const { ok, line } of [server, janitor, host]) if (line) (ok ? console.log : console.error)(line);
   // (in a restart the start that follows says it)
@@ -676,7 +688,7 @@ const backlogTitles = (backlogDir) => ['tasks', 'drafts', 'decisions', 'complete
 const projectWords = (config) => {
   const read = (work) => { try { return work(); } catch { return []; } };
   return [
-    ...read(() => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: config.repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n')),
+    ...read(() => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: config.repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n')),
     ...read(() => Object.values(readStateJson(path.join(config.stateDir, 'agents.json'))).flatMap((agent) => (agent ? [agent.id, agent.note, agent.step] : []))),
     ...backlogTitles(config.backlogDir),
     ...config.remoteHosts,
@@ -836,7 +848,7 @@ const chosenLines = ({ name, port }, chosen, file, passed) => {
 // The repository's main branch when git shows it and it is not the default `main`, else ''. origin/HEAD says it; without that,
 // the branch checked out here counts when it is the only one or is called master or trunk (and there is no `main`).
 const mainBranchToWrite = (repo) => {
-  const git = (...args) => { try { return execFileSync('git', args, { cwd: repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+  const git = (...args) => { try { return execFileSync('git', args, { cwd: repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); } catch { return ''; } };
   const remote = git('symbolic-ref', '-q', 'refs/remotes/origin/HEAD').replace(/^refs\/remotes\/origin\//, '');
   if (remote) return remote === 'main' || !isBranchName(remote) ? '' : remote; // never a name the config would refuse
   const current = git('symbolic-ref', '--short', '-q', 'HEAD');
@@ -860,6 +872,14 @@ const writeConfig = (file, raw) => {
   }
 };
 
+// The settings init would write, read as every later command reads them: what they would refuse is refused now, before anything is written.
+const refuseUnreadable = (raw, file) => {
+  try { normalize(raw, file, false); } catch (e) {
+    if (e instanceof MonitorConfigError) throw new ControlError(`nothing was set up: ${e.message.replace(`${file}: `, '')}`, EXIT.USAGE);
+    throw e;
+  }
+};
+
 const init = async (argv) => {
   const flags = readFlags(argv);
   const chosen = { name: flags.name === undefined, port: flags.port === undefined };
@@ -873,7 +893,7 @@ const init = async (argv) => {
   const nestedConfig = findConfigBelow(process.cwd());
   if (nestedConfig) throw new ControlError(`a folder below this one is already a monitor project (${shownPath(nestedConfig)}); a project around another project would treat its processes as its own`);
   const dir = path.resolve(process.cwd());
-  const name = chosen.name ? plainName(path.basename(process.cwd())) || 'project' : flags.name;
+  const name = chosen.name ? plainName(path.basename(process.cwd())) || 'project' : flags.name.trim();
   const repo = flags.repo || '.';
   const mainBranch = mainBranchToWrite(path.resolve(process.cwd(), repo));
   let port;
@@ -884,6 +904,7 @@ const init = async (argv) => {
   for (let attempt = 1; ; attempt++) {
     const listed = listedPorts(dir);
     ({ port, passed } = chosen.port ? await freePortFor(dir, listed) : { port: Number(flags.port), passed: [] });
+    if (!chosen.port && (port < MIN_PORT || port > MAX_PORT)) throw new ControlError(`--port must be a whole number between ${MIN_PORT} and ${MAX_PORT}`, EXIT.USAGE);
     if (!port) throw new ControlError(`no free port from ${FIRST_PORT} to ${FIRST_PORT + PORTS_LOOKED_AT - 1}: give one with --port <port>`);
     if (port < MIN_PORT || port > MAX_PORT) throw new ControlError(`--port must be a whole number between ${MIN_PORT} and ${MAX_PORT}`, EXIT.USAGE);
     if (!chosen.port) {
@@ -900,6 +921,7 @@ const init = async (argv) => {
     }
     raw = { name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo, stateDir: '.monitor/state', gate: { lanes: INIT_LANES } };
     if (mainBranch) raw.mainBranch = mainBranch;
+    refuseUnreadable(raw, file);
     claim = claimPort(port, dir, { write: () => writeConfig(file, raw) });
     if (!claim.holder) break;
     if (attempt === CLAIM_ATTEMPTS) throw new ControlError(`other setups kept taking the chosen port (last: ${port}, now held by the project in ${shownPath(claim.holder)}). Run the same init command again.`);

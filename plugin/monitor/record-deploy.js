@@ -20,7 +20,7 @@ if (!COMMIT.test(commit || '')) fail(`commit must be a git sha, got ${JSON.strin
 const { backupPattern } = config.deploy;
 if (backupPattern && !backupStamp) fail('this project records a backup with every deploy: backupStamp is required');
 
-const backup = backupPattern && backupStamp ? { backup: backupPattern.replace('{stamp}', backupStamp) } : {};
+const backup = backupPattern && backupStamp ? { backup: backupPattern.replace('{stamp}', () => backupStamp) } : {};
 updateJson(path.join(config.stateDir, 'deploy.json'), (previous) => {
   const { history = [], ...lastDeploy } = previous;
   const olderDeploys = lastDeploy.release ? [lastDeploy, ...history] : history;

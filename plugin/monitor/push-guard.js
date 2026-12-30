@@ -25,7 +25,7 @@ const pushGuard = ({ args, config, env = process.env, isTTY = Boolean(process.st
   const before = readWorkSettings(config.root, env);
   const problem = before.problem ? `\nThe saved settings could not be used (${before.problem})` : '';
   if (!args.length) {
-    say(`Push guard of ${nameOf(config)}: ${before.pushGuard} (${SOURCE[Boolean(before.isSet) && before.pushGuard !== DEFAULTS.pushGuard]}). ${meaning(before.pushGuard)}.${problem && `${problem}: the defaults hold.`}`);
+    say(`Push guard of ${nameOf(config)}: ${before.pushGuard} (${SOURCE[Boolean(before.isSet) && before.pushGuard !== DEFAULTS.pushGuard]}). ${meaning(before.pushGuard)}.${problem && `${problem}: the defaults hold${before.pushGuard === DEFAULTS.pushGuard ? '' : ' for the other settings'}.`}`);
     return 0;
   }
   const [mode] = args;
@@ -34,7 +34,7 @@ const pushGuard = ({ args, config, env = process.env, isTTY = Boolean(process.st
   if (runner) { warn(`push-guard: refused, ${runner}. Nothing was changed.\n${ownTerminal}`); return 1; }
   if (!isTTY) { warn(`push-guard: refused, its input is not a terminal. Nothing was changed.\n${ownTerminal}`); return 1; }
   let changed;
-  try { ({ changed } = changeWorkSettings(config.root, changeOf('set_push_guard', mode), env)); }
+  try { ({ changed } = changeWorkSettings(config.root, changeOf('set_push_guard', mode), env, { byOwner: true })); }
   catch (e) { warn(`push-guard: not saved (${e.code || e.message}). Nothing was changed.`); return 1; }
   if (!changed) { say(`Push guard of ${nameOf(config)} is already ${mode}. Nothing was changed.`); return 0; }
   say(`Push guard of ${nameOf(config)}: ${before.pushGuard} -> ${mode}. ${meaning(mode)}. The page shows it.${problem && `${problem}: the other settings are the defaults again, as after a click on the page.`}`);

@@ -17,18 +17,21 @@ const { isJob } = require('./job-host');
 const { readWorkSettings, agentLimitOf, countAgents } = require('./work-settings');
 const { isTakeoverPending } = require('./takeover');
 const { refIn, roleTagOf } = require('./launch-text');
+const { sameTask } = require('./task-id');
+const { taskIdOfFile } = require('./task-bases');
+const { recentAway } = require('./agent-away');
 
 // From a launch to its row. Short on purpose: a launch that the permission check refused, or that was cancelled, stays on record, and no
 // event says so. Launches of one answer come within moments; an agent that may start has its row a moment later.
 const STARTING_MS = 10 * 1000;
 
 // Whether the backlog has this task as Done, and the agent started before that change (a later one is new work that names it).
+// TASK-7 on the row finds the file of TASK-007 (zero-padded ids), and a file named "task-7.md" too.
 const isDoneSince = (config, task, startedAt) => {
-  const prefix = `${task.toLowerCase()} `;
   for (const folder of ['tasks', 'completed']) {
     try {
       const dir = path.join(config.backlogDir, folder);
-      const name = fs.readdirSync(dir).find((file) => file.toLowerCase().startsWith(prefix));
+      const name = fs.readdirSync(dir).find((file) => sameTask(taskIdOfFile(file), task));
       if (!name) continue;
       const text = fs.readFileSync(path.join(dir, name), 'utf8');
       const field = (key) => (new RegExp(`^${key}:[ \\t]*['"]?([^'"\\r\\n]*)`, 'm').exec(text) || [])[1] || '';
@@ -42,14 +45,18 @@ const isDoneSince = (config, task, startedAt) => {
 const AHEAD_MS = 60 * 1000;
 const isAhead = (at, now) => at - now > AHEAD_MS;
 const lastSignOf = (row, now) => Math.max(0, ...[row.updatedAt, row.lastActivity].map((at) => Date.parse(at || '')).filter((at) => at && !isAhead(at, now)));
-const isQuiet = (row, session, now) => now - lastSignOf(row, now) > (row.inTool && row.session === session ? UPDATE_QUIET_MS : ACTIVE_QUIET_MS);
+const quietLimitOf = (row, session) => (row.inTool && row.session === session ? UPDATE_QUIET_MS : ACTIVE_QUIET_MS);
+// When the machine woke, for a row that still showed life as it went away (lib/agent-away.js); else 0.
+const wokeFor = (row, session, away, now) => (away && lastSignOf(row, now) >= away.from - quietLimitOf(row, session) ? away.to : 0);
+const isQuiet = (row, session, now, woke) => now - Math.max(lastSignOf(row, now), woke) > quietLimitOf(row, session);
 
 // The stored row with its trail while it shows a sign of an agent at work, or null. Its task's status is not asked here.
 const workingRowOf = (config, stored, session, now) => {
   if (!stored || typeof stored !== 'object' || !stored.id) return null;
   const beat = stored.agentId && !isJob(stored) ? beatOf(config.stateDir, stored) : null;
   const row = withBeat(stored, beat);
-  if (row.status !== 'working' || givesNoSign(row) || isQuiet(row, session, now) || endReasonOf(row, beat, now)) return null;
+  const woke = wokeFor(row, session, recentAway(config.stateDir, now), now);
+  if (row.status !== 'working' || givesNoSign(row) || isQuiet(row, session, now, woke) || endReasonOf(row, beat, now, woke)) return null;
   return row.waitingBackground && beat?.reported ? null : row;
 };
 
@@ -64,7 +71,7 @@ const rowsAtWork = (config, agents, session, now) => Object.values(agents).map((
 // no launch. The same work launched again is the refused launch sent once more, not a second agent.
 const startingLaunches = (launches, agents, event, now) => {
   const rows = Object.values(agents).filter(Boolean);
-  const claimed = new Set(Object.values(launches).map((launch) => launch.claimedBy).filter(Boolean));
+  const claimed = new Set(Object.values(launches).map((launch) => launch?.claimedBy).filter(Boolean));
   const free = rows.filter((row) => row.recordedBy === 'hook' && !row.resumedAt && !claimed.has(row.agentId));
   const input = event.tool_input || {};
   const isSentAgain = (launch) => !launch.claimedBy && Boolean(input.prompt) && launch.brief === briefOf(input);

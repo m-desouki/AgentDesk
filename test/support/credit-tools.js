@@ -33,6 +33,8 @@ const SECRET_TOOL = `const file = path.join(dir, 'item-' + args[args.indexOf('ac
   if (plan.noService) { process.stderr.write('no such interface'); return finish(1); }
   if (args[0] === 'store' && plan.storeFails) return finish(1);
   if (args[0] === 'store') { fs.writeFileSync(file, input); return finish(0); }
+  if (args[0] === 'clear' && plan.clearFails) { process.stderr.write('the collection is locked'); return finish(1); }
+  if (args[0] === 'clear' && plan.clearFindsNothing && !fs.existsSync(file)) return finish(1);
   if (args[0] === 'clear') { fs.rmSync(file, { force: true }); return finish(0); }
   return args.includes('account') && fs.existsSync(file) ? finish(0, fs.readFileSync(file, 'utf8')) : finish(1);`;
 const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? finish(1) : finish(0, plan.typed);
@@ -62,6 +64,7 @@ const FAILURES = {
   cut: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection to the API was lost (ECONNRESET). This is usually temporary — try again.' },
   silent: { api_error_status: null, api_error: 'request_timeout', result: 'Request timed out.' },
   overloaded: { api_error_status: 529, api_error_type: 'overloaded_error', result: 'API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.' },
+  proxyAuth: { api_error_status: 407, result: 'API Error: 407 Proxy Authentication Required' },
   declined: { api_error_status: null, stop_reason: 'refusal', result: "API Error: Sonnet 5.6's safeguards flagged this message" },
   odd: { api_error_status: 400, api_error_type: 'invalid_request_error', result: 'API Error: 400 something odd' },
   hanging: { api_error_status: null, hangs: true, result: '' },

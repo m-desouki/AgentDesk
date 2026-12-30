@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Claude Code hook (PreToolUse, Bash), for the main session and its agents alike: `git push` to a remote that is not a local folder,
-// `gh pr merge`, `gh pr create`, `gh release create|upload|edit|delete` and `npm|pnpm|yarn publish` need the owner's own word in the
+// `gh pr merge`, `gh pr create`, `gh release create|upload|edit|delete`, `gh repo create --push`, `gh api` writes to repos/… and GraphQL
+// mutations, and `npm|pnpm|yarn publish` (`npm pub` too) need the owner's own word in the
 // session's last prompt (rules: monitor/lib/push-guard.js; ledger: monitor/lib/push-approval.js, written by session-guard.js).
 // Setting: `agentdesk push-guard warn|block|off`, typed by the owner in a terminal of their own (monitor/push-guard.js), or "Push guard"
 // in the gear of the page (on = warn, or off); kept in ~/.agentdesk/settings (lib/work-settings.js pushGuard), never in the project:
@@ -8,7 +9,9 @@
 //          feed line
 //   block  refused; a check that fails is refused too (fails closed)
 //   off    nothing
-// Only in a project that has .claude/monitor.json. In warn mode a failure in here lets the command through and is written to hooks.log.
+// Only in a project that has .claude/monitor.json; the mode is read without validating that file, so a broken one keeps block (TASK-642).
+// The strictest mode of the monitor in use and of the project around cwd holds. In warn mode a failure in here lets the command through
+// and is written to hooks.log.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -23,32 +26,64 @@ const appendLog = (config, name, text) => {
 };
 const say = (output) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...output } }));
 
+// The settings that hold for this command: the monitor the session uses (its folder's, or the one it is bound to) and the project around
+// cwd and the session's folder (TASK-642). Read from the config files' place, without validating them: a broken or invalid
+// .claude/monitor.json must not turn block off. A file that is no JSON gives its folder's root; one that names a root gives that one too.
+const RANK = ['off', 'warn', 'block'];
+const strictest = (modes) => modes.reduce((most, mode) => (RANK.indexOf(mode) > RANK.indexOf(most) ? mode : most), 'off');
+const rootsOf = ({ cwd, env, session }) => {
+  const { locateConfigFile, findConfigFile } = require('../monitor/lib/config');
+  const files = new Set();
+  try { const { file } = locateConfigFile({ cwd, env, forHook: true, session }); if (file) files.add(file); } catch { /* a binding that cannot be followed: the folders below still count */ }
+  for (const dir of [env.CLAUDE_PROJECT_DIR, cwd].filter(Boolean)) { const file = findConfigFile(dir); if (file) files.add(file); }
+  const roots = new Set();
+  for (const file of files) {
+    roots.add(path.dirname(path.dirname(file)));
+    try { const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); if (raw && typeof raw.root === 'string' && raw.root) roots.add(path.resolve(raw.root)); } catch { /* its folder's root above */ }
+  }
+  return [...roots];
+};
+const modeOf = (roots) => {
+  const { homeOf } = require('../monitor/lib/session-binding');
+  const approval = require('../monitor/lib/push-approval');
+  return strictest(roots.map((root) => approval.modeIn(homeOf(process.env), root)));
+};
+
 const main = () => {
   let config = null;
-  let mode = 'warn';
+  let mode = '';
+  let where = null;
   try {
     const event = JSON.parse(readStdin() || '{}');
     if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Bash') return;
     const command = event.tool_input && typeof event.tool_input.command === 'string' ? event.tool_input.command : '';
-    if (!/push|publish|gh\b/.test(command)) return;
+    if (!/push|publish|gh\b|\bnpm\b/.test(command)) return; // npm: `npm pub` publishes too
     const cwd = event.cwd || process.cwd();
-    config = require('../monitor/lib/config').loadConfigIfPresent({ cwd, env: process.env, forHook: true, session: event.session_id });
-    if (!config) return;
-    const { homeOf } = require('../monitor/lib/session-binding');
-    const approval = require('../monitor/lib/push-approval');
-    mode = approval.modeIn(homeOf(process.env), config.root);
+    where = { cwd, env: process.env, session: event.session_id };
+    const roots = rootsOf(where);
+    if (!roots.length) return; // no monitored project
+    mode = modeOf(roots);
     if (mode === 'off') return;
+    // the log and the feed need the config; the verdict does not, so a broken config takes no check away
+    let broken = '';
+    try { config = require('../monitor/lib/config').loadConfigIfPresent({ ...where, forHook: true }); } catch (error) { broken = String(error && error.message).slice(0, 200); }
     const guard = require('../monitor/lib/push-guard');
-    const verdict = guard.judge({ command, cwd, session: event.session_id, root: config.root });
+    const verdict = guard.judge({ command, cwd, session: event.session_id, root: config ? config.root : roots[0], mode });
     if (!verdict.missing.length) return;
-    appendLog(config, 'push-guard.log', guard.logLine(verdict, { session: event.session_id, agent: event.agent_id }));
-    const what = verdict.missing.map((action) => `\`${action.text.slice(0, 80)}\``).join(', ');
-    const feed = `Push guard${verdict.mode === 'block' ? '' : ' (warning only)'}: ${what} ${verdict.mode === 'block' ? 'was refused' : 'ran'} without the owner's typed go-ahead in this turn${event.agent_id ? ` (agent ${String(event.agent_id).slice(0, 40)})` : ''}`;
-    try { require('../monitor/lib/safe-write').appendFeedLine(path.join(config.stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text: feed }); } catch { /* the feed is best effort */ }
-    if (verdict.mode === 'block') say({ permissionDecision: 'deny', permissionDecisionReason: guard.denyText(verdict) });
-    else say({ additionalContext: guard.warnText(verdict) });
+    if (config) {
+      appendLog(config, 'push-guard.log', guard.logLine(verdict, { session: event.session_id, agent: event.agent_id }));
+      const what = verdict.missing.map((action) => `\`${guard.shownText(action).slice(0, 80)}\``).join(', ');
+      const feed = `Push guard${verdict.mode === 'block' ? '' : ' (warning only)'}: ${what} ${verdict.mode === 'block' ? 'was refused' : 'ran'} without the owner's typed go-ahead in this turn${event.agent_id ? ` (agent ${String(event.agent_id).slice(0, 40)})` : ''}`;
+      try { require('../monitor/lib/safe-write').appendFeedLine(path.join(config.stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text: feed }); } catch { /* the feed is best effort */ }
+    }
+    const note = broken ? ` (.claude/monitor.json cannot be used, so this was not written to the log: ${require('../monitor/lib/redact').redact(broken)})` : '';
+    if (verdict.mode === 'block') say({ permissionDecision: 'deny', permissionDecisionReason: guard.denyText(verdict) + note });
+    else say({ additionalContext: guard.warnText(verdict) + note });
   } catch (error) {
     if (config) appendLog(config, 'hooks.log', `${new Date().toISOString()} guard-push: ${error && error.message}\n`);
+    // block fails closed: the mode is read again when the failure came before it. When even that fails nothing tells this is a monitored
+    // project (a file of the plugin gone, say): on-bash.sh then reads the setting, as below.
+    if (!mode && where) { try { const roots = rootsOf(where); mode = roots.length ? modeOf(roots) : 'off'; } catch { /* not known */ } }
     if (mode === 'block') say({ permissionDecision: 'deny', permissionDecisionReason: `Refused by the AgentDesk push guard: it could not check this command (${String(error && error.message).slice(0, 200)}), and it is set to block. Ask the owner, or wait until the guard works again.` });
     else if (error && error.code === 'MODULE_NOT_FOUND') process.exitCode = 1; // a file of the plugin is gone: on-bash.sh reads the setting
   }

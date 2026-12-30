@@ -8,7 +8,7 @@ const path = require('path');
 const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 const { pidAlive } = require('./file-lock');
-const { listWithStart, LSTART_WIDTH } = require('./platform');
+const { listWithStart, LSTART_WIDTH, startMs, START_FORMAT } = require('./platform');
 
 const SIM_CLAIM_KEEP_MS = 7 * 24 * 3600 * 1000;
 const BOOT_SLACK_MS = 60 * 1000;
@@ -53,7 +53,14 @@ const pinBootedSims = (stateDir, sims, options) => {
   return toPin.map((sim) => sim.udid);
 };
 
-const unclaim = (stateDir, id, options) => update(stateDir, (claims) => { delete claims.procs[id]; delete claims.sims[id]; }, options);
+// Whether there was a claim to take away. A udid is matched in any case: claimSim stores it as simctl spells it.
+const unclaim = (stateDir, id, options) => {
+  let removed = false;
+  update(stateDir, (claims) => {
+    for (const list of [claims.procs, claims.sims]) for (const key of Object.keys(list)) if (key.toLowerCase() === String(id).toLowerCase()) { delete list[key]; removed = true; }
+  }, options);
+  return removed;
+};
 
 // A simulator claimed before it booted is ours when it booted after the claim; pinBootedSims then pins the claim to that boot
 // (in every janitor round that looks at simulators and may write: --apply and --watch).
@@ -61,7 +68,7 @@ function isSimClaimed(claims, udid, start) {
   const claim = claims.sims[udid];
   if (!claim || !start) return false;
   if (claim.start) return claim.start === start;
-  const bootedAt = Date.parse(start);
+  const bootedAt = startMs(start, START_FORMAT); // read now (janitor.js, inspectPids): in UTC, not in the local time Date.parse assumes
   return !Number.isNaN(bootedAt) && bootedAt >= (Date.parse(claim.at) || Infinity) - BOOT_SLACK_MS;
 }
 

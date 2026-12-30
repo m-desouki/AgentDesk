@@ -30,7 +30,10 @@ const readTasks = (dir) => {
   try { names = fs.readdirSync(dir).filter((name) => name.endsWith('.md')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   return names.map((name) => {
     // a task file that cannot be read counts as open: the cap must not grow because of it
-    try { return parseFrontmatter((readFolderFile(dir, name) ?? '').replace(/\r\n/g, '\n')); } catch (e) { return e.code === 'ENOENT' ? {} : { id: name }; }
+    try {
+      const text = readFolderFile(dir, name); // null: not a file to read (too big, a link out of the folder)
+      return text === null ? { id: name } : parseFrontmatter(text.replace(/\r\n/g, '\n'));
+    } catch (e) { return e.code === 'ENOENT' ? {} : { id: name }; }
   });
 };
 const openTaskCount = (config) => openIn(readTasks(path.join(config.backlogDir, 'tasks')));

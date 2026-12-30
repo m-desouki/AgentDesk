@@ -5,7 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const { git, makeProject } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
-const { LEDGER, mergeGuarded } = require('../plugin/monitor/lib/merge-guarded');
+const { spawnSync } = require('child_process');
+const { LEDGER, mergeGuarded, fastForward } = require('../plugin/monitor/lib/merge-guarded');
+const { mergeWorktrees } = require('../plugin/monitor/lib/merge-owner');
+const MONITOR_LIB = path.join(__dirname, '..', 'plugin', 'monitor', 'lib');
 
 // main and `work` each have a commit of their own, so the merge is a new commit that neither branch has.
 const setUp = ({ config = {}, workFile = 'work.txt' } = {}) => {
@@ -22,6 +25,7 @@ const setUp = ({ config = {}, workFile = 'work.txt' } = {}) => {
   const head = () => git(root, 'rev-parse', 'refs/heads/main');
   return {
     root, head, base: head(), tip: git(root, 'rev-parse', 'refs/heads/work'),
+    project,
     merge: (runGate) => mergeGuarded({ config: loadConfig({ cwd: root, env: {} }), task: 'TASK-7', branch: 'work', runGate }),
     ledger: () => { try { return fs.readFileSync(path.join(project.stateDir, LEDGER), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } },
     worktrees: () => git(root, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length,
@@ -94,4 +98,57 @@ test('a conflict, and a main checkout that is not on a protected branch, stop be
     await assert.rejects(project.merge(gate.run), message);
     assert.deepEqual([gate.calls.length, project.head(), project.ledger(), project.worktrees()], [0, project.base, [], 1]);
   }
+});
+
+// TASK-644 (A4-3): a merge killed outside its gate left a locked worktree that nobody could tell from one in use
+test('the temporary worktree\'s lock names this process, so one left by a dead merge can be known', async () => {
+  const project = setUp();
+  let listed = [];
+  const { outcome } = await project.merge(gateStub('pass', ({ config }) => { listed = mergeWorktrees(git(config.repo, 'worktree', 'list', '--porcelain')); }).run);
+  assert.equal(outcome, 'merged');
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].pid, process.pid);
+  assert.match(listed[0].reason, /^a merge \(pid \d+(?:, started [\w :.+-]+)?(?:, space [\w-]+)?\) is tested here$/); // the pid space since TASK-672 (none where it cannot be read)
+  assert.equal(listed[0].space, require('../plugin/monitor/lib/file-lock').pidSpace() || '');
+});
+
+test('a stop that comes while no gate runs removes the worktree and ends the merge', () => {
+  const project = setUp();
+  const script = path.join(project.root, '..', `stop-${path.basename(project.root)}.js`);
+  fs.writeFileSync(script, `
+    const { loadConfig } = require(${JSON.stringify(path.join(MONITOR_LIB, 'config'))});
+    const { mergeGuarded } = require(${JSON.stringify(path.join(MONITOR_LIB, 'merge-guarded'))});
+    // no child runs: the gate stub sends the stop to this very process and never answers
+    const runGate = () => { process.kill(process.pid, 'SIGTERM'); return new Promise(() => { setInterval(() => {}, 1000); }); };
+    mergeGuarded({ config: loadConfig({ cwd: ${JSON.stringify(project.root)}, env: {} }), task: 'TASK-7', branch: 'work', runGate });
+  `);
+  const out = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(out.status, 143, out.stderr);
+  assert.deepEqual([project.worktrees(), project.head(), project.ledger()], [1, project.base, []]);
+});
+
+// TASK-644 (A4-9): one rule for both forms
+test('a gate whose checkout had files before its tests writes no line; files the tests left behind do not count', async () => {
+  for (const [record, outcome] of [[{ dirty: true, dirtyAtStart: true }, 'not-run'], [{ dirty: true }, 'merged']]) {
+    const project = setUp();
+    const write = ({ config, task, commit }) => {
+      fs.mkdirSync(config.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(config.stateDir, 'checks.json'), JSON.stringify({ [task]: { task, result: 'passed', commit, ...record } }));
+    };
+    const result = await project.merge(gateStub('pass', write).run);
+    assert.equal(result.outcome, outcome, result.line);
+    assert.equal(project.ledger().length, outcome === 'merged' ? 1 : 0);
+  }
+});
+
+// TASK-644 (A4-8): the owner may switch branch between the end of the gate and the move
+test('the move is refused when the main checkout is on another branch now, or the protected branch moved', () => {
+  const project = setUp();
+  const { root, base, tip } = project;
+  git(root, 'checkout', '-q', '-b', 'other');
+  assert.match(fastForward(root, 'main', base, tip), /^the main checkout is now on "other", not main$/);
+  assert.equal(git(root, 'rev-parse', 'refs/heads/other'), base, 'the other branch did not move');
+  git(root, 'checkout', '-q', 'main');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'meanwhile');
+  assert.match(fastForward(root, 'main', base, tip), /^main moved since the gate began$/);
 });

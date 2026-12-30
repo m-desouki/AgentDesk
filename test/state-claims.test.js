@@ -7,7 +7,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { PLUGIN_DIR, git, makeStartedProject, projectEnv, readJson } = require('./helpers');
 const { claimsIn, mismatchOf, SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
-const { changeCredit } = require('../plugin/monitor/lib/credit-spend');
+const { changeCredit, creditFile } = require('../plugin/monitor/lib/credit-spend');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -35,10 +35,10 @@ const stopAt = (project, message, event = {}) => {
   return reason.includes('a state that the record does not show') ? reason : '';
 };
 
-const writeTask = (project, id, status) => {
+const writeTask = (project, id, status, labels = []) => {
   const dir = path.join(project.root, 'backlog', 'tasks');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id.toLowerCase()} - Sample.md`), `---\nid: ${id}\ntitle: Sample\nstatus: ${status}\ncreated_date: '${ago(MINUTE)}'\nlabels: []\ndependencies: []\n---\n\ntext\n`);
+  fs.writeFileSync(path.join(dir, `${id.toLowerCase()} - Sample.md`), `---\nid: ${id}\ntitle: Sample\nstatus: ${status}\ncreated_date: '${ago(MINUTE)}'\nlabels: [${labels.join(', ')}]\ndependencies: []\n---\n\ntext\n`);
 };
 const writeState = (project, name, value) => fs.writeFileSync(path.join(project.stateDir, name), JSON.stringify(value));
 const agent = (task, extra = {}) => ({ id: `exec-${task}`, role: 'executor', status: 'working', task, note: `${task} build it`, startedAt: ago(5 * MINUTE), updatedAt: ago(5 * MINUTE), agentId: `a-${task}`, session: 's1', recordedBy: 'hook', ...extra });
@@ -77,6 +77,32 @@ test('with the credit on, the snapshot tells the free places and the open tasks 
   assert.ok(AGENTDESK_HOME, 'never the owner\'s record');
   changeCredit(project.root, { enabled: true }, { AGENTDESK_HOME });
   assert.match(snapshotAt(project), /Console credit: on, \$10\.00 left, 3 of 3 places free, 2 open tasks without credit-ok\.$/);
+});
+
+// TASK-659: only a task that could start counts, and the first builds that went past the credit with [sub: …] are counted
+test('with the credit on, only tasks that could start count as without credit-ok, and first builds past the credit are told', () => {
+  const project = makeProject();
+  writeTask(project, 'TASK-7', 'To Do'); // counts
+  writeTask(project, 'TASK-8', 'To Do', ['hold']);
+  writeTask(project, 'TASK-9', 'To Do', ['later']);
+  writeTask(project, 'TASK-10', 'To Do', ['needs-decision']);
+  writeTask(project, 'TASK-11', 'To Do'); // an agent works on it
+  writeTask(project, 'TASK-12', 'To Do'); // ran on the credit once
+  writeTask(project, 'TASK-13', 'To Do', ['credit-ok']);
+  writeTask(project, 'TASK-14', 'To Do'); // counts
+  const { AGENTDESK_HOME } = projectEnv(project);
+  assert.ok(AGENTDESK_HOME, 'never the owner\'s record');
+  changeCredit(project.root, { enabled: true }, { AGENTDESK_HOME });
+  const file = creditFile(project.root, { AGENTDESK_HOME });
+  assert.ok(file.startsWith(AGENTDESK_HOME));
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), tried: ['task-12'] })); // as the hook reads it: worksOn
+  const build = (task, minutes, extra = {}) => agent(task, { id: `exec-${task}-${minutes}`, status: 'done', startedAt: ago(minutes * MINUTE), ...extra });
+  withAgents(project, agent('TASK-11'),
+    build('TASK-20', 50, { creditReason: 'needs tests and git worktree' }), build('TASK-20', 40), // one task: its first build counts once
+    build('TASK-21', 30), build('TASK-22', 20, { creditReason: 'needs a browser' }),
+    build('TASK-24', 45, { role: undefined, credit: true }), build('TASK-24', 15, { creditReason: 'needs a browser' }), // built on the credit first: its fix round is no first build
+    agent('TASK-23', { id: 'rev-TASK-23', role: 'reviewer', creditReason: 'x y z' })); // no build
+  assert.match(snapshotAt(project), /Console credit: on, \$10\.00 left, 3 of 3 places free, 2 open tasks without credit-ok, 2 of the last 4 first builds went past the credit with \[sub:\]\.$/);
 });
 
 test('no snapshot: nothing under way, a background result, or the reminders turned off', () => {

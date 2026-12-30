@@ -101,3 +101,14 @@ test('GE10: gate.streamEvents must be true or false', () => {
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /gate\.streamEvents/);
 });
+
+// TASK-676 (audit P4-F6): a lane that runs node's tests and then another runner in one command
+test('after node\'s closing list the next runner\'s failures are reported and counted again', () => {
+  const lines = ['✖ a (1ms)', 'ℹ tests 2', '✖ failing tests:', '', 'test at x.test.js:3:1', '✖ a (1ms)', '  AssertionError: no', '      at x', '', ' RUN  v3.0.0 /repo', ' FAIL  src/a.test.ts > suite > name'];
+  assert.deepEqual(emitted(lines).filter((line) => line.startsWith('GATE-FAIL')), ['GATE-FAIL full unknown:0 "a"', 'GATE-FAIL full src/a.test.ts:0 "suite > name"']);
+  const { parseLine, newStats } = require('../plugin/monitor/lib/gate-live');
+  const stats = newStats();
+  lines.forEach((line) => parseLine(stats, line));
+  assert.equal(stats.inSummary, false);
+  assert.ok(stats.failures.some((failure) => JSON.stringify(failure).includes('suite > name')), JSON.stringify(stats.failures));
+});

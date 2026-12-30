@@ -96,7 +96,7 @@ const meetHost = (stream, { root, ms, onChange, onGone, clean }) => new Promise(
     } else if (message.view) {
       view = clean.view(message.view);
       if (hello && !isMet) { isMet = true; clearTimeout(timer); resolve(host); }
-    } else if (message.reply) { asked.get(message.reply)?.([message.status, message.value]); asked.delete(message.reply); }
+    } else if (message.reply) { const settle = asked.get(message.reply); if (typeof settle === 'function') settle([message.status, message.value]); asked.delete(message.reply); }
     else if (message.change && isMet) onChange(message.change);
   };
   wire = openWire(stream, { isGood: isFromHost, maxLine: MAX_FROM_HOST, onMessage, onGone: () => {
@@ -164,7 +164,7 @@ const createCredit = ({ version, ...options }) => {
       where = 'looking';
       const { args, env: given } = module.exports.hostCommand(options, env);
       try {
-        const child = spawn('/bin/sh', args, { cwd: '/', env: given, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+        const child = spawn('/bin/sh', args, { cwd: '/', env: given, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'], windowsHide: true });
         child.on('error', () => {});
         child.unref();
         toHost(await meet(child.stdio[3], START_MS));

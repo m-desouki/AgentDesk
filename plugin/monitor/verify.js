@@ -39,10 +39,11 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const gateLock = require('./lib/gate-lock');
 const machineLock = require('./lib/machine-lock');
 const gateEstimate = require('./lib/gate-estimate');
+const { bumpGateTally } = require('./lib/gate-tally');
 const gateEvents = require('./lib/gate-events');
 const { envValue, envName, OLD_NAMES, withoutProjectPointers } = require('./lib/env-names');
 // set for one gate (by `merge`, or by hand); its lane does not get them (see laneEnv)
-const GATE_CHOICE_NAMES = ['AGENTDESK_GATE_LANE', OLD_NAMES.AGENTDESK_GATE_LANE, 'AGENTDESK_GATE_BATCH'];
+const GATE_CHOICE_NAMES = ['AGENTDESK_GATE_LANE', OLD_NAMES.AGENTDESK_GATE_LANE, 'AGENTDESK_GATE_BATCH', 'AGENTDESK_GATE_MERGE', 'AGENTDESK_GATE_NO_TALLY'];
 const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
@@ -64,7 +65,9 @@ const FLAGS = ['--no-stream', '--events-only'];
 const argv = process.argv.slice(2);
 const flags = argv.filter((arg) => arg.startsWith('--'));
 const unknownFlag = flags.find((flag) => !FLAGS.includes(flag));
-const [task, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
+const [given, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
+// `gate task-12` is TASK-12's gate: one record, one log and one lock, the ones the page and `merge` read
+const task = /^TASK-\d+(?:\.\d+)*$/i.test(given || '') ? given.toUpperCase() : given;
 if (!task || unknownFlag) { console.error(`${unknownFlag ? `gate: unknown option ${unknownFlag}\n` : ''}usage: ${cliCommand('gate <TASK-n|MAIN> [checkout] [--no-stream | --events-only]')}`); process.exit(2); }
 if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(2); }
 const eventsOnly = flags.includes('--events-only');
@@ -100,7 +103,7 @@ if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`${e
 
 // Why there is no commit to record ('' when there is one). Said once, in words; git's own "fatal: ..." lines, one per call, are not shown.
 const noCommitWhy = fs.existsSync(target) ? gitProblem(target) : '';
-const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', noCommitWhy ? 'ignore' : 'inherit'] }).trim(); } catch { return ''; } };
+const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', noCommitWhy ? 'ignore' : 'inherit'], windowsHide: true }).trim(); } catch { return ''; } };
 const commandHash = (command) => require('crypto').createHash('sha256').update(String(command).trim()).digest('hex').slice(0, 8);
 const readCache = () => readStateJsonOr(CACHE, {});
 
@@ -112,7 +115,7 @@ const readCheckout = () => {
   const tree = git('rev-parse', 'HEAD^{tree}');
   // a `git status` that fails says nothing about the checkout: that is "not known to be clean", never "clean"
   let clean = false;
-  try { clean = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === ''; } catch { clean = false; }
+  try { clean = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim() === ''; } catch { clean = false; }
   let scripts = {};
   try { scripts = JSON.parse(readPlainFile(path.join(target, 'package.json'))).scripts || {}; } catch {}
   const requested = config.gate.lanes[requestedLane];
@@ -269,7 +272,7 @@ const browserPlan = (checkout) => {
   if (checkout.lane === 'full') return { browser: true, line: '' };
   const command = config.gate.lanes[checkout.lane].planCommand;
   if (!command) return { browser: false, line: '' };
-  const run = spawnSync(command, { cwd: target, env: withoutProjectPointers(), shell: true, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const run = spawnSync(command, { cwd: target, env: withoutProjectPointers(), shell: true, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let files = null;
   if (run.status === 0) {
     try { const plan = JSON.parse(String(run.stdout).trim().split('\n').pop()); if (Array.isArray(plan.browserFiles)) files = plan.browserFiles.map(String); } catch { /* not a plan line */ }
@@ -351,9 +354,14 @@ const feedMachine = (kind, text) => {
 const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };
 process.on('exit', () => { if (queuedAt) markQueued(false); });
 const holderLine = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'}${view.lane ? `, ${view.lane} lane` : ''}) runs since ${view.since || '?'}${view.leftSeconds !== null ? `, about ${view.leftSeconds}s left` : ''}` : 'another heavy run is under way (holder unknown)');
+// owner, ownerStartC: this process, its start time in one language and time zone (lib/merge-owner.js stableStart). The waits block the
+// event loop, so no signal handler could run in them: a gate killed while it waits writes nothing more, and the janitor tells such a
+// record from a live one by these two (lib/janitor-rules.js runningGates, TASK-644 audit A4-11).
+let ownStartC = null;
 const recordQueued = (wait) => {
   const seen = readCheckout();
-  record({ result: 'running', phase: 'queued', queuedAt, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), wait });
+  if (ownStartC === null) ownStartC = require('./lib/merge-owner').stableStart(process.pid);
+  record({ result: 'running', phase: 'queued', queuedAt, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), wait, owner: process.pid, ...(ownStartC ? { ownerStartC: ownStartC } : {}) });
 };
 const takeMachine = (lane) => {
   let lastKey = null;
@@ -415,39 +423,40 @@ const loadWaitLine = (() => {
   const loadCard = require('./lib/load-card');
   const cardTools = loadCard.systemCard({ config, task, translate, minutesText });
   // a card an earlier run of this gate left open (it was killed while it waited) is closed first
-  const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && gateLock.procStart(pid) === start; };
   const proven = (card, id, start) => loadCard.isLoadCard({ backlogDir: config.backlogDir, stateDir: STATE, card, task: id, gateStart: start, translate, language: config.language });
-  loadCard.sweepOrphans({ stateDir: STATE, alive: sameProcess, supersede: cardTools.supersede, proven, feed: feedMachine, translate, language: config.language, only: task });
+  loadCard.sweepOrphans({ stateDir: STATE, alive: loadCard.gateRuns, supersede: cardTools.supersede, proven, feed: feedMachine, translate, language: config.language, only: task });
   const card = loadCard.createLoadCard({
     ...cardTools, task, language: config.language, translate, feed: feedMachine,
     remember: (id) => loadCard.rememberCard(STATE, { card: id, task, pid: process.pid, start: gateLock.procStart(process.pid) }),
     forget: () => loadCard.forgetCard(STATE, task),
     afterMs: Number(envValue('AGENTDESK_GATE_LOAD_CARD_S') ?? 1800) * 1000,
   });
-  const busy = (load) => {
+  // waitedMs: awake time, as waitForLoad counts it (a closed lid is no time waited for the 30-minute card; TASK-672, audit P4-F22)
+  const busy = (load, waitedMs = 0) => {
     guardHeld = guardHolds();
     if (guardHeld) return true; // the danger level: the monitor holds every new gate, and no card can start one
     const over = loadMax > 0 && load > loadMax;
-    return over && !card.poll({ over, waitedMs: Date.now() - startedWait, load, limit: loadMax });
+    return over && !card.poll({ over, waitedMs, load, limit: loadMax });
   };
   const say = (load) => ({ load: load.toFixed(1), limit: loadMax });
   const turn = wantsMachine ? machineLock.claimTurn({ info: { project: config.name, task, lane: laneBefore } }) : null;
   const { sleep } = require('./lib/file-lock');
   // No claim while the load guard holds this gate (it cannot take the lock then), and none after 10 minutes of waiting: the load may
   // come from something else than tests, and a card may wait for the owner (30 minutes), so test runs are not held back for that.
-  const claimMs = 10 * 60 * 1000;
+  const claimed = machineLock.awakeClock(); // awake time: a closed lid is no time of the claim
   // the poll is as long as the mark stays fresh (30 s), so the mark is beaten in shorter steps
   const sleepClaiming = (ms) => {
     for (let left = ms; left > 0; left -= 1000) {
-      if (guardHeld || Date.now() - startedWait >= claimMs) turn?.drop(); else turn?.beat();
+      if (claimed() >= machineLock.CLAIM_MS || guardHeld) turn?.drop(); else turn?.beat();
       sleep(Math.min(left, 1000));
     }
   };
   const result = gateSafety.waitForLoad({
-    max: loadMax, busy, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: sleepClaiming, remindMs: LOAD_REMIND_MS,
+    max: loadMax, busy, canGiveUp: () => !guardHeld, waitMs: loadWaitSeconds * 1000, // AGENTDESK_GATE_LOAD_WAIT_S limits the wait for the load, never the guard's hold (P4-F21)
+    pollMs: loadPollSeconds * 1000, sleep: sleepClaiming, remindMs: LOAD_REMIND_MS,
     onWait: (load) => {
       emitEvent('GATE-STEP waiting-for-load');
-      console.log(`${task}: waiting, ${guardHeld ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
+      console.log(`${task}: waiting, ${guardHeld ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) && !guardHeld ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
       if (!queuedAt) queuedAt = now();
       markQueued(true);
       recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, held: guardHeld });
@@ -511,13 +520,14 @@ const preflight = () => {
   if (!config.janitor.enabled) return 'janitor pre-flight skipped (janitor.enabled is false)';
   try {
     // a failed janitor says why in the gate log (lib/gate-preflight.js); it used to say only "exit 1" and hid a crash for ten days
-    return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--from-worktree', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000 }));
+    return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--from-worktree', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000, windowsHide: true }));
   } catch (e) { return describePreflight({ error: e }); }
 };
 const preflightLine = preflight();
 
 // A fresh worktree has no node_modules: link the main checkout's, or fail now with what to run (lib/gate-preflight.js)
-const modules = ensureNodeModules({ target, mainRepo: config.repo });
+// AGENTDESK_GATE_MERGE: set by `merge` (lib/merge-guarded.js): its node_modules must be for its own package-lock.json
+const modules = ensureNodeModules({ target, mainRepo: config.repo, merge: envValue('AGENTDESK_GATE_MERGE') === '1' });
 if (!modules.ok) {
   console.error(`${task}: not run: ${modules.line}`);
   record({ result: 'failed', exitCode: 1, commit, tree, lane, ...(tested.clean ? {} : { dirty: true }), finishedAt: now(), note: `not run: ${modules.line}` });
@@ -525,7 +535,8 @@ if (!modules.ok) {
   process.exit(1);
 }
 
-// dirty: the checkout had uncommitted or untracked files, so the tests covered more than `commit`. The record says so.
+// dirty: the checkout had uncommitted or untracked files, so the tests covered more than `commit`. The record says so. dirtyAtStart: it
+// had them before the tests began; files the tests left behind make it dirty only (`merge` judges a gate by dirtyAtStart).
 const dirtyFlag = (dirty) => (dirty ? { dirty: true } : {});
 const fellBack = lane !== requestedLane; // a branch without the fast script ran the full lane: an older suite, not a sample
 const batteryLine = gateSafety.batteryWarning();
@@ -640,7 +651,10 @@ const finish = (status, signal) => {
   const finishedAt = now();
   const stopped = !ok && !moved && (!timedOut && !!signal) || interrupted; // a time-limit failure stays failed; a gate someone stopped, or one the machine slept through, is not a failed gate
   const verdict = ok ? 'passed' : interrupted ? 'interrupted' : stopped ? 'stopped' : 'failed';
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', ...(interrupted ? { interrupted: 'sleep', sleptSeconds } : {}), exitCode: interrupted ? EXIT_INTERRUPTED : moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(pausedSeconds ? { pausedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', ...(interrupted ? { interrupted: 'sleep', sleptSeconds } : {}), exitCode: interrupted ? EXIT_INTERRUPTED : moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), ...(tested.clean ? {} : { dirtyAtStart: true }), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(pausedSeconds ? { pausedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
+  // the project's gate count (lib/gate-tally.js): a gate that ran and passed or failed; a stopped one and a sleep are no verdict.
+  // Not for the remote gate's recheck (AGENTDESK_GATE_NO_TALLY): that gate counts once, with its final result.
+  if ((ok || !stopped) && process.env.AGENTDESK_GATE_NO_TALLY !== '1') { try { bumpGateTally(STATE, ok ? 'passed' : 'failed'); } catch { /* the count is a convenience: a gate never fails over it */ } }
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
@@ -673,7 +687,7 @@ const sleepSampleMs = Number(process.env.MONITOR_SLEEP_SAMPLE_MS) || gateSafety.
 const sleep = gateSafety.sleepWatch({ sampleMs: sleepSampleMs, jumpMs: Number(process.env.MONITOR_SLEEP_JUMP_MS) || undefined });
 const sleepTimer = setInterval(sleep.sample, sleepSampleMs);
 sleepTimer.unref();
-const child = spawn(launch.command, launch.args, spawnOptions);
+const child = spawn(launch.command, launch.args, { ...spawnOptions, windowsHide: true });
 // the holder file now names the test group (a gate killed outright leaves it running: the next holder waits for it) and the real start,
 // from which the cap a waiter judges this gate by is counted
 if (child.pid) machine?.update({ pgid: child.pid, runAt: now(), maxSeconds: runCapSeconds });

@@ -131,6 +131,14 @@ test('asked: the idle reminder does not say the same task again', () => {
   assert.ok(readJson(path.join(project.stateDir, 'hook-nudges.json')).statuses['idle:TASK-12']);
 });
 
+test('a zero-padded task asked about after a hand-back of TASK-3 is named as its file has it, so the idle reminder stays off', () => {
+  const project = quietProject();
+  writeTask(project.root, 'TASK-003', 'In Progress');
+  withAgents(project, row('TASK-3'));
+  assert.match(stop(project), /TASK-003/);
+  assert.ok(readJson(path.join(project.stateDir, 'hook-nudges.json')).statuses['idle:TASK-003']);
+});
+
 test('the agent continued on another task: the hand-back asked about is not asked about again', () => {
   const project = check({}, true);
   writeTask(project.root, 'TASK-13', 'In Progress');

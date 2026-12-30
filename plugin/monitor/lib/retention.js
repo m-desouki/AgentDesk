@@ -27,11 +27,16 @@ const pruneDetails = (file, archiveFile, finished, { now = Date.now(), keepDays 
   return ids;
 };
 
-// The finished cards of a state snapshot, as pruneDetails wants them.
-const finishedCards = (state) => {
+// The finished cards of a state snapshot, as pruneDetails wants them. closedAt(id): when a decision was closed (ms), NaN when not
+// known; its own date is the day it was made, which would archive a long-open one the day it closes.
+const finishedCards = (state, closedAt = () => NaN) => {
   const out = new Map();
   for (const t of (state && state.tasks) || []) if (t && t.status === 'Done') out.set(t.id, t.updated_date || t.created_date);
-  for (const d of (state && state.decisions) || []) if (d && d.open === false) out.set(d.id, d.date || d.created_date);
+  for (const d of (state && state.decisions) || []) if (d && d.open === false) {
+    const closed = closedAt(d.id);
+    const made = d.date || d.created_date;
+    out.set(d.id, Number.isFinite(closed) && !(closed < timeOf(made)) ? new Date(closed).toISOString() : made);
+  }
   return out;
 };
 

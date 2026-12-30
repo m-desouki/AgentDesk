@@ -10,11 +10,38 @@ const SEEN_FILE = 'owner-seen.json';
 const MAX_ITEMS = 100;
 const CLOCK_SLACK_MS = 60 * 1000;
 
-const REMINDER = /^\s*<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/;
+// Blocks the harness wraps in a tag: <name ...>…</name ...>. Current Claude Code writes the same random id on both tags, and a block's
+// text may hold a bare closing tag of its own: an opening tag with an id ends at the closing tag with that id, and only without one
+// at a bare closing tag (an older harness writes the id on the opening tag only) (TASK-642).
+// { text: what is left, cut: the blocks taken out, unpaired: a tag of that name is left without its other half }
+const ID_OF = /\bid\s*=\s*"([^"]*)"/;
+const cutTagged = (input, name) => {
+  let text = String(input ?? '');
+  const cut = [];
+  const open = new RegExp(`<${name}\\b([^>]*)>`);
+  for (let found = open.exec(text); found; found = open.exec(text)) {
+    const id = (ID_OF.exec(found[1]) || [])[1];
+    const after = found.index + found[0].length;
+    const rest = text.slice(after);
+    const end = (id !== undefined && new RegExp(`<\\/${name}\\b[^>]*\\bid\\s*=\\s*"${id.replace(/[^\w-]/g, '\\$&')}"[^>]*>`).exec(rest))
+      || new RegExp(`<\\/${name}\\s*>`).exec(rest); // an older harness: no id on the closing tag
+    if (!end) return { text, cut, unpaired: true };
+    cut.push(text.slice(found.index, after + end.index + end[0].length));
+    // nothing in its place at the start of a line: four spaces there would make the owner's next words an indented, quoted line
+    const gap = found.index === 0 || text[found.index - 1] === '\n' ? '' : ' ';
+    text = `${text.slice(0, found.index)}${gap}${text.slice(after + end.index + end[0].length)}`;
+  }
+  return { text, cut, unpaired: new RegExp(`<\\/?${name}\\b`).test(text) };
+};
+const leadingReminder = (text) => {
+  if (!/^\s*<system-reminder\b/.test(text)) return '';
+  const { cut } = cutTagged(text, 'system-reminder');
+  return cut.length && text.trimStart().startsWith(cut[0]) ? cut[0] : '';
+};
 const NOT_OWNER = /^\s*(?:<(?:task-notification|agent-message|cross-session-message|side-sessions-event|ci-monitor-event|system-reminder)\b|\[SYSTEM NOTIFICATION|\[Request interrupted|Another Claude session sent a message|This session is being continued from|The app was quit while you were working)/;
 const isOwnerPrompt = (prompt) => {
   let text = String(prompt || '');
-  while (REMINDER.test(text)) text = text.replace(REMINDER, '');
+  for (let reminder = leadingReminder(text); reminder; reminder = leadingReminder(text)) text = text.trimStart().slice(reminder.length);
   return !!text.trim() && !NOT_OWNER.test(text);
 };
 
@@ -73,4 +100,4 @@ const finishedSince = ({ seen, agents = {}, checks = {}, deploy = {}, now = Date
   return { since: new Date(since).toISOString(), items: kept.sort(newestFirst) };
 };
 
-module.exports = { isOwnerPrompt, noteOwnerMessage, finishedSince, SEEN_FILE };
+module.exports = { cutTagged, isOwnerPrompt, noteOwnerMessage, finishedSince, SEEN_FILE };

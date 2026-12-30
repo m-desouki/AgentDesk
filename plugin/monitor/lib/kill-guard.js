@@ -23,15 +23,29 @@
 const { oneWord, inQuotes } = require('./plain-name');
 const baseName = (token) => String(token).slice(String(token).lastIndexOf('/') + 1);
 
-// Lines of a here-document are data (a commit message, a file being written), not commands.
+// Lines of a here-document are data (a commit message, a file being written), not commands; except when a shell runs them:
+// `bash <<'EOF'`, `sh -s <<EOF`, `cat <<EOF | bash` (TASK-672, audit P3-F14). Then the body stays and is read as commands.
+const SHELL_WORD = /^(?:ba|z|da)?sh$/;
+const runsBody = (before, after) => {
+  const words = before.split(/[;&|(]/).pop().trim().split(/\s+/).filter(Boolean);
+  const { argv } = unwrap(words);
+  if (argv.length && SHELL_WORD.test(baseName(argv[0]))) return true;
+  const piped = /\|\s*([^|;&]*)/.exec(after);
+  if (!piped) return false;
+  const next = unwrap(piped[1].trim().split(/\s+/).filter(Boolean)).argv;
+  return next.length > 0 && SHELL_WORD.test(baseName(next[0]));
+};
 const stripHeredocs = (text) => {
   const out = [];
   let until = null;
   for (const line of String(text).split('\n')) {
-    if (until !== null) { if ((until.tabs ? line.replace(/^\t+/, '') : line) === until.word) until = null; continue; }
+    if (until !== null) {
+      if ((until.tabs ? line.replace(/^\t+/, '') : line) === until.word) until = null; else if (until.keep) out.push(line);
+      continue;
+    }
     out.push(line);
     const m = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w.-]*))/.exec(line.replace(/<<</g, '   '));
-    if (m) until = { tabs: Boolean(m[1]), word: m[2] || m[3] || m[4] };
+    if (m) until = { tabs: Boolean(m[1]), word: m[2] || m[3] || m[4], keep: runsBody(line.slice(0, m.index), line.slice(m.index + m[0].length)) };
   }
   return out.join('\n');
 };
@@ -78,6 +92,15 @@ const splitCommands = (text) => {
 };
 
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'builtin', 'env', '!', '{', '}', 'then', 'do', 'else', 'if', 'elif', 'while', 'until', 'nice']);
+const WRAPPER_VALUE_OPTS = {
+  sudo: new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U', '-r', '-t']),
+  env: new Set(['-u', '-C', '-S', '-P']),
+  nice: new Set(['-n']),
+  exec: new Set(['-a']),
+  command: new Set(),
+  time: new Set(['-f', '-o']),
+  nohup: new Set(),
+};
 const XARGS_VALUE_OPTS = new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-J', '-R', '-S']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 
@@ -88,7 +111,18 @@ const unwrap = (words) => {
   let viaXargs = false;
   for (let guard = 0; guard < 12 && rest.length; guard++) {
     const head = baseName(rest[0]);
-    if (/^[A-Za-z_]\w*=/.test(rest[0]) || WRAPPERS.has(head)) { rest = rest.slice(1); continue; }
+    if (/^[A-Za-z_]\w*=/.test(rest[0]) || WRAPPERS.has(head)) {
+      rest = rest.slice(1);
+      // the wrapper's own options go too: `sudo -n pkill`, `env -u X killall`, `nice -n 5 pkill` (TASK-672, audit P3-F15)
+      const values = WRAPPER_VALUE_OPTS[head];
+      if (!values) continue;
+      while (rest.length && rest[0].startsWith('-') && rest[0] !== '-') {
+        if (rest[0] === '--') { rest = rest.slice(1); break; }
+        if (head === 'command' && /^-[a-zA-Z]*[vV]/.test(rest[0])) return { argv: [], viaXargs }; // `command -v pkill` only looks it up
+        rest = rest.slice(values.has(rest[0]) ? 2 : 1);
+      }
+      continue;
+    }
     if (head === 'timeout') { rest = rest.slice(1); while (rest.length && rest[0].startsWith('-')) rest = rest.slice(/^-[ks]$/.test(rest[0]) ? 2 : 1); rest = rest.slice(1); continue; }
     if (head === 'xargs') {
       viaXargs = true;

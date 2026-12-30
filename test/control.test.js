@@ -90,10 +90,11 @@ test('recordState needs the pid, its start time and the script name to agree', (
   const root = tmpDir();
   const janitor = 'node /x/monitor/janitor.js --watch';
   const state = (record, inspect, cwd = root) => recordState(record, 'janitor', { inspect, cwdOf: () => cwd, root });
-  assert.equal(state({ pid: self, procStart: 'A' }, ps('A', janitor)), 'running');
-  assert.equal(state({ pid: self, procStart: 'A' }, ps('B', janitor)), 'gone', 'the pid was reused');
-  assert.equal(state({ pid: self, procStart: 'A' }, ps('A', 'sleep 300')), 'gone');
-  assert.equal(state({ pid: self, procStart: 'A' }, () => new Map()), 'unknown', 'ps blocked: nothing can be proven');
+  const A = { pid: self, procStart: 'A', startFormat: 'C UTC' }; // written by this version: read in C and UTC
+  assert.equal(state(A, ps('A', janitor)), 'running');
+  assert.equal(state(A, ps('B', janitor)), 'gone', 'the pid was reused');
+  assert.equal(state(A, ps('A', 'sleep 300')), 'gone');
+  assert.equal(state(A, () => new Map()), 'unknown', 'ps blocked: nothing can be proven');
   assert.equal(recordState({ pid: 2 ** 22 + 99 }, 'janitor', { inspect: ps('A', 'x'), root }), 'gone');
   // a record without a start time: the script name is not enough (every project's janitor has it), the process must run in THIS root
   assert.equal(state({ pid: self }, ps('A', 'sleep 300')), 'gone');
@@ -300,6 +301,36 @@ test('a copy of the project folder never ends the original\'s server, also not a
   fs.renameSync(first.root, moved.root);
   original = moved;
   check(); // its old path is gone, but the process runs in the moved folder, not in the copy
+});
+
+test('recordState: a pid file of an older version, written in another zone or language, is not taken for another process', () => {
+  const { recordState } = require('../plugin/monitor/control.js');
+  const self = process.pid;
+  const NOW = 'Tue Dec 29 12:27:03 2026'; // read now, in C and UTC
+  const ps = (pids) => new Map(pids.includes(self) ? [[self, { start: NOW, command: 'node /x/monitor/janitor.js --watch' }]] : []);
+  const root = tmpDir();
+  const state = (record, cwd = root) => recordState(record, 'janitor', { inspect: ps, cwdOf: () => cwd, root });
+  assert.equal(state({ pid: self, procStart: 'Tue Dec 29 14:27:03 2026' }), 'running', 'the same moment in UTC+2');
+  assert.equal(state({ pid: self, procStart: 'Tue Dec 29 14:27:03 2026', startFormat: 'C UTC' }), 'gone', 'read here too: another process');
+  assert.equal(state({ pid: self, procStart: 'Tue Dec 29 12:30:00 2026' }), 'gone');
+  // another language cannot be read: judged as a record without a start time, by the folder it runs in
+  assert.equal(state({ pid: self, procStart: 'Di. 29 Dez. 14:27:03 2026' }), 'running');
+  assert.equal(state({ pid: self, procStart: 'Di. 29 Dez. 14:27:03 2026' }, '/Users/dev/other-project'), 'gone');
+  assert.equal(state({ pid: self, procStart: 'Di. 29 Dez. 14:27:03 2026' }, ''), 'unknown');
+});
+
+test('init refuses a name of spaces and a repo outside the project, and writes nothing', () => {
+  const port = String(freshPort());
+  for (const args of [['--name', '   '], ['--name', 'demo', '--repo', '../elsewhere']]) {
+    const root = aloneDir();
+    const out = runScript({ root }, 'control.js', ['init', ...args, '--port', port]);
+    assert.equal(out.status, 2, `${args.join(' ')}: ${out.stdout}${out.stderr}`);
+    assert.match(out.stderr, /nothing was set up: .*("name" is required|points outside)/);
+    assert.equal(fs.existsSync(path.join(root, '.claude', 'monitor.json')), false);
+  }
+  const root = aloneDir();
+  assert.equal(runScript({ root }, 'control.js', ['init', '--name', '  shop  ', '--port', port]).status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.claude', 'monitor.json'), 'utf8')).name, 'shop', 'the name is trimmed');
 });
 
 test('init refuses the home folder and a folder that contains a monitored project', async () => {

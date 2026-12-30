@@ -23,14 +23,33 @@ const BACKLOG = { isBuilt: () => false, taskOf: (id) => (id === 'TASK-9' ? { sta
 const refusal = (credit, extra = {}, agents = {}, isBad = false, backlog = {}) => creditFirstRefusal({ credit, launch: launch(extra), agents, isBad, ...BACKLOG, ...backlog });
 
 test('[sub: reason] is taken out of the description and kept; a reason of 3 to 80 characters only', () => {
-  assert.deepEqual(subTagOf('TASK-9 [~30m] build it [sub: needs the test runner]'), { description: 'TASK-9 [~30m] build it', creditReason: 'needs the test runner', isBad: false });
-  assert.deepEqual(subTagOf('TASK-9 [SUB:  runs   npm test ] build'), { description: 'TASK-9 build', creditReason: 'runs npm test', isBad: false });
+  assert.deepEqual(subTagOf('TASK-9 [~30m] build it [sub: needs a browser to look]'), { description: 'TASK-9 [~30m] build it', creditReason: 'needs a browser to look', isBad: false, isWeak: false });
+  assert.deepEqual(subTagOf('TASK-9 [SUB:  needs   SSH to the host ] build'), { description: 'TASK-9 build', creditReason: 'needs SSH to the host', isBad: false, isWeak: false });
   assert.equal(subTagOf(`TASK-9 [sub: ${'x'.repeat(80)}]`).creditReason.length, 80);
   for (const bad of ['TASK-9 [sub: ab]', 'TASK-9 [sub:]', `TASK-9 [sub: ${'x'.repeat(81)}]`]) {
-    assert.deepEqual(subTagOf(bad), { description: bad, creditReason: '', isBad: true }, bad);
+    assert.deepEqual(subTagOf(bad), { description: bad, creditReason: '', isBad: true, isWeak: false }, bad);
   }
-  assert.deepEqual(subTagOf('TASK-9 build'), { description: 'TASK-9 build', creditReason: '', isBad: false });
-  assert.deepEqual(subTagOf(undefined), { description: '', creditReason: '', isBad: false });
+  assert.deepEqual(subTagOf('TASK-9 build'), { description: 'TASK-9 build', creditReason: '', isBad: false, isWeak: false });
+  assert.deepEqual(subTagOf(undefined), { description: '', creditReason: '', isBad: false, isWeak: false });
+});
+
+// TASK-659: a run on the credit edits and a reviewer runs the tests, so tests, git, a worktree or commands are no reason
+test('a [sub: …] reason that only names tests, git, a worktree or commands is weak; any other reason is not (doubt passes)', () => {
+  for (const reason of ['needs tests and git worktree', 'needs the test runner', 'runs npm test', 'must run the tests', 'needs git', 'needs a worktree',
+    'runs commands', 'needs tests + git', 'tests, git, worktree', 'run npm run guards', 'needs to run node scripts', 'يحتاج اختبارات و git',
+    // the review of TASK-659: punctuation, natural phrasings, the Arabic singular
+    'needs tests!', 'needs "tests"', 'needs `npm test`', 'needs tests…', 'needs_tests', "needs test's", 'a credit run cannot run the tests', "a credit run can't run tests",
+    'builder must run tests', 'needs tests now', 'must run tests first', 'needs to run the tests itself', 'needs tests run locally', 'needs tests to verify',
+    'needs tests before commit', 'needs npm install', 'needs a terminal', 'needs bash tool', 'needs TDD', 'يحتاج اختبار', 'محتاج اختبارات']) {
+    const tag = subTagOf(`TASK-9 build [sub: ${reason}]`);
+    assert.equal(tag.isWeak, true, reason);
+    assert.equal(tag.creditReason, reason, `${reason}: still kept for the row`);
+  }
+  for (const reason of ['needs a browser', 'needs npm test and a browser', 'needs SSH to the server', 'edits hooks settings', 'owner must decide the layout',
+    'files outside the repo', 'merge and release', 'needs network for the API', 'big refactor of the parser', 'needs SSH', 'edits hooks', 'needs a merge',
+    'needs a rebase', 'needs screenshots', 'needs playwright', 'needs Chrome check and tests']) {
+    assert.equal(subTagOf(`TASK-9 build [sub: ${reason}]`).isWeak, false, reason);
+  }
 });
 
 test('a launch is refused while the credit is first, ready and has a free place, with what to do', () => {
@@ -116,7 +135,8 @@ test('launches that are never asked about', () => {
   assert.equal(isExempt({ agent_id: 'a1', tool_input: { description: 'TASK-9 build' } }), true, 'started by an agent');
   assert.equal(isExempt({ tool_input: { description: 'TASK-9 build', resume: 'a1' } }), true, 'an agent that goes on');
   for (const type of ['claude-code-guide', 'web-fetch', 'Explore', 'Plan', 'statusline-setup']) assert.equal(isExempt({ tool_input: { description: 'TASK-9 look', subagent_type: type } }), true, type);
-  assert.equal(isExempt({ tool_input: { description: 'TASK-9 build [sub: runs the tests]' } }), true, 'a reason');
+  assert.equal(isExempt({ tool_input: { description: 'TASK-9 build [sub: needs a browser]' } }), true, 'a reason');
+  assert.equal(isExempt({ tool_input: { description: 'TASK-9 build [sub: runs the tests]' } }), false, 'a weak reason is checked like none');
   assert.equal(isExempt({ tool_input: { description: 'TASK-9 build [sub: x]' } }), false, 'a bad reason is none');
   assert.equal(isExempt({ tool_input: { description: 'TASK-9 build', subagent_type: 'general-purpose' } }), false);
   assert.equal(isExempt({}), false);
@@ -203,10 +223,36 @@ test('the hook says when a first build starts on a task without credit-ok while 
   const note = /Console credit is on, and TASK-9 has no credit-ok label/;
   const { start } = await setup(t, { credit: ready({ isReady: false }), started: true }); // not refused, so the note can be seen
   assert.match(await start({ description: 'TASK-9 build the filter' }), note);
-  assert.doesNotMatch(await start({ description: 'TASK-9 build [sub: needs the tests]' }), note, 'the reason is given');
+  assert.doesNotMatch(await start({ description: 'TASK-9 build [sub: needs a browser]' }), note, 'the reason is given');
+  assert.match(await start({ description: 'TASK-9 build [sub: needs the tests]' }), note, 'a weak reason is none');
   assert.doesNotMatch(await start({ description: 'TASK-9 [review] the diff' }), note, 'not a build');
   const off = await setup(t, { enabled: false, started: true });
   assert.doesNotMatch(await off.start({ description: 'TASK-9 build the filter' }), note, 'the credit is off');
+});
+
+test('a weak reason is refused with what to do: the reviewer runs the tests', () => {
+  const said = creditFirstRefusal({ credit: ready(), launch: launch(), agents: {}, isWeak: true, ...BACKLOG });
+  assert.match(said, /Console credit first, and a place is free there, so this agent was not started/);
+  assert.match(said, /the reviewer runs the tests; label it credit-ok/);
+  assert.doesNotMatch(refusal(ready()), /the reviewer runs the tests/, 'only said of a weak reason');
+  assert.equal(creditFirstRefusal({ credit: ready({ isReady: false }), launch: launch(), agents: {}, isWeak: true, ...BACKLOG }), '', 'the credit cannot take it: a weak reason passes');
+});
+
+test('the hook refuses a first build whose [sub: …] reason only names tests or git, and lets a real reason start', async (t) => {
+  const { start, launches } = await setup(t);
+  const out = await start({ description: 'TASK-9 [~30m] build the filter [sub: needs tests and git worktree]', subagent_type: 'general-purpose' });
+  assert.match(out, DENY);
+  assert.match(out, /the reviewer runs the tests; label it credit-ok/);
+  assert.deepEqual(launches(), {}, 'a refused launch takes no place');
+  assert.doesNotMatch(await start({ description: 'TASK-9 build the filter [sub: needs a browser for the picture]' }), DENY);
+});
+
+test('the hook keeps no weak reason on a launch it lets through: the row shows only real bypasses', async (t) => {
+  const { start, launches } = await setup(t, { credit: ready({ isReady: false }) });
+  assert.doesNotMatch(await start({ description: 'TASK-9 build the filter [sub: needs tests and git worktree]' }), DENY, 'the credit cannot take it now');
+  const [saved] = Object.values(launches());
+  assert.equal(saved.description, 'TASK-9 build the filter', 'the tag still leaves the note');
+  assert.equal(saved.creditReason, undefined);
 });
 
 test('the hook refuses a bad reason and says why', async (t) => {

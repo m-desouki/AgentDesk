@@ -4,8 +4,8 @@
 // npm test -- --test-name-pattern "a name".
 // One heavy run at a time on this computer: a second one, or one beside a full gate of any project, waits (scripts/test-lock.js).
 // `node --test <files>` takes no lock.
-// The run has its own time limit, counted from the start of the tests, not from the wait before them: AGENTDESK_TEST_TIMEOUT_S
-// (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A gate
+// The run has its own time limit, counted from the start of the tests, not from the wait before them, and not while the machine
+// sleeps: AGENTDESK_TEST_TIMEOUT_S (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A gate
 // gives its lane AGENTDESK_TEST_TIMEOUT_S=0: a run under a gate has the gate's limit instead. AGENTDESK_TEST_LOCK=off skips the locks,
 // says so, and keeps the limit.
 // With no file named it first looks for the owner's words in the lines added since main (scripts/owner-text-check.js): the gate
@@ -18,6 +18,12 @@
 // takes the light lock (scripts/test-lock.js: at most two of this project at once, none while the load is above 3 x the cores) instead
 // of the machine lock; every run waits while the monitor's load guard holds the project (danger), and is on record for it
 // (plugin/monitor/lib/test-runs.js), which may pause it: paused time does not count against the time limit.
+// A shard (TASK-651): AGENTDESK_TEST_SHARD=<i>/<n> runs part i of the suite cut in n, and prints the files of that part on one line
+// (`test shard i/n: k of N files: test/a.test.js ...`). The remote gate runs the n parts side by side, one container each, and its
+// record lists every part's files and counts. The cut puts the longest files first (test/durations.json, seconds per file, from a
+// gate log: node scripts/test-durations.js <log>) each into the part that has the least time so far; a file not in that list weighs the
+// median. The same commit always gives the same parts. `node --test` runs the files of one part in name order, whatever order it is
+// given them, so a part with one file at a time is the cut that balances best. A named file and a shard do not go together.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -60,7 +66,8 @@ const withConcurrency = (options, cores = coreCount(), full = false) => (full ||
 // of them from the shell or the gate: an AGENTDESK_CONFIG left in beat the fixture's MONITOR_CONFIG, and a test's `control.js stop`
 // stopped the owner's real monitor (TASK-599).
 const PROJECT_POINTERS = ['AGENTDESK_CONFIG', 'MONITOR_CONFIG', 'MONITOR_STATE_DIR', 'MONITOR_REPLAY', 'AGENTDESK_TRANSCRIPTS_DIR', 'MONITOR_TRANSCRIPTS_DIR', 'CLAUDE_PROJECT_DIR'];
-const testsEnv = (env = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !PROJECT_POINTERS.includes(name))), MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json' });
+// AGENTDESK_TEST_SHARD is this run's: a test that runs this script again must run what it names, not a part of it.
+const testsEnv = (env = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !PROJECT_POINTERS.includes(name) && name !== 'AGENTDESK_TEST_SHARD')), MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json' });
 
 // The state folder of the project this checkout belongs to (a worktree finds its main folder), '' when none: found from the folder
 // only, never from the session's binding or CLAUDE_PROJECT_DIR, so a copy of this script never writes into another project.
@@ -118,27 +125,87 @@ const loadBusy = ({ stateDir, named, env = process.env, load = () => os.loadavg(
   return one > 3 * cores ? `the load to fall (${one.toFixed(1)}, above ${3 * cores}, 3 x the cores)` : '';
 };
 
-// SIGCONT to a tree this script started (the root and everything below it), for a pause no live monitor stands behind any more.
-const resumeTree = (root) => {
+// The pids of a tree this script started: the root first, then everything below it (only the root when `ps` cannot say).
+const treeOf = (root) => {
   let lines = [];
   try { lines = require('child_process').execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 }).split('\n'); } catch { /* only the root then */ }
   const procs = lines.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, ppid]) => pid > 1 && ppid >= 0);
-  const tree = new Set([root]);
-  for (let grew = true; grew;) { grew = false; for (const [pid, ppid] of procs) if (tree.has(ppid) && !tree.has(pid)) { tree.add(pid); grew = true; } }
-  for (const pid of tree) { try { process.kill(pid, 'SIGCONT'); } catch { /* gone */ } }
+  const tree = [root];
+  for (let grew = true; grew;) { grew = false; for (const [pid, ppid] of procs) if (tree.includes(ppid) && !tree.includes(pid)) { tree.push(pid); grew = true; } }
+  return tree;
+};
+const signalAll = (pids, signal) => { for (const pid of pids) { try { process.kill(pid, signal); } catch { /* gone */ } } };
+// SIGCONT to a tree this script started (the root and everything below it), for a pause no live monitor stands behind any more.
+const resumeTree = (root) => signalAll(treeOf(root), 'SIGCONT');
+
+// The run's own time in ms, for its limit: each look adds the time since the one before, a gap longer than maxStepMs (a machine that
+// slept, a clock set forward) as maxStepMs only, and a clock set back as nothing. The day's clock alone let a closed lid use the limit up.
+const runClock = ({ now = Date.now, maxStepMs = 5000 } = {}) => {
+  let used = 0;
+  let last = now();
+  return () => {
+    const at = now();
+    used += Math.min(Math.max(0, at - last), maxStepMs);
+    last = at;
+    return used;
+  };
 };
 
-const suiteFiles = () => {
+// Does this run record itself for the monitor's load guard? Not inside a gate (the gate's record covers it) and not when `merge` runs
+// it on a temporary checkout (AGENTDESK_MERGE_RUN, lib/merge-checks.js): the guard never touches a merge.
+const recordsItself = (env = process.env) => !inGate(env) && !env.AGENTDESK_MERGE_RUN;
+
+const MAX_SHARDS = 64;
+// '<i>/<n>' -> { index, total }, null when it is not one (i from 1 to n, n at most MAX_SHARDS)
+const parseShard = (value) => {
+  const found = /^(\d{1,3})\/(\d{1,3})$/.exec(String(value ?? ''));
+  if (!found) return null;
+  const [index, total] = [Number(found[1]), Number(found[2])];
+  return index >= 1 && index <= total && total <= MAX_SHARDS ? { index, total } : null;
+};
+
+// test/durations.json: { "<file>.test.js": seconds }; {} when it is not there or not readable (a copy of this script in its own tests)
+const readDurations = (dir = path.join(ROOT, 'test')) => {
+  try {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, 'durations.json'), 'utf8'));
+    return table && typeof table === 'object' && !Array.isArray(table) ? table : {};
+  } catch { return {}; }
+};
+
+// The files of part `index` of `total`: the longest first, each into the part with the least time so far (the lowest number on a tie).
+// A file with no time in `durations` weighs the median of the known ones (1 when none is known). Every file is in exactly one part.
+const shardFiles = (files, durations, { index, total }) => {
+  const known = (file) => (Number.isFinite(durations[file]) && durations[file] > 0 ? durations[file] : null);
+  const times = files.map(known).filter((seconds) => seconds !== null).sort((a, b) => a - b);
+  const median = times.length ? times[Math.floor(times.length / 2)] : 1;
+  const weight = (file) => known(file) ?? median;
+  const parts = Array.from({ length: total }, () => ({ load: 0, files: [] }));
+  for (const file of [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))) {
+    const part = parts.reduce((least, candidate) => (candidate.load < least.load ? candidate : least));
+    part.load += weight(file);
+    part.files.push(file);
+  }
+  return parts[index - 1].files.sort();
+};
+
+const suiteFiles = (shard = null) => {
   const files = fs.readdirSync(path.join(ROOT, 'test')).filter((name) => name.endsWith('.test.js')).sort();
   const windowsSkips = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'windows-skips.json'), 'utf8'));
   const { run, skipped } = selectTests(files, windowsSkips, process.platform);
   for (const file of skipped) console.log(`skipped on Windows: ${file} (${windowsSkips[file]})`);
   if (skipped.length) console.log(`${skipped.length} of ${files.length} test files skipped on Windows, ${run.length} run`);
-  return run.map((file) => `test/${file}`);
+  if (!shard) return run.map((file) => `test/${file}`);
+  const part = shardFiles(run, readDurations(), shard).map((file) => `test/${file}`);
+  console.log(`test shard ${shard.index}/${shard.total}: ${part.length} of ${run.length} files: ${part.join(' ')}`);
+  return part;
 };
 
 const main = () => {
   const { named, options } = splitArguments(process.argv.slice(2));
+  const shardValue = process.env.AGENTDESK_TEST_SHARD;
+  const shard = shardValue ? parseShard(shardValue) : null;
+  if (shardValue && !shard) { console.error(`AGENTDESK_TEST_SHARD is ${JSON.stringify(shardValue)}, not <i>/<n> with i from 1 to n and n at most ${MAX_SHARDS}. Nothing was run.`); process.exitCode = 1; return; }
+  if (shard && named.length) { console.error('AGENTDESK_TEST_SHARD cuts the whole suite: name no file with it. Nothing was run.'); process.exitCode = 1; return; }
   // `node --test` drops a file that is not there when another one is, and exits 0
   const missing = named.filter((file) => !fs.statSync(path.resolve(ROOT, file), { throwIfNoEntry: false })?.isFile());
   if (missing.length) {
@@ -155,7 +222,7 @@ const main = () => {
     const failed = require('./plugin-validate').main(ROOT);
     if (failed) { process.exitCode = failed; return; }
   }
-  const run = named.length ? named : suiteFiles();
+  const run = named.length ? named : suiteFiles(shard);
   // with no file named, `node --test` would look for tests by itself and run the skipped ones too
   if (!run.length) { console.error('no test files to run'); process.exitCode = 1; return; }
 
@@ -189,7 +256,7 @@ const main = () => {
   });
   // the old lock is the tests', not this script's: killed outright, it leaves them running and still holding it
   if (child.pid) locks?.handTo(child.pid);
-  if (child.pid && stateDir && !inGate()) {
+  if (child.pid && stateDir && recordsItself()) {
     try {
       const { startOf } = require('../plugin/monitor/lib/platform');
       testRun = require('../plugin/monitor/lib/test-runs').register(stateDir, { kind: 'npm-test', task: named.length ? 'named tests' : 'npm test', owner: process.pid, ownerStart: startOf(process.pid), root: child.pid, rootStart: startOf(child.pid), group: false });
@@ -213,17 +280,17 @@ const main = () => {
     }, 500).unref();
   }
   if (limit > 0) {
-    let deadline = Date.now() + limit * 1000;
-    let pausedSeen = 0;
+    const used = runClock();
     const timer = setInterval(() => {
-      deadline += pausedTotal - pausedSeen;
-      pausedSeen = pausedTotal;
-      if (Date.now() < deadline) return;
+      if (used() - pausedTotal < limit * 1000) return;
       clearInterval(timer);
       timedOut = true;
       console.error(`test run: stopped after ${limit}s (AGENTDESK_TEST_TIMEOUT_S), counted from the start of the tests`);
+      // the runner alone does not take its test files (and the servers they started) with it when it is killed outright: the whole tree,
+      // as it is now, gets SIGKILL 8 s later, the deepest first. This timer keeps the script alive for it.
+      const tree = treeOf(child.pid);
       child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 8000).unref();
+      setTimeout(() => signalAll([...tree].reverse(), 'SIGKILL'), 8000);
     }, Math.min(1000, limit * 1000));
     timer.unref();
   }
@@ -237,5 +304,5 @@ const main = () => {
   });
 };
 
-module.exports = { PROJECT_POINTERS, testsEnv, selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates, otherTestWork, testRunnerIn };
+module.exports = { PROJECT_POINTERS, runClock, recordsItself, testsEnv, selectTests, parseShard, shardFiles, readDurations, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates, otherTestWork, testRunnerIn };
 if (require.main === module) main();

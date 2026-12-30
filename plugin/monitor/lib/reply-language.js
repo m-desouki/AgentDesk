@@ -64,6 +64,7 @@ const NOT_PROSE = [
   /~~~[\s\S]*?(?:~~~|$)/g,
   /`[^`\n]*`/g, // inline code
   /<[a-z][\w-]*(?:\s[^<>]*)?>[\s\S]*?<\/[a-z][\w-]*>/gi, // a tag with its body (<task-notification>…)
+  /\S{200,}/g, // no word of prose is this long, and the patterns below take time by the square of it
   /\b[a-z][a-z\d+.-]*:\/\/\S+/gi, // links
   /\bwww\.\S+/gi,
   /[^\s«»“”"'()[\]{}<>,;]*[/\\][^\s«»“”"'()[\]{}<>,;]*/g, // paths and anything with a slash

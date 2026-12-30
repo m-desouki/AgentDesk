@@ -200,7 +200,7 @@ const isReadyDue = () => config.readyReminder.enabled && dueReady(config.stateDi
 const heartbeat = require('./lib/watcher-heartbeat');
 const startedAt = new Date().toISOString();
 const lastWatchedAt = heartbeat.lastSeenAt(config.stateDir) ?? Infinity; // no watcher before this one: the session reads the settings from monitor_status
-const work = createWorkTail({ stateDir: config.stateDir, port: config.port, enabled: config.workWake.enabled, maxPerHour: config.workWake.maxPerHour, since: lastWatchedAt });
+const work = createWorkTail({ stateDir: config.stateDir, port: config.port, enabled: config.workWake.enabled, saveEach: !ONCE, maxPerHour: config.workWake.maxPerHour, since: lastWatchedAt });
 const lookWork = () => work.look().catch(() => 0);
 let lastBeat = 0;
 const beatNow = () => {
@@ -215,7 +215,13 @@ process.on('exit', () => heartbeat.markExited(config.stateDir, { blocked: Boolea
 
 const stream = async () => {
   await probeReach().catch(() => {});
-  const tick = (label) => (blocked ? look(label).catch(() => {}) : look(label).then(announceReady).then(lookWork).catch(() => {}));
+  // one look at a time: a slow server makes a look outlast the interval, and two side by side would print the same click twice
+  let busy = false;
+  const tick = async (label) => {
+    if (busy) return;
+    busy = true;
+    try { await (blocked ? look(label) : look(label).then(announceReady).then(lookWork)); } catch { /* tried again at the next look */ } finally { busy = false; }
+  };
   let timer = null;
   const stopIfBlocked = () => { if (!blocked) return; clearInterval(timer); timer = null; sayBlocked(); };
   tick('OPEN').finally(() => {

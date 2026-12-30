@@ -227,8 +227,9 @@ test('a service ASK is carded once good runs 10 minutes apart ask about it, a wo
   await run([passing[0]], 'ok', 9);
   assert.deepEqual(decisions(), [], 'good runs less than 10 minutes apart');
   await run([passing[0], ask], 'ok', 1);
-  assert.equal(decisions().length, 2);
+  assert.equal(decisions().length, 1, 'what one run asks goes on one card (TASK-667)');
   const ids = [passing[0].key, ask.key].map((key) => ledger().cards[key].card);
+  assert.equal(ids[0], ids[1]);
   await run([], 'failed');
   assert.deepEqual(ids.map(statusOf), ['proposed', 'proposed']);
   await run([]);
@@ -259,10 +260,130 @@ test('the card for an ASK row is one card.js accepts, in both languages', needsB
   for (const language of ['ar', 'en']) {
     const { project, run, ledger } = withBacklog(language);
     const one = service(12, 'its starter is gone');
-    await run([ask, one]);
+    await run([one]); // a service is carded on its second good run, 10 minutes on
     await run([ask, one]);
     const ids = [ask.key, one.key].map((key) => ledger().cards[key]?.card);
     for (const id of ids) assert.match(String(id), /^decision-\d+$/, JSON.stringify(ledger()));
+    assert.equal(ids[0], ids[1], 'one card for both');
     assert.equal(readJson(path.join(project.stateDir, 'details.json'))[ids[0]].options.length, 2);
+    await run([ask]); // the service went: the card still holds the worktree
+    await run([]);
+    const single = await (async () => { await run([{ ...ask, key: 'worktree:TASK-8', name: 'TASK-8' }]); return ledger().cards['worktree:TASK-8'].card; })();
+    assert.match(String(single), /^decision-\d+$/);
+    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[single].options.length, 2);
   }
+});
+
+// TASK-667: the night of 2026-12-30 made 14 cards, one per worktree, and two for the same one.
+const worktreeAsk = (name, why = 'needs a look') => ({ key: `worktree:${name}`, kind: 'worktree', name, why });
+
+test('TASK-667: the ASK rows of one run go on one card that names each, and the card stays while any of them is asked', needsBacklogCli(), async (t) => {
+  quiet(t);
+  const { project, run, ledger, decisions, statusOf } = withBacklog('en');
+  const three = ['task-620', 'task-621', 'credit-TASK-624-b47d12bf'].map((name) => worktreeAsk(name));
+  await run(three);
+  assert.equal(decisions().length, 1);
+  const id = ledger().cards[three[0].key].card;
+  assert.match(String(id), /^decision-\d+$/);
+  assert.deepEqual(three.map((one) => ledger().cards[one.key].card), [id, id, id]);
+  const details = readJson(path.join(project.stateDir, 'details.json'))[id];
+  for (const one of three) assert.ok(details.summary.includes(one.name), `${one.name} in ${details.summary}`);
+  assert.equal(details.options.length, 2);
+  const title = decisions()[0];
+  assert.match(title, /3/);
+  // the same rows again: nothing new
+  await run(three);
+  assert.equal(decisions().length, 1);
+  // one of them is gone (removed by itself): the card stays open for the other two, and nothing new is made
+  await run(three.slice(1));
+  assert.equal(statusOf(id), 'proposed');
+  assert.equal(ledger().cards[three[0].key], undefined);
+  assert.equal(decisions().length, 1);
+  // a new row while that card is open: no second card (one open janitor card at a time)
+  const late = worktreeAsk('task-633', '2 commits not in main');
+  await run([...three.slice(1), late]);
+  assert.equal(decisions().length, 1);
+  assert.equal(ledger().cards[late.key], undefined);
+  // the first card's rows are gone: it is superseded, and the waiting row gets its card in the same run
+  await run([late]);
+  assert.equal(statusOf(id), 'superseded');
+  assert.equal(decisions().length, 2);
+  const other = ledger().cards[late.key].card;
+  assert.notEqual(other, id);
+  await run([]);
+  assert.equal(statusOf(other), 'superseded');
+  assert.deepEqual(ledger().cards, {});
+});
+
+test('TASK-667: a card that was made but whose id the janitor did not learn is found again, never made twice', needsBacklogCli(), async (t) => {
+  quiet(t);
+  const { project, ledger, decisions } = withBacklog('en');
+  const config = configOf(project);
+  let clock = Date.parse('2026-12-01T00:00:00.000Z');
+  const run = (asks, cardScript) => { clock += 10 * 60 * 1000; return createJanitorRuns({ config, stateDir: project.stateDir, script: asking(asks), cardScript, now: () => clock }).trigger('timer'); };
+  const real = path.join(MONITOR_DIR, 'card.js');
+  // card.js makes the decision, then fails (it was stopped, say) or prints nothing the janitor can read
+  const failing = script('card.js', `const r = require('child_process').spawnSync(process.execPath, [${JSON.stringify(real)}, ...process.argv.slice(2)], { stdio: 'ignore' }); process.exit(r.status === 0 ? 1 : 2);`);
+  const silent = script('card.js', `require('child_process').spawnSync(process.execPath, [${JSON.stringify(real)}, ...process.argv.slice(2)], { stdio: 'ignore' });`);
+  const one = worktreeAsk('credit-TASK-624-b47d12bf');
+  await run([one], failing);
+  assert.equal(decisions().length, 1);
+  await run([one], real);
+  assert.equal(decisions().length, 1, 'the card that is open already is the one for it');
+  const id = ledger().cards[one.key].card;
+  assert.match(String(id), /^decision-\d+$/);
+  // one card at a time: each row below comes once the one before it is gone (its card superseded)
+  const { decisionFacts: facts } = require('../plugin/monitor/lib/decisions');
+  const two = worktreeAsk('task-625');
+  await run([two], silent);
+  assert.equal(facts(config.backlogDir, id).status, 'superseded');
+  assert.equal(decisions().length, 2);
+  assert.match(String(ledger().cards[two.key].card), /^decision-\d+$/, JSON.stringify(ledger()));
+  // a row whose card id an older janitor never read (card: "", task-625 and decision-375), once it is no longer asked: its card is
+  // found by its title and superseded
+  const three = worktreeAsk('task-640');
+  const before = new Set(decisions());
+  await run([three], real);
+  const orphan = (/^decision-\d+/.exec(decisions().find((file) => !before.has(file))) || [''])[0];
+  assert.equal(ledger().cards[three.key].card, orphan);
+  const saved = readJson(path.join(project.stateDir, 'janitor-cards.json'));
+  saved.cards[three.key] = { card: '', date: '', at: saved.cards[three.key].at };
+  fs.writeFileSync(path.join(project.stateDir, 'janitor-cards.json'), JSON.stringify(saved));
+  await run([], real);
+  assert.equal(facts(config.backlogDir, orphan).status, 'superseded');
+  assert.equal(ledger().cards[three.key], undefined);
+  // the ledger is lost while a card is open: that card is found by its title, nothing is made again
+  const four = worktreeAsk('task-641');
+  await run([four], real);
+  const open = ledger().cards[four.key].card;
+  const count = decisions().length;
+  fs.rmSync(path.join(project.stateDir, 'janitor-cards.json'));
+  await run([four], real);
+  assert.equal(decisions().length, count);
+  assert.equal(ledger().cards[four.key].card, open);
+});
+
+test('TASK-667: one open janitor card at a time; more than 20 rows: the card names 20 and says how many more', needsBacklogCli(), async (t) => {
+  quiet(t);
+  const { project, run, ledger, decisions, statusOf } = withBacklog('en');
+  const rows = Array.from({ length: 45 }, (_, i) => worktreeAsk(`../agentdesk-wt/task-${700 + i}`, '1 commits not in main'));
+  await run(rows.slice(0, 15));
+  await run(rows.slice(0, 30));
+  await run(rows);
+  assert.equal(decisions().length, 1, 'three runs, one card');
+  const id = ledger().cards[rows[0].key].card;
+  assert.equal(Object.values(ledger().cards).filter((entry) => entry.card === id).length, 15);
+  // the owner answers it: the next run makes the second card, of 20, that says 10 more wait
+  execFileSync('backlog', ['decision', 'edit', id, '-s', 'accepted'], { cwd: project.root, stdio: 'ignore' });
+  await run(rows);
+  assert.equal(decisions().length, 2);
+  const second = ledger().cards[rows[15].key].card;
+  assert.notEqual(second, id);
+  assert.equal(Object.values(ledger().cards).filter((entry) => entry.card === second).length, 20);
+  const summary = readJson(path.join(project.stateDir, 'details.json'))[second].summary;
+  assert.match(summary, /\+10 more/);
+  assert.match(summary, /dry run/);
+  assert.equal(statusOf(id), 'accepted');
+  await run(rows);
+  assert.equal(decisions().length, 2, 'still one open');
 });

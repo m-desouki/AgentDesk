@@ -13,6 +13,7 @@ const { taskRefsOf, taskMergeOf, mergedBranchOf, taskIdOfBranch } = require('./t
 const { isPutOnTip, undoneBy } = require('./merge-proof');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
+const { readHead } = require('./project-file');
 const { readFolderFile } = require('./project-file');
 const { safeArgs } = require('./credit-folder');
 const { otherBacklog } = require('./checkouts');
@@ -46,7 +47,7 @@ const clip = (text, max = MAX_TEXT) => { const all = [...oneLine(text)]; return 
 // '' when git fails. onFail: a question whose failure would read as "nothing there" says so in the answer instead.
 // GIT_OPTIONAL_LOCKS=0: `status` must not write the index of a checkout somebody works in.
 const git = (cwd, args, onFail = () => {}) => {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trimEnd(); }
+  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, windowsHide: true }).trimEnd(); }
   catch { onFail(); return ''; }
 };
 // In a checkout. In the worktree of a run on Console credit git starts nothing that the run's files choose, or is not asked (lib/credit-folder.js).
@@ -57,7 +58,7 @@ const gitIn = (repo, checkout, args, onFail = () => {}) => {
   return '';
 };
 const linesOf = (text) => text.split('\n').filter(Boolean);
-const gitSays = (cwd, args) => { try { execFileSync('git', args, { cwd, timeout: GIT_TIMEOUT_MS, stdio: 'ignore' }); return true; } catch { return false; } };
+const gitSays = (cwd, args) => { try { execFileSync('git', args, { cwd, timeout: GIT_TIMEOUT_MS, stdio: 'ignore', windowsHide: true }); return true; } catch { return false; } };
 
 // The configured main branch, or the one the repository really has when that name does not exist in it.
 const mainBranchOf = (repo, configured) => {
@@ -187,7 +188,7 @@ const readWorktrees = (trees, context) => ({
 // ---- plan files ----------------------------------------------------------------------------------------------------------
 const readPlan = (repo, file) => {
   const full = path.join(repo, file);
-  try { return !fs.lstatSync(full).isFile() || leadsOutside(repo, full) ? null : fs.readFileSync(full, 'utf8').slice(0, MAX_PLAN_CHARS); } // never through a link
+  try { return !fs.lstatSync(full).isFile() || leadsOutside(repo, full) ? null : readHead(full, MAX_PLAN_CHARS * 3).slice(0, MAX_PLAN_CHARS); } // no more than that is read: 3 bytes a character at most // never through a link
   catch { return null; }
 };
 // The files of a folder without git, a few levels deep. Dot folders, links and a repository of its own inside it are left out.
@@ -233,11 +234,13 @@ const readPlans = (repo, isGit, { tasks, skip, failed }) => {
 };
 
 // ---- the backlog against git ---------------------------------------------------------------------------------------------
+// Leading zeros go, per part; through Number() the whole id would lose digits (12.10 is not 12.1).
+const plainNumber = (id) => id.replace(/(^|\.)0+(?=\d)/g, '$1');
 const readMerges = (repo, main) => linesOf(git(repo, ['log', '--first-parent', '--merges', '-n', String(MAX_MERGES), '--format=%H%x09%P%x09%cI%x09%s', main, '--'])).map((line) => {
   const [sha, parents, date, ...rest] = line.split('\t');
   const subject = rest.join(' ');
   const task = TASK_MERGE.exec(subject);
-  return { sha, tip: parents.split(' ')[1] || '', date, subject, backlogId: task ? `TASK-${Number(task[1])}` : '' };
+  return { sha, tip: parents.split(' ')[1] || '', date, subject, backlogId: task ? `TASK-${plainNumber(task[1])}` : '' };
 });
 // The task numbers that commits of any ref name, apart from commits that touch only the backlog (the backlog tool's own).
 const committedTasks = (repo, backlog) => {

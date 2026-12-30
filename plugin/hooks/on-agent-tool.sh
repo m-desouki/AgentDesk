@@ -6,6 +6,7 @@
 #   on-agent-tool.sh start   PreToolUse
 #   on-agent-tool.sh end     PostToolUse
 #   on-agent-tool.sh fail    PostToolUseFailure
+# For a Bash call on-bash.sh reads this file in a subshell of its own, the event on stdin, so a Bash call starts one shell per event.
 LC_ALL=C
 newline='
 '

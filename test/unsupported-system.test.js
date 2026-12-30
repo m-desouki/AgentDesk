@@ -32,15 +32,16 @@ test('in PowerShell, which has no `exec`, every hook does nothing and ends with 
 });
 
 // On macOS and Linux "continue" is not quite the same as nothing: in Code Mode a hook that runs out of time refuses the call, and with
-// "continue" it no longer does. So a guard never gets the field. "on-bash.sh temp" only warns: it has no field either, and guard-temp.js
-// ends its own check long before the hook's time is up.
+// "continue" it no longer does. So a guard never gets the field. "on-bash.sh pre" runs the guards: it has no field either, though it
+// writes a Bash call's sign of life too; guard-temp.js, which only warns, ends its own check long before the hook's time is up.
 test('only the two hooks that record have "onFailure"; the guards do not', () => {
   assert.deepEqual(allHooks.filter((hook) => 'onFailure' in hook).map((hook) => [nameOf(hook), hook.onFailure]), [
-    ['PreToolUse all on-agent-tool.sh start', 'continue'],
+    ['PreToolUse ^(?!Bash$).* on-agent-tool.sh start', 'continue'],
     ['PreToolUse Agent|Task record-agent.js', 'continue'],
   ], 'a guard never gets "onFailure": take it off that hook in plugin/hooks/*.json. Only a hook that records has it: then edit the onFailure list in test/unsupported-system.test.js');
   const bashGuards = allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf);
-  const listed = ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh branch', 'PreToolUse Bash on-bash.sh task', 'PreToolUse Bash on-bash.sh temp', 'PreToolUse Bash on-bash.sh push'];
+  // one shell for the agent's sign of life and the six checks (TASK-86.7): it has no "onFailure", as the guards in it
+  const listed = ['PreToolUse Bash on-bash.sh pre'];
   const edits = [...bashGuards.filter((name) => !listed.includes(name)).map((name) => `add '${name}' to`), ...listed.filter((name) => !bashGuards.includes(name)).map((name) => `remove '${name}' from`)]
     .map((edit) => `${edit} the list of PreToolUse Bash hooks in test/unsupported-system.test.js`);
   assert.deepEqual(bashGuards, listed, edits.join('\n') || 'test/unsupported-system.test.js: list the PreToolUse Bash hooks in the order of plugin/hooks/hooks.json');

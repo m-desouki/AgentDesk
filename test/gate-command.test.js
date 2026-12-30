@@ -84,3 +84,19 @@ test('jobOf: only a real deploy start becomes a deploy job, with its sha', () =>
   assert.equal(job.sha, 'abc1234');
   assert.equal(jobOf('until ! pgrep -f "verify.js MAIN" && ! pgrep -f "npm run deploy"; do sleep 60; done', 'en'), null);
 });
+
+// TASK-676 (audit P4-F24, P4-F25)
+test('a backslash outside quotes keeps the character after it; before a newline the word goes on', () => {
+  for (const command of ['n\\pm run deploy', 'npm run \\deploy', 'npm run dep\\\nloy']) assert.equal(startsDeploy(command), true, command);
+  assert.equal(startsDeploy('echo \\$\\(npm run deploy\\)'), false, 'escaped: no command');
+});
+
+test('a command inside $( ), backticks, a subshell or after bash -l -c is read as a command', () => {
+  for (const command of ['out=$(npm run deploy 2>&1)', 'echo $(npm run deploy)', 'echo "done: $(npm run deploy)"', 'x=`npm run deploy`',
+    'bash -l -c "cd x && npm run deploy"', 'bash -o pipefail -c "npm run deploy"', 'bash -eo pipefail -c "npm run deploy"', '(cd repo && npm run deploy)']) assert.equal(startsDeploy(command), true, command);
+  for (const command of ['(cd repo && node plugin/monitor/verify.js MAIN)', 'log=$(node verify.js MAIN)']) assert.equal(startsMainGate(command), true, command);
+  for (const command of ["echo '$(npm run deploy)'", 'echo "a (npm run deploy) note"', 'list=(deploy.sh other.sh)', 'echo "$(date) deploy.sh"',
+    'n=$(grep -c "npm run deploy" log)', "cat <<'EOF'\n$(npm run deploy)\nEOF", 'git commit -m "$(cat <<\'EOF\'\nit\'s about npm run deploy\nEOF\n)"', 'ls # (npm run deploy)']) {
+    assert.equal(startsDeploy(command), false, command);
+  }
+});

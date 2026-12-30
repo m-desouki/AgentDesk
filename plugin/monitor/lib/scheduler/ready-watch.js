@@ -2,7 +2,8 @@
 // (ready.js) says can start. The server writes one feed line for it; lib/ready-told.js tells the coordinator and gives the page its age.
 // It also keeps since when a ready task has had a free agent place, for the reminder about ready work beside idle places.
 //
-// <state>/ready-tasks.json: { at, paused, free, places, tasks: { "TASK-9": entry } }, rewritten at each pass. free: an agent could start
+// <state>/ready-tasks.json: { at, paused, free, places, tasks: { "TASK-9": entry } }, rewritten when a pass changes more than `at`, or
+// `at` is REWRITE_MS old (the page's state is built again at each write). free: an agent could start
 // now (a place, a load not in danger, no pause, the plan's limit not reached); places: how many could.
 //   { on: [ids], waited?, waitOn? }        it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
 //                                          but held: the line comes when the hold ends
@@ -18,6 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('../safe-write');
+const { readStateJsonOr } = require('../state-file');
 const { openDepsOf, depsOf } = require('./inputs');
 const { waitContext, lastRunsOf } = require('../remaining');
 const { labelsOf } = require('./rules');
@@ -31,6 +33,8 @@ const START_ACTIONS = new Set(['start-build', 'start-fix', 'start-review']);
 const HOLD_LABELS = ['needs-decision', 'later', 'hold', 'mockup'];
 const STALE_MS = 5 * 60 * 1000; // a longer gap means the server was down: free places are counted anew
 const LOCK_WAIT_MS = 100; // the next pass tries again
+// under STALE_MS and under the age ready-told.js still tells from, with a pass a minute on top
+const REWRITE_MS = 90 * 1000;
 
 const idOf = (task) => String((task && task.id) || '').toUpperCase();
 const isHeld = (task, cards) => {
@@ -119,8 +123,11 @@ const passOf = (before, { state, list, now, hasPlace, places, paused, monitorSta
   return { record, announced };
 };
 
+const bodyOf = ({ at: _at, ...body }) => JSON.stringify(body);
+
 // One pass, kept in the state folder. isOn false forgets everything, so turning it on again announces nothing old.
-const recordReady = (stateDir, { isOn, state, list, now, settings, running, isPlanReached = false, monitorStarts, announce = () => {} }) => {
+// stamp: written whatever changed (GET /api/schedule/ready-pass: its asker knows its own server by the new `at`).
+const recordReady = (stateDir, { isOn, state, list, now, settings, running, isPlanReached = false, monitorStarts, stamp = false, announce = () => {} }) => {
   const file = path.join(stateDir, FILE);
   if (!isOn) { fs.rmSync(file, { force: true }); return []; }
   const paused = Boolean(settings.paused);
@@ -128,9 +135,15 @@ const recordReady = (stateDir, { isOn, state, list, now, settings, running, isPl
   const hasPlace = !paused && !settings.problem && running < limit && list.room?.load.level !== 'danger' && !isPlanReached;
   const places = hasPlace ? limit - running : 0;
   let announced = [];
+  const passed = (stored) => passOf(stored, { state, list, now, hasPlace, places, paused, monitorStarts });
+  const kept = readStateJsonOr(file, null);
+  const age = kept ? now - Date.parse(kept.at || '') : NaN;
+  // a record stamped ahead of the clock is not fresh: it is written again, or no pass would be recorded until the clock passes it
+  if (!stamp && kept && age >= 0 && age < REWRITE_MS && bodyOf(passed(kept).record) === bodyOf(kept)) return [];
   updateJson(file, (stored) => {
-    if (Date.parse(stored.at || '') > now) return stored; // a later pass wrote already
-    const pass = passOf(stored, { state, list, now, hasPlace, places, paused, monitorStarts });
+    const lead = Date.parse(stored.at || '') - now;
+    if (lead > 0 && lead < REWRITE_MS) return stored; // a later pass wrote already (further ahead is a wrong clock, not a later pass)
+    const pass = passed(stored);
     announced = pass.announced;
     return pass.record;
   }, {}, { waitMs: LOCK_WAIT_MS, onCorrupt: 'reset' });

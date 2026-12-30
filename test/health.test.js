@@ -298,7 +298,7 @@ test('the page: the health list joins the one alert strip, red first, each with 
   assert.equal(verdictOf(computeAlerts({ now: NOW, health: [items.at(-2), items[6]] })), 'warn', 'beside a real problem it does not change the colour');
   assert.equal(countedAlerts(computeAlerts({ now: NOW, health: [items.at(-2), items[6]] })).length, 1, 'nor the number');
   const ar = alertTextIn('ar');
-  assert.equal(ar(alerts[2]), 'نتيجتان لم تسلما: TASK-41، TASK-42 عادتا من وكيليهما ولم تصلا إليك');
+  assert.equal(ar(alerts[2]), 'نتيجتان لم تسلما: TASK-41، TASK-42 عادتا من مساعديهما ولم تصلا إليك');
   assert.equal(ar(alerts[1]), 'مراقب الأزرار متوقف: نقراتك في الصفحة لا تصل إلى المنسق');
   assert.equal(en(computeAlerts({ now: NOW, health: [items[4]] })[0]), '1 ready task has not started: TASK-43');
   assert.deepEqual(computeAlerts({ now: NOW }).length, 0, 'no list, no line');

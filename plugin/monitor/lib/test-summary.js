@@ -55,4 +55,7 @@ const parseRunnerLine = (rawLine) => {
   return null;
 };
 
-module.exports = { parseRunnerLine, countsOf };
+// A line of node's closing list: "test at <file>:<line>:<column>", a failure line, an indented detail of it, or an empty one.
+const inClosingList = (line) => !line.trim() || /^ {2}|^\t|^test at |^✖ .*\([\d.]+ms\)/.test(line);
+
+module.exports = { parseRunnerLine, countsOf, inClosingList };

@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { workPass, nowText, isSettled, holdsOf, leftOutOf } = require('./work-events');
-const { writeJsonAtomic } = require('./safe-write');
+const { writeJsonAtomic, writeTextAtomic } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 
 const STATE_FILE = 'work-state.json';
@@ -14,7 +14,9 @@ const EVENTS_FILE = 'work-events.jsonl';
 const TICK_MS = 60 * 1000;
 const MIN_GAP_MS = 15 * 1000; // agents.json is written at every progress line: at most one pass (and one look at «Ready now») in this time
 const MAX_EVENTS_BYTES = 1024 * 1024;
-const REWRITE_MS = 10 * 60 * 1000;
+// a restart reads the time of the last write as the time it went down: written each minute, a restart is not taken for a sleep of up to
+// 10 minutes that put the idle wake off (TASK-672, audit P6-L20)
+const REWRITE_MS = 60 * 1000;
 
 // deps: { stateDir, minGapMs (tests), enabled() -> bool, settings() -> { wakeOnStart }, readInputs() -> Promise<the input of workPass, without now and settings>,
 //   now() -> ms, log(text) }
@@ -36,7 +38,7 @@ const createWorkWatch = (deps) => {
       const stat = fs.statSync(eventsFile, { throwIfNoEntry: false });
       if (stat && stat.size > MAX_EVENTS_BYTES) { // the older half goes: the events the watcher asks for come from the state, not this file
         const lines = fs.readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean);
-        fs.writeFileSync(eventsFile, `${lines.slice(Math.floor(lines.length / 2)).join('\n')}\n`);
+        writeTextAtomic(eventsFile, `${lines.slice(Math.floor(lines.length / 2)).join('\n')}\n`);
       }
       fs.appendFileSync(eventsFile, events.map((event) => `${JSON.stringify(event)}\n`).join(''));
     } catch (e) { deps.log(`work events not written: ${e && e.message}`); }
@@ -54,8 +56,10 @@ const createWorkWatch = (deps) => {
         // written when something besides the time changed, or every REWRITE_MS (a restart then sees how long it was down)
         const { at: _at, ...kept } = state;
         const body = JSON.stringify(kept);
-        if (body !== written.body || now() - written.at >= REWRITE_MS) { writeJsonAtomic(stateFile, state); written = { body, at: now() }; }
-        append(result.events);
+        append(result.events); // first: a state that cannot be written must not lose them, for they are not made again
+        if (body !== written.body || now() - written.at >= REWRITE_MS) {
+          try { writeJsonAtomic(stateFile, state); written = { body, at: now() }; } catch (e) { deps.log(`work state not written: ${e && e.message}`); }
+        }
         return result.events;
       } catch (e) { deps.log(`work pass failed: ${e && e.message}`); return []; }
       finally { running = null; lastAt = now(); }
@@ -71,12 +75,13 @@ const createWorkWatch = (deps) => {
   const begin = (everyMs = TICK_MS) => { pass(); timer = setInterval(pass, everyMs); timer.unref?.(); };
   const stop = () => { clearInterval(timer); clearTimeout(queued); };
 
-  // { seq, events, now }: the events after `after`, with settled marked, and what is true now
+  // { epoch, seq, events, now }: the events after `after`, with settled marked, and what is true now. notYet: no pass has succeeded,
+  // so there is no numbering to compare a cursor with
   const eventsAfter = async (after, { fresh = false } = {}) => {
-    if (fresh) await pass();
+    if (fresh || !state) await pass();
     const recent = (state && state.recent) || [];
     const events = recent.filter((event) => event.seq > after).map((event) => (isSettled(event, state) ? { ...event, settled: true } : event));
-    return { seq: (state && state.seq) || 0, events, now: nowText(state, lastInput || {}) };
+    return { epoch: (state && state.epoch) || '', seq: (state && state.seq) || 0, events, now: nowText(state, lastInput || {}), ...(state ? {} : { notYet: true }) };
   };
   const holds = async (task) => holdsOf(task, await deps.readInputs());
   const staleWaits = () => ((state && state.stale) || []).map((one) => one.task);

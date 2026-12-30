@@ -16,7 +16,8 @@ const SERVER_PROBE_MS = 400;
 
 // Does anything listen on the project's port? Resolves true / false within SERVER_PROBE_MS (a hook must stay fast).
 const serverListening = (port) => new Promise((resolve) => {
-  const socket = net.connect({ host: '127.0.0.1', port });
+  let socket;
+  try { socket = net.connect({ host: '127.0.0.1', port }); } catch { resolve(false); return; } // a port that is no number in range throws at once
   const answer = (up) => { socket.destroy(); resolve(up); };
   socket.setTimeout(SERVER_PROBE_MS, () => answer(false));
   socket.once('connect', () => answer(true));
@@ -44,7 +45,7 @@ const leftBinding = (event) => {
   } catch { return ''; }
 };
 
-const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = false) => [
+const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = false, pane = '', takeover = false) => [
   config.bound ? boundNote(config) : `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${shownPath(config.stateDir)}).`,
   ...(left ? [left] : []),
   serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
@@ -53,8 +54,8 @@ const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = 
   `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
   // The typed-words rule is said once: in the fifth role line when the role lines come with this note, else here in the same words.
   `A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer.${withRole ? '' : ` A click there approves nothing that needs typed words: ${TYPED_WORDS}.`} The tasks that can start are under \`next\` in monitor_status.`,
-  ...[browserPaneNote(config)].filter(Boolean),
-  ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
+  ...(pane ? [pane] : []),
+  ...(takeover ? [TAKEOVER_NOTE] : []),
   `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so \`agentdesk <command>\` in this project's notes means that one.`,
   'How to coordinate work with the monitor is in the agentdesk:coordinator skill; /agentdesk:start starts the monitor and follows it. The project\'s CLAUDE.md wins over both, except on what needs the owner\'s typed words.',
 ].join(' ');
@@ -71,8 +72,11 @@ const sessionStartText = async (config, event, left, logFailure) => {
   let host = '';
   try { host = hostWords(config.root); } catch (error) { logFailure(config, 'SessionStart', error); }
   if (host) host = `A credit host is ${host}${serverUp ? '' : '. No monitor is there, so nobody sees its work on the page'}.`;
-  const withRole = isCoordinatorSession(config, event);
-  return `${withRole ? `${roleWithLanguage(config)}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left, withRole)}`;
+  const part = (read, fallback) => { try { return read(); } catch (error) { logFailure(config, 'SessionStart', error); return fallback; } };
+  const role = part(() => (isCoordinatorSession(config, event) ? roleWithLanguage(config) : ''), '');
+  const pane = part(() => browserPaneNote(config), '');
+  const takeover = part(() => isTakeoverPending(config), false);
+  return `${role ? `${role}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left, Boolean(role), pane, takeover)}`;
 };
 
 module.exports = { leftBinding, sessionStartText };

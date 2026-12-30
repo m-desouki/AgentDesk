@@ -51,7 +51,7 @@ test('the header has the gear and the language only; the report is in the menu',
   const menu = icons.slice(icons.indexOf('id="gear-menu"'), icons.indexOf('id="langsw"'));
   assert.deepEqual([...icons.matchAll(/class="ibtn"/g)].length, 1);
   for (const id of ['set-parallel', 'set-pause', 'notify', 'sound', 'report-open']) assert.ok(menu.includes(`id="${id}"`), id);
-  assert.match(html, /<\/div><div class="pausebar" id="pausebar" role="status" hidden>.*<\/div><div id="sched" hidden>/, 'the pause is said over "Ready now", in its own line');
+  assert.match(html, /<\/div><div class="pausebar" id="pausebar" role="status" hidden>.*?<\/div><\/div><\/section>/, 'the pause is said in its own line under the health cells («Ready now» moved to the alert strip, TASK-665)');
 });
 
 test('the menu closes when the page goes to the background, so it does not hold back a newer page', () => {
@@ -116,7 +116,7 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   // the pause: amber line on the page, still healthy, Resume ends it
   await run(`${click('gear')}; ${click('set-pause')}`);
   await waitFor(() => saved().paused === true, { what: 'the pause' });
-  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('verdict').textContent, document.getElementById('verdict').dataset.tip.replace(/\\d\\d:\\d\\d:\\d\\d$/, 'TIME'), document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Nothing needs attention · Last update from the monitor: TIME', 'Applies again when new tasks resume.']);
+  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('as-top').textContent, document.getElementById('as-top').dataset.tip.replace(/\\d\\d:\\d\\d:\\d\\d$/, 'TIME'), document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Nothing needs attention · Last update from the monitor: TIME', 'Applies again when new tasks resume.']);
   assert.deepEqual(await run("[$('set-pause-sub').getClientRects().length > 0, $('set-pause-sub').textContent, $('set-pause-row').title]"), [true, 'Paused now. Agents only finish what they started.', ''], 'what the pause does is on the screen while it is on');
   await run("document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))");
   assert.equal(await run("document.getElementById('gear-menu').hidden"), true, 'a click outside closes the menu');
@@ -192,11 +192,11 @@ test('the push guard on block: shown on, the switch disabled, a line with the co
   await run("document.querySelector('#langsw [data-lang=\"ar\"]').click()");
   await eventually("document.documentElement.lang === 'ar' && typeof lastState !== 'undefined' && !!lastState", 'the page in Arabic');
   if (await run("$('gear-menu').hidden")) await run(click('gear'));
-  assert.equal(await run("$('set-push-guard-held').innerText.trim()"), 'وضع المنع لا يخفف من هنا، بل بأمر تكتبه في الطرفية عندك: agentdesk push-guard warn (أو off).');
+  assert.equal(await run("$('set-push-guard-held').innerText.trim()"), 'وضع المنع لا يخفف من هنا، بل بأمر تكتبه في الطرفية (terminal) عندك: agentdesk push-guard warn (أو off).');
   await run("document.querySelector('#langsw [data-lang=\"en\"]').click()");
   await eventually("document.documentElement.lang === 'en' && typeof lastState !== 'undefined' && !!lastState", 'the page in English');
 
-  changeWorkSettings(project.root, { pushGuard: 'warn' }, env); // agentdesk push-guard warn
+  changeWorkSettings(project.root, { pushGuard: 'warn' }, env, { byOwner: true }); // agentdesk push-guard warn
   await run("saveWork('set_parallel', 'on')"); // any saved click builds the state again
   await eventually("lastState.work.pushGuard === 'warn'", 'the page to see warn');
   if (await run("$('gear-menu').hidden")) await run(click('gear'));

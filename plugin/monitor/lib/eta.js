@@ -91,7 +91,12 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
     const elapsed = mainRunning ? Math.max(0, (now - (at(mainRunning.since) || now)) / MS_MIN) : 0;
     tail.push({ kind: 'main', expected: gateFull, remaining: mainRunning ? Math.max(gateFull * REMAINING_FLOOR, gateFull - elapsed) : gateFull, running: false, over: false });
   }
-  if (deploy > 0 && shipped.length) tail.push({ kind: 'deploy', expected: deploy, remaining: deploy, running: false, over: false, covers: shipped.map((c) => c.id) });
+  // the one deploy, once every shipped chain has reached it, counts down like the full gate
+  const deployRunning = !shipped.some((c) => c.step < 5) ? live.find((r) => Number(r.step) === 5 && r.state === 'run') : null;
+  if (deploy > 0 && shipped.length) {
+    const elapsed = deployRunning ? Math.max(0, (now - (at(deployRunning.since) || now)) / MS_MIN) : 0;
+    tail.push({ kind: 'deploy', expected: deploy, remaining: deployRunning ? Math.max(deploy * REMAINING_FLOOR, deploy - elapsed) : deploy, running: false, over: elapsed > deploy, covers: shipped.map((c) => c.id) });
+  }
   // a project with no MAIN gate or deploy may have nothing left to time: no finish of "now"
   if (!tail.length && chains.every((c) => !c.stages.length)) return { idle: true };
 
@@ -114,7 +119,7 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
   const criticalStages = [...critical.chain.stages, ...tailOf(critical.chain)];
 
   const running = critical.chain.stages.find((s) => s.running) || null;
-  const overdue = chains.some((c) => c.stages.some((s) => s.running && s.over));
+  const overdue = chains.some((c) => c.stages.some((s) => s.running && s.over)) || tail.some((s) => s.over);
   // Nothing runs at all (every live row waits between two stages): a finish time would only move forward and read as a promise.
   // waiting names the stage that has to start first (the critical chain's next stage, else the full gate or the deploy after it).
   const nextStage = criticalStages[0] || null;
