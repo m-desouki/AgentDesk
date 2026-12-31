@@ -226,7 +226,7 @@ test('an agent is not refused', (t) => {
 
 test('the session\'s Claude memory folder and the plan files stay open', (t) => {
   const { home, claudeDir } = claudeHome(t);
-  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
+  const env = { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claudeDir }; // the home folder of Windows is USERPROFILE
   const project = makeStartedProject();
   const projectFolder = path.join(claudeDir, 'projects', projectSlugOf(project.root));
   const memory = path.join(projectFolder, 'memory');
@@ -260,7 +260,9 @@ const sessionTemp = (t, project) => {
   return { temp, id, scratchpad, scratchpadOf };
 };
 
-test('the session\'s own scratchpad folder is open; another session\'s, its parents and a way out through a link or .. are not', (t) => {
+// The scratchpad's folder name needs process.getuid, which Windows does not have: a later Windows gap (TASK-86.7)
+const NO_SCRATCHPAD = { skip: process.platform === 'win32' && 'no scratchpad without process.getuid (Windows gap, later)' };
+test('the session\'s own scratchpad folder is open; another session\'s, its parents and a way out through a link or .. are not', NO_SCRATCHPAD, (t) => {
   const { home, claudeDir } = claudeHome(t);
   const project = makeStartedProject();
   const { temp, id, scratchpad, scratchpadOf } = sessionTemp(t, project);
@@ -319,7 +321,7 @@ test('a scratchpad that is a link, or that others can write in, is not open', { 
   assert.equal(edit(project, path.join(scratchpadOf(shared), 'a.txt'), { tool: 'Write', event: { session_id: shared }, env }), REFUSAL, 'others can write in it');
 });
 
-test('the desktop app\'s short scratchpad name is found from the session id; without CLAUDE_CODE_TMPDIR its claude-<uid> folder is not guessed', (t) => {
+test('the desktop app\'s short scratchpad name is found from the session id; without CLAUDE_CODE_TMPDIR its claude-<uid> folder is not guessed', NO_SCRATCHPAD, (t) => {
   const { home, claudeDir } = claudeHome(t);
   const project = makeStartedProject();
   const { temp } = sessionTemp(t, project);
@@ -351,7 +353,7 @@ test('a session started in a subfolder, or through a link, finds the memory fold
   const link = path.join(links, 'proj');
   fs.symlinkSync(project.root, link);
   const linkedSrc = path.join(link, 'src', 'deep');
-  for (const named of [link, project.root]) {
+  for (const named of [link, fs.realpathSync.native(project.root)]) {
     const memory = path.join(claudeDir, 'projects', projectSlugOf(named), 'memory', 'MEMORY.md');
     assert.equal(edit(project, memory, { tool: 'Write', event: { cwd: linkedSrc }, env }), '', named);
   }
@@ -366,7 +368,7 @@ test('from a linked worktree, the memory folder of the main checkout is among th
   const mainRoot = fs.realpathSync.native(project.root);
   assert.equal(fs.realpathSync.native(config.root), mainRoot, 'the worktree finds the main checkout\'s monitor');
   const open = openFolders(config, { cwd: worktree }, { CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: worktree, HOME: home });
-  assert.ok(open.includes(path.join(fs.realpathSync(home), '.claude', 'projects', projectSlugOf(mainRoot), 'memory')), open.join('\n'));
+  assert.ok(open.includes(path.join(fs.realpathSync.native(home), '.claude', 'projects', projectSlugOf(mainRoot), 'memory')), open.join('\n'));
 });
 
 test('"editGuard": false or { "enabled": false } lets the edit through; on by default; a wrong value is an error', (t) => {

@@ -27,7 +27,7 @@ const MAX_READ = 2 * 1024 * 1024; // per call; a whole log is ~300KB
 const MAX_FAILURES = 40;
 const RECENT_SHOWN = 6;
 
-const LANES = Object.fromEntries(Object.entries(config.gate.lanes).map(([name, lane]) => [name, { usualMs: lane.usualSeconds * 1000, explain: lane.explain }]));
+const LANES = Object.fromEntries(Object.entries(config.gate.lanes).map(([name, lane]) => [name, { usualMs: lane.usualSeconds * 1000, usualSet: lane.usualSecondsSet, explain: lane.explain }]));
 
 // checks.json is re-parsed only when it changed (the page asks every 2s while a gate runs).
 let checksCache = { mtimeMs: -1, size: -1, value: {} };
@@ -215,7 +215,8 @@ const isFallbackRun = gateEstimate.fallbackRunTest(config.gate.taskLane);
 
 // Usual duration and test count per lane, from the latest real (not cached) passes.
 // usualMs: the median of the lane's last passed runs (lib/gate-estimate.js); usualSource says where it came from
-// ('runs' with usualSamples of them, or 'config' = the lane's usualSeconds while fewer than 3 runs are recorded).
+// ('runs' with usualSamples of them; while fewer than 3 runs are recorded, 'config' = the lane's own usualSeconds, or 'default' = a first
+// estimate, when the config sets none).
 let laneCache = { at: 0, value: null };
 const lastTests = {};
 const laneStats = (checks) => {
@@ -242,7 +243,7 @@ const laneStats = (checks) => {
     }
     const usual = gateEstimate.estimate(lane, { usualSeconds: LANES[lane].usualMs / 1000, history: readRuns(), checks, isFallbackRun });
     if (tests) lastTests[lane] = tests;
-    value[lane] = { usualMs: usual.seconds * 1000, usualSource: usual.source, usualSamples: usual.samples, configUsualMs: LANES[lane].usualMs, tests: lastTests[lane] || tests, explain: LANES[lane].explain };
+    value[lane] = { usualMs: usual.seconds * 1000, usualSource: usual.source === 'config' && !LANES[lane].usualSet ? 'default' : usual.source, usualSamples: usual.samples, configUsualMs: LANES[lane].usualMs, tests: lastTests[lane] || tests, explain: LANES[lane].explain };
   }
   if (value.full && !value.full.tests && value.fast) value.full.tests = value.fast.tests; // approximate until a full run has been read
   laneCache = { at: Date.now(), value };

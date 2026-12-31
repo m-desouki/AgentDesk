@@ -138,7 +138,7 @@ test('a ledger in the state folder is never read, whatever stateDir says', () =>
   }
   const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
   fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, stateDir: 'other-state' }));
-  assertRefused(project, /agentdesk guard: refused: .*\.git\/agentdesk\/gate-ledger\.jsonl/);
+  assertRefused(project, /agentdesk guard: refused: .*\.git[\\/]agentdesk[\\/]gate-ledger\.jsonl/);
   writeLedger(project, entry(project.commit, 'pass'));
   const out = move(project, 'main');
   assert.equal(out.status, 0, out.stderr);
@@ -228,7 +228,8 @@ const withoutNode = (project, places) => {
   fs.mkdirSync(bare, { recursive: true });
   const text = fs.readFileSync(hookOf(project), 'utf8').replace(/^NODE=.*$/m, "NODE='/no/such/node'").replace(/^PLACES=.*$/m, () => `PLACES='${places}'`);
   fs.writeFileSync(hookOf(project), text, { mode: 0o755 });
-  const gitFile = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  // the full path of git, since the PATH below has none: `where` on Windows (its first line), `which` elsewhere
+  const gitFile = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0].trim();
   return (...args) => spawnSync(gitFile, args, { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), PATH: bare }, timeout: 30000 });
 };
 

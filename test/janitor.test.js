@@ -147,7 +147,7 @@ test('chrome inherits the task of its worktree ancestor; orphan node --test clos
   const parent = proc({ pid: 700, ppid: 1, command: 'node pw.js' });
   const chrome = proc({ pid: 701, ppid: 700, command: 'chrome --headless --user-data-dir=/var/folders/zz/T/pw-1' });
   const orphan = proc({ pid: 702, ppid: 1, command: 'node --test test/x.test.js' });
-  const live = proc({ pid: 703, ppid: 700, command: 'node --test test/y.test.js' });
+  const live = proc({ pid: 703, ppid: 700, etimeSec: 1800, command: 'node --test test/y.test.js' });
   const items = run([parent, chrome, orphan, live], { cwds: { 700: WT('TASK-3'), 702: WT('TASK-3'), 703: WT('TASK-3') }, agents: { a: agent('a', 'TASK-3', 'working') } });
   assert.equal(items.find((i) => i.pid === 701).task, 'TASK-3');
   assert.equal(items.find((i) => i.pid === 701).action, 'KEEP');
@@ -276,7 +276,7 @@ test('orphaned test tree (its verify.js died, npm and sh still above it) is clos
 
   const claude = proc({ pid: 1900, ppid: 1, command: 'claude' });
   const wrapper = proc({ pid: 1901, ppid: 1900, command: "/bin/zsh -c source /x/s.sh && eval 'npm run verify:fast'" });
-  const owned = run([claude, wrapper, ...testTree(1901)], { cwds: treeCwds });
+  const owned = run([claude, wrapper, ...testTree(1901).map((p) => ({ ...p, etimeSec: 1800 }))], { cwds: treeCwds });
   assert.deepEqual(owned.filter((i) => i.kind === 'node-test').map((i) => [i.pid, i.action, i.ownerPid]), [[2003, 'KEEP', 1900], [2004, 'KEEP', 1900]]);
 
   const gate = proc({ pid: 1950, ppid: 1, command: `node monitor/verify.js MAIN ${MAIN}` });
@@ -285,6 +285,14 @@ test('orphaned test tree (its verify.js died, npm and sh still above it) is clos
 
   const young = run(testTree(1).map((p) => ({ ...p, etimeSec: 120 })), { cwds: treeCwds });
   assert.ok(young.every((i) => i.action === 'KEEP'), 'a young orphan tree may still be a detached run: it is left to finish');
+});
+
+test('a test run whose starter is alive is kept under 1 h, then asked about, never closed', () => {
+  const claude = proc({ pid: 1900, ppid: 1, command: 'claude' });
+  const tests = (etimeSec) => run([claude, ...testTree(1900).map((p) => ({ ...p, etimeSec }))], { cwds: treeCwds }).filter((i) => i.kind === 'node-test').map((i) => [i.pid, i.action]);
+  assert.deepEqual(tests(3599), [[2003, 'KEEP'], [2004, 'KEEP']]);
+  assert.deepEqual(tests(3600), [[2003, 'ASK'], [2004, 'ASK']]);
+  assert.deepEqual(tests(3 * 24 * 3600), [[2003, 'ASK'], [2004, 'ASK']]);
 });
 
 test('an orphaned qa-fixture server younger than 10 min is kept: agents start them detached on purpose', () => {
@@ -421,7 +429,7 @@ test('TASK-667: a worktree named task-N or task-N-M is the task TASK-N or TASK-N
   assert.deepEqual(['task-86-7', 'task-86-7-2'].map((name) => rules.worktreeTask(name, has(['TASK-86.7', 'TASK-86.7.2']))), ['TASK-86.7', 'TASK-86.7.2']);
   assert.equal(rules.worktreeTask('task-86-7', has(['TASK-86'])), '');
   // only these shapes: a word after the number, a letter, another case or a prefix is no task id
-  for (const other of ['task-620b', 'task-620-wake', 'task-62-1-hide', 'task-', 'task-x', 'Task-620', 'my-task-620', 'task-620-', 'task--620', 'task-620.1']) assert.equal(read(other), '', other);
+  for (const other of ['task-620b', 'task-620-wake', 'task-62-1-hide', 'task-', 'task-x', 'Task-620', 'my-task-620', 'task-620-', 'task--620', 'task-620.', 'task-620.1']) assert.equal(read(other), '', other);
   const hoursAgo = (h) => NOW - h * 3600000;
   const wt = (o) => ({ name: 'task-620', branch: 'task-620', locked: false, unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: hoursAgo(30), ...o });
   const statuses = { 'TASK-620': 'Done', 'TASK-86.7': 'Done', 'TASK-651': 'In Progress', 'TASK-666': 'To Do' };
@@ -453,6 +461,79 @@ test('TASK-667: a worktree named task-N or task-N-M is the task TASK-N or TASK-N
   assert.equal(verdict({ lastActivityMs: hoursAgo(1) }).action, 'KEEP', 'active in the last 2h');
   // a name that is still no task id is asked about as before
   assert.match(verdict({ name: 'task-620-wake', branch: 'task-620-wake' }).why, /no TASK id in its name/);
+});
+
+test('TASK-691: task-86.3 keeps the worktree of TASK-86.3 (never removes it), and a worktree of a task not Done is never asked about', () => {
+  // the dotted name is read to keep only: for removal it is no task id, as before
+  assert.deepEqual(['task-86.3', 'task-620.1', 'task-86.3.2'].map((name) => rules.worktreeTask(name, () => true)), ['', '', '']);
+  assert.equal(rules.worktreeTask('task-86-3', (id) => id === 'TASK-86.3'), 'TASK-86.3', 'the dash form as before');
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const wt = (o) => ({ name: 'task-86.3', branch: 'task-86.3', locked: false, unmergedCount: 145, changedCount: 0, ignoredFiles: [], lastActivityMs: hoursAgo(30), ...o });
+  const statuses = { 'TASK-86.3': 'In Progress', 'TASK-86.7': 'In Progress', 'TASK-86': 'In Progress', 'TASK-220': 'Done', 'TASK-152': 'To Do' };
+  const taskStatus = (id) => (Object.hasOwn(statuses, id) ? statuses[id] : null);
+  const verdict = (o, ctx = {}) => rules.decideWorktree(wt(o), { agents: {}, runningGateTasks: [], now: NOW, taskStatus, ...ctx });
+  // the night of decision-449: unmerged work of a task In Progress, a day idle, was carded as leftovers
+  const kept = verdict({});
+  assert.deepEqual([kept.action, kept.task], ['KEEP', '']);
+  assert.match(kept.why, /^TASK-86\.3 is "?In Progress"?, not Done; 145 commits not in main; no TASK id in its name/);
+  assert.equal(verdict({ lastActivityMs: hoursAgo(24 * 30) }).action, 'KEEP', 'however long it waits');
+  assert.equal(verdict({ name: 'task-152', branch: 'task-152' }).action, 'KEEP', 'To Do is not Done either');
+  // a name with a word after the number keeps its task's worktree, and only keeps: it is still no task id
+  const win = verdict({ name: 'task-86-7-win', branch: 'task-86-7-win', unmergedCount: 21 });
+  assert.deepEqual([win.action, win.task], ['KEEP', '']);
+  assert.match(win.why, /^TASK-86\.7 is "?In Progress"?, not Done; 21 commits not in main; no TASK id in its name/);
+  assert.match(verdict({ name: '../my-app-wt/task-86-7-win', branch: 'x', unmergedCount: 21 }).why, /^TASK-86\.7 is/, 'a worktree outside worktrees/ by its folder');
+  assert.match(verdict({ name: 'task-86-9-win', branch: 'x' }).why, /^TASK-86 is/, 'the longest start the backlog has');
+  // still asked: a Done task, a task the backlog does not have, a name with no task, no backlog to look in
+  assert.equal(verdict({ name: 'task-220', branch: 'task-220' }).action, 'ASK');
+  assert.equal(verdict({ name: 'task-221', branch: 'task-221' }).action, 'ASK');
+  assert.equal(verdict({ name: 'scratch', branch: 'scratch' }).action, 'ASK');
+  assert.equal(verdict({ name: 'task-220-win', branch: 'x' }).action, 'ASK', 'its task is Done');
+  assert.equal(verdict({}, { taskStatus: null }).action, 'ASK');
+  // never removed because of it: a merged, clean worktree whose name only starts like the task is not the task's
+  assert.equal(verdict({ name: 'task-220-win', branch: 'x', unmergedCount: 0 }).action, 'ASK', 'no task id in its name, as before');
+  assert.equal(verdict({ unmergedCount: 0, lastActivityMs: hoursAgo(3) }).action, 'KEEP', 'merged, its task not Done');
+  // the coordinator's rule: what main called "no task id" never becomes REMOVE because of the dotted name
+  const doneStatus = { taskStatus: (id) => (id === 'TASK-86.3' ? 'Done' : null) };
+  for (const hours of [3, 30, 24 * 30]) {
+    const v = verdict({ unmergedCount: 0, lastActivityMs: hoursAgo(hours) }, doneStatus);
+    assert.notEqual(v.action, 'REMOVE', `merged, clean, idle ${hours}h, TASK-86.3 Done`);
+    assert.match(v.why, /no TASK id in its name/);
+  }
+});
+
+test('TASK-691: every service ASK carries a reason the card can say in the project language', () => {
+  const reasons = require('../plugin/monitor/lib/janitor-reasons');
+  const i18n = require('../plugin/monitor/i18n');
+  const asks = [];
+  const look = (items) => { for (const item of items) if (item.action === 'ASK') asks.push(item); };
+  look(run([proc({ pid: 2310, ppid: 2309, command: 'node scripts/start-next.js --dev' }), proc({ pid: 2309, ppid: 2308, command: 'npm run dev' }), proc({ pid: 2308, ppid: 1, command: '-zsh' })], { cwds: { 2310: MAIN } }));
+  look(run([proc({ ppid: 1, command: `node ${WT('TASK-5')}/node_modules/next/dist/bin/next dev`, cwd: WT('TASK-5'), etimeSec: 3600 })], { agents: { a: agent('a', 'TASK-5', 'stopped', '', 60 * 30) } }));
+  look(run([proc({ ppid: 1, command: `node ${WT('fix-login')}/node_modules/next/dist/bin/next dev -p 3005`, cwd: WT('fix-login'), etimeSec: 3600 })], { agents: { a: agent('exec-fix-1', '', 'working') } }));
+  assert.ok(asks.length >= 3, JSON.stringify(asks.map((a) => a.why)));
+  for (const item of asks) {
+    assert.ok(item.reason && item.reason.kind, `${item.why} has a reason`);
+    const ar = reasons.serviceReason(item, (key, vars) => i18n.translate('ar', `server.janitor.${key}`, vars));
+    assert.match(ar, /[\u0600-\u06FF]/, `«${ar}» is Arabic`);
+    assert.notEqual(ar, item.why);
+    for (const word of ['agent', 'working', 'checkout', 'starter', 'gone', 'mentions', 'theirs', 'older']) assert.doesNotMatch(ar, new RegExp(`\\b${word}\\b`), `«${ar}»`);
+    assert.ok(reasons.serviceReason(item, (key, vars) => i18n.translate('en', `server.janitor.${key}`, vars)).length > 10);
+  }
+  // the terminal case wraps the reason it would have closed it for
+  const t = (key, vars) => i18n.translate('ar', `server.janitor.${key}`, vars);
+  assert.equal(reasons.serviceReason({ reason: { kind: 'svcTerminal', inner: { kind: 'svcTaskNoAgent', task: 'TASK-5' } } }, t), 'بدأ من طرفية (لا مساعد يعمل على TASK-5 ولا فحص)');
+  assert.equal(reasons.serviceReason({ why: 'something old' }, t), 'something old', 'a verdict without a reason keeps its text');
+});
+
+test('TASK-691: a locked or permanent worktree is kept by the owner: never asked about or removed, whatever it holds', () => {
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const wt = (o) => ({ name: 'task-220', branch: 'task-220', locked: false, unmergedCount: 223, changedCount: 3, ignoredFiles: ['notes.txt'], lastActivityMs: hoursAgo(24 * 40), ...o });
+  const verdict = (o) => rules.decideWorktree(wt(o), { agents: {}, runningGateTasks: [], now: NOW, taskStatus: () => 'Done' });
+  assert.equal(verdict({}).action, 'ASK', 'unlocked: asked about');
+  for (const o of [{ locked: true }, { locked: true, unmergedCount: 0, changedCount: 0, ignoredFiles: [] }, { locked: true, branch: '' }, { name: 'deploy' }, { name: '../my-app-wt/deploy' }]) {
+    assert.equal(verdict(o).action, 'PROTECTED', JSON.stringify(o));
+  }
+  assert.deepEqual(rules.planWorktrees([wt({ locked: true }), wt({ name: 'deploy' }), wt({})], { now: NOW, taskStatus: () => 'Done' }).filter((w) => w.action === 'ASK').map((w) => w.name), ['task-220']);
 });
 
 test('0.2.1: a service with no task id is asked about, not closed, while any agent is working', () => {
@@ -649,6 +730,26 @@ test('end to end (TASK-667): outside worktrees/ too, a task that is not Done kee
   const said = janitor('{}');
   assert.match(said, /TASK-1 is not in the backlog, not Done/);
   assert.deepEqual(isThere(), [true, true], said);
+});
+
+test('end to end (TASK-691): an ASK row tells the server its reasons, and a worktree locked by the owner is asked about no more', () => {
+  const { git, runScript } = require('./helpers');
+  const { project, worktree } = creditTrial({ worktree: 'scratch' });
+  fs.writeFileSync(path.join(worktree, 'notes.txt'), 'work\n');
+  const then = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  for (const file of [worktree, path.join(worktree, 'notes.txt')]) fs.utimesSync(file, then, then);
+  const report = () => {
+    const result = runScript(project, 'janitor.js', ['--apply', '--report']);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const line = result.stdout.split('\n').find((one) => one.startsWith('janitor-report '));
+    return { out: result.stdout, asks: JSON.parse(line.slice('janitor-report '.length)).asks };
+  };
+  const first = report();
+  assert.deepEqual(first.asks.map((ask) => [ask.key, ask.blockers]), [['worktree:scratch', ['changed', 'noTask']]], first.out);
+  git(project.root, 'worktree', 'lock', '--reason', 'the owner keeps it', worktree);
+  const locked = report();
+  assert.deepEqual(locked.asks, [], locked.out);
+  assert.ok(fs.existsSync(path.join(worktree, 'notes.txt')));
 });
 
 test('end to end: a credit run whose only output is in an ignored build folder is kept', () => {

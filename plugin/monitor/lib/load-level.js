@@ -4,14 +4,15 @@
 // From the REAL core count n (os.availableParallelism, else os.cpus):
 //   safe    the 1-minute load average is under n
 //   high    from n up to 3n (shown only, amber; nothing acts)
-//   danger  above 3n. The danger STATE (what the intervention acts on) starts only after the load stayed above 3n for ENTER_MS (60 s)
-//           and ends only after it stayed under LEAVE_FACTOR x 3n (0.8 x 3n) for LEAVE_MS (2 min), so one spike or one dip moves nothing.
+//   danger  above 3n. The danger STATE (what the intervention acts on) starts only after the load stayed above 3n for ENTER_MS (20 s; one reading
+//           at or under 3n does not restart the count, two in a row do) and ends only after it stayed under LEAVE_FACTOR x 3n (0.8 x 3n) for LEAVE_MS (2 min), so one spike or one dip moves nothing.
 // The load is sampled on the server's machine refresh (every 5 s). scheduler.loadStart in .claude/monitor.json overrides the start of
 // "high" only; danger stays 3n.
 const os = require('os');
 
 const DANGER_PER_CORE = 3;
-const ENTER_MS = 60 * 1000;
+const ENTER_MS = 20 * 1000;
+const ENTER_MISSES = 2; // readings in a row at or under 3n that restart the count towards danger (TASK-697)
 const LEAVE_MS = 2 * 60 * 1000;
 const LEAVE_FACTOR = 0.8;
 // Two readings further apart than this (the server samples every 5 s) mean the machine slept, or the server was held up: that time is
@@ -47,6 +48,7 @@ const createTracker = ({ enterMs = ENTER_MS, leaveMs = LEAVE_MS, leaveFactor = L
   let since = null;
   let aboveSince = null;
   let belowSince = null;
+  let misses = 0;
   let lastAt = null;
   const step = ({ one, at, limits }) => {
     const load = Number(one) || 0;
@@ -59,8 +61,11 @@ const createTracker = ({ enterMs = ENTER_MS, leaveMs = LEAVE_MS, leaveFactor = L
       if (belowSince !== null) belowSince += gap;
     }
     if (!danger) {
-      aboveSince = load > limits.danger ? (aboveSince ?? at) : null;
-      if (aboveSince !== null && at - aboveSince >= enterMs) { danger = true; since = at; belowSince = null; change = 'enter'; }
+      const over = load > limits.danger;
+      misses = over ? 0 : misses + 1;
+      if (over) aboveSince ??= at;
+      else if (misses >= ENTER_MISSES) aboveSince = null;
+      if (over && at - aboveSince >= enterMs) { danger = true; since = at; belowSince = null; change = 'enter'; }
     } else {
       belowSince = load < limits.danger * leaveFactor ? (belowSince ?? at) : null;
       if (belowSince !== null && at - belowSince >= leaveMs) { danger = false; since = null; aboveSince = null; belowSince = null; change = 'leave'; }

@@ -1120,6 +1120,31 @@ test('issue #2: timing splits each role and model into task and side runs, still
   assert.equal(state.workers.find((w) => w.name === 'exec-task9-a').expectedMs, 60 * 60000);
 });
 
+test('TASK-680: timing learns from first runs: a resume leg is in no median, and neither is a first run that did not end well', async (t) => {
+  const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const leg = (minutes, over = {}) => ({ startedAt: minutesAgo(500), ms: minutes * 60000, status: 'done', resume: false, ...over });
+  const s = await startServer({}, {
+    beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      const rows = {};
+      const row = (id, minutes, over) => { rows[id] = { id, role: 'executor', model: 'opus', status: 'done', task: '', note: id, startedAt: minutesAgo(300 + minutes), endedAt: minutesAgo(300), updatedAt: minutesAgo(300), ...over }; };
+      row('plain', 10);
+      // resumed rows count by their first run, whatever the leg they are on now is doing
+      row('resumed-done', 1, { resumes: 1, legs: [leg(20)] });
+      row('resumed-working', 1, { resumes: 2, status: 'working', endedAt: undefined, legs: [leg(30), leg(1, { resume: true })] });
+      row('first-stopped', 1, { resumes: 1, legs: [leg(40, { status: 'stopped' })] });
+      row('first-failed', 1, { resumes: 1, legs: [leg(50, { status: 'failed' })] });
+      row('old-resumed', 1, { resumes: 1 });
+      row('other-task-leg', 1, { resumes: 1, legs: [leg(1, { resume: true })] });
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(rows));
+    },
+  });
+  t.after(s.stop);
+  const { timing } = await (await fetch(`${s.base}/api/state`)).json();
+  const record = timing.stage['executor|opus'];
+  assert.deepEqual([record.n, Math.round(record.ms / 60000)], [3, 20]);
+});
+
 test('issue #3: a finished task that waits on another names it on its row (said by the coordinator or from its dependencies), and is itself again once that task is Done', async (t) => {
   const taskFile = (n, status, deps = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n${deps ? `dependencies:\n${deps.split(',').map((d) => `  - ${d}`).join('\n')}\n` : ''}---\n\n## Description\n\nwork\n`;
   const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();

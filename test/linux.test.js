@@ -59,12 +59,12 @@ test('an orphan a subreaper took has no owner; a real child of tini has', () => 
   assert.equal(under('/lib/systemd/systemd --user --deserialize=12', 90000).action, 'CLOSE');
   assert.equal(under('/usr/bin/tini -s -- sleep infinity', 90000).action, 'CLOSE', 'started long after tini: adopted');
   assert.equal(under('/sbin/docker-init -- sleep infinity', 90000).action, 'CLOSE');
-  assert.equal(under('tini -s -- node --test', 3601).why, 'has a live parent', 'the one child tini started itself');
+  assert.equal(under('tini -s -- node --test', 1801, 1800).why, 'has a live parent', 'the one child tini started itself');
   // through plumbing: npm and sh are adopted together
   const chain = [proc({ pid: 50, command: '/usr/lib/systemd/systemd --user', etimeSec: 90000 }), proc({ pid: 60, ppid: 50, command: 'npm test' }), proc({ pid: 61, ppid: 60, command: 'sh -c node --test' }), service({ ppid: 61 })];
   assert.equal(verdict(chain).action, 'CLOSE');
   // not a subreaper: anything else keeps what it started
-  for (const command of ['/usr/lib/systemd/systemd-logind --user', 'node runner.js --user systemd', 'python3 tini.py', '/usr/bin/tinier -s']) assert.equal(under(command, 90000).why, 'has a live parent', command);
+  for (const command of ['/usr/lib/systemd/systemd-logind --user', 'node runner.js --user systemd', 'python3 tini.py', '/usr/bin/tinier -s']) assert.equal(under(command, 90000, 1800).why, 'has a live parent', command);
 });
 
 test('a shell at a prompt is recognised however it was started; a shell that runs a script or a command is not', () => {

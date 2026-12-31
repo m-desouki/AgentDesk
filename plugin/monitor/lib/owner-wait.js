@@ -23,7 +23,7 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
 };
 
 // An open decision whose newest request is a note that the coordinator closed (done, or picked and not stale) waits on the coordinator,
-// not on the owner: the hand does not count it. No card has to be replaced for that. It is the owner's again when something newer asks
+// not on the owner: the tab title does not count it. No card has to be replaced for that. It is the owner's again when something newer asks
 // them: the note was closed as a question (asks) or rejected, or the card says something else than when the note was sent (cardFp; a
 // note from before it has none). Only a note that has both cardFp and, when done, asks counts: one closed before these were written
 // hides nothing. A deferred card is deferred, not with the coordinator.
@@ -58,8 +58,8 @@ const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = D
   return asked;
 };
 
-// The counts the hand icon shows, worked out from the state's lists and the newest request per target.
-//   count = decisions + steps + triage: the hand's number, and nothing else is ever shown in it (0 when nothing waits);
+// The counts the page shows (the tab title, the bulb), worked out from the state's lists and the newest request per target.
+//   count = decisions + steps + triage: the tab title's number, and nothing else is ever shown in it (0 when nothing waits);
 //   ideas = suggestions (the bulb's number): not deferred, not settled by the owner's click and not on a decision card (inDecision)
 //   ids, ideaIds = the cards behind count and ideas
 // A task's `asked` (askedByDecision below) takes its start card away: one question, one card.
@@ -76,7 +76,7 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
     triage: waitingTriage.length,
     ideas: waitingIdeas.length,
   };
-  // ids / ideaIds: which cards the hand / the bulb count, so the page takes off only those for a click it has just made
+  // ids / ideaIds: which cards the tab title / the bulb count, so the page takes off only those for a click it has just made
   return { ...result, count: result.decisions + result.steps + result.triage, ids: [...waitingDecisions, ...waitingSteps, ...waitingTriage].map((item) => item.id), ideaIds: waitingIdeas.map((sg) => sg.id) };
 };
 

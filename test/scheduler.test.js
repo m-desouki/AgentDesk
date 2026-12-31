@@ -42,7 +42,7 @@ const etaProject = ({ config = {}, records = {}, rows = [row(1, 2)], gateIds = [
   const scheduler = createScheduler({ stateDir, config: loaded.scheduler, gate: loaded.gate, deploy: loaded.deploy, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), writeEnabled: false });
   const eta = async () => (await scheduler.current({ fresh: true })).eta;
   const kinds = async () => ((await eta()).stages || []).map((stage) => stage.kind);
-  return { eta, kinds, record };
+  return { eta, kinds, record, list: () => scheduler.current({ fresh: true }) };
 };
 const DEPLOYED = { deployedAt: ago(HOUR), commit: 'abc1234', history: [] };
 
@@ -232,6 +232,20 @@ test('gates: a project that never recorded one goes from the review to the merge
   assert.deepEqual([passed.item, passed.commit, passed.covers], ['DEPLOY', 'def56789', ['TASK-3']]);
 });
 
+test('a project with no deploy, neither set up nor on record, lists no DEPLOY for its merged tasks', async () => {
+  const records = { 'gate-runs.json': GATED, 'checks.json': { MAIN: { result: 'passed', commit: 'def56789aa' } }, 'deploy.json': { history: [] } };
+  const listed = async (options) => {
+    const list = await etaProject({ rows: [row(1, 5)], ...options }).list();
+    return names([...list.ready, ...list.idle, ...list.waiting]);
+  };
+  assert.deepEqual(await listed({ records }), []);
+  assert.deepEqual(await listed({ records: { ...records, 'deploy.json': DEPLOYED } }), ['DEPLOY:deploy']);
+  assert.deepEqual(await listed({ records, config: { deploy: { backupPattern: 'backup-{stamp}.tar' } } }), ['DEPLOY:deploy']);
+  // a "deploy" block with no backups is still a deploy: its first one has to be listed
+  assert.deepEqual(await listed({ records, config: { deploy: {} } }), ['DEPLOY:deploy']);
+  assert.deepEqual(await listed({ records, config: { deploy: null } }), []);
+});
+
 test('running work, a running gate, done tasks and a local task past its review are not listed; a visual change waits for its mockup', () => {
   const list = listOf({
     tasks: [task(1, { status: 'In Progress' }), task(2), task(3, { status: 'Done' }), task(4, { status: 'In Progress' }), task(5, { labels: ['visual'] }), task(6, { labels: ['visual', 'mockup-ok'] })],
@@ -332,6 +346,12 @@ test('durations: medians from the records once there are 3 samples, the built-in
 });
 
 // ---------- the coordinator's copy ----------
+
+test('a load that is not known (Windows) is said so, and is never high', () => {
+  const list = listOf({ tasks: [], machine: { one: null, cores: 8 } });
+  assert.deepEqual(list.room.load, { one: null, limit: 8, danger: 24, cores: 8, level: 'safe', high: false });
+  assert.equal(compactList(list).room.load, 'not known on this system');
+});
 
 test('the compact list: steps, holds and room in short English lines, no titles, long lists capped', () => {
   const list = listOf({

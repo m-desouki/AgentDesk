@@ -32,7 +32,8 @@ const claimsRegistry = require('./lib/janitor-claims');
 const deadGates = require('./lib/dead-gates');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
-const { toolProblem, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
+const { programPath } = require('./lib/program-path');
+const { toolProblem, stopRefusal, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
 const { shownPath, listedPath } = require('./lib/cli-command');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
@@ -200,7 +201,7 @@ const unclaim = (id) => {
 // ---- Git worktrees ----
 // Unlike run(): the caller needs to know whether git succeeded, and why not (in English, whatever the machine speaks).
 const git = (cwd, args) => {
-  try { return { ok: true, out: execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' }, windowsHide: true }) }; }
+  try { return { ok: true, out: execFileSync(programPath('git'), ['-C', cwd, ...args], { windowsHide: true, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } }) }; }
   catch (e) { return { ok: false, out: '', error: String(e.stderr || e.message).trim().split('\n')[0] }; }
 };
 
@@ -395,7 +396,7 @@ const applyWorktreePlan = () => {
     appendLine(LOG, { at: new Date().toISOString(), worktrees: done.filter((d) => !d.logged), pruned: prunedText, line });
   }
   const asked = items.filter((i) => i.action === 'ASK');
-  for (const w of asked) asks.push({ key: `worktree:${w.name}`, kind: 'worktree', name: w.name, why: askReason(w) });
+  for (const w of asked) asks.push({ key: `worktree:${w.name}`, kind: 'worktree', name: w.name, why: askReason(w), blockers: (w.blockers || []).map((b) => b.kind) });
   announceNewAsks(asked);
   return done;
 };
@@ -533,7 +534,7 @@ const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) 
   }
   if (inv.lsofProblem) problems.push(`no service is closed: ${inv.lsofProblem}`);
   if (worktreeError) problems.push(`worktrees skipped: ${worktreeError}`);
-  for (const s of items.filter((i) => i.action === 'ASK')) asks.push({ key: `service:${s.kind}:${s.udid || s.pid}`, kind: 'service', name: s.kind, id: String(s.udid || s.pid), why: s.why });
+  for (const s of items.filter((i) => i.action === 'ASK')) asks.push({ key: `service:${s.kind}:${s.udid || s.pid}`, kind: 'service', name: s.kind, id: String(s.udid || s.pid), why: reasons.serviceReason(s, text) });
   const closed = await apply(items, kinds, options);
   const removedWorktrees = worktreePlan ? (() => { try { return applyWorktreePlan().length; } catch (e) { problem(`worktrees skipped: ${whyOf(e)}`); return 0; } })() : 0;
   if (!unchanged || closed.length || removedWorktrees) console.log(`closed ${closed.length}${worktreePlan ? `, worktrees removed ${removedWorktrees}` : ''}`);
@@ -563,6 +564,7 @@ const main = async () => {
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { console.log(unclaim(valueOf('--unclaim'))); return undefined; }
   if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); printReport('refused: janitor.enabled is false'); return undefined; }
+  if (doApply && stopRefusal()) throw new Error(`nothing was closed or removed: ${stopRefusal()}`);
   const refusal = doApply && refusalFromWorktree(config, { what: 'close leftover processes and remove merged worktrees of', args: flags });
   if (refusal) throw new Error(refusal);
   if (!watch) {

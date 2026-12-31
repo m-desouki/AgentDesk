@@ -167,7 +167,7 @@ const startOf = (cwd, final, moved) => {
   if (!cwd || !moved || final === '.') return cwd || null;
   if (final === null) return null;
   if (path.isAbsolute(final)) return real(final) === real(cwd) ? null : cwd;
-  const target = final.replace(new RegExp(`\\${path.sep}+$`), ''); // `cd src/` is the folder `src`
+  const target = final.replace(path.sep === '\\' ? /[\\/]+$/ : /\/+$/, ''); // `cd src/` is the folder `src`, on Windows with either slash
   if (target === '.') return cwd;
   if (target === '..' || target.startsWith(`..${path.sep}`)) return null;
   return cwd.endsWith(`${path.sep}${target}`) ? cwd.slice(0, -target.length - 1) || path.sep : cwd;
@@ -175,6 +175,7 @@ const startOf = (cwd, final, moved) => {
 
 // The files a command writes, as absolute paths. A `cd` earlier in the line is followed, up to the end of its subshell; after one that
 // cannot be read, relative names are left out.
+const DEVICE = /^\/dev\/(?:null|stdout|stderr|stdin|tty|zero|fd\/\d+)$/;
 const bashWritesOf = (command, { cwd, root, env = process.env, moved = false }) => {
   const project = real(root);
   const temps = tempFolders(env);
@@ -182,7 +183,9 @@ const bashWritesOf = (command, { cwd, root, env = process.env, moved = false }) 
   const found = [];
   const outer = []; // the folders to come back to at ")"
   let here = '.';
-  const add = (word, { glob = false, inProject = false } = {}) => found.push({ word: placed(word, '.', env, glob) && expandHome(word, env), dir: here, inProject });
+  // /dev/null and its kin are no file of anybody's; on Windows they would resolve to a drive's \dev folder. Only those exact names:
+  // /dev/../x is a path like any other
+  const add = (word, { glob = false, inProject = false } = {}) => DEVICE.test(String(word)) || found.push({ word: placed(word, '.', env, glob) && expandHome(word, env), dir: here, inProject });
   for (const { paren, words, writes } of commandsOf(String(command).slice(0, MAX_COMMAND))) {
     if (paren === '(') outer.push(here);
     else if (paren === ')') { if (outer.length) here = outer.pop(); }
@@ -262,7 +265,7 @@ const noteOwnWork = (config, event, { refused = false, env = process.env } = {})
   const home = real(env.HOME || os.homedir());
   const shown = (file) => {
     const short = isInside(root, file) ? path.relative(root, file) : isInside(home, file) ? `~/${path.relative(home, file)}` : file;
-    return redact(short).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').slice(-MAX_FILE);
+    return redact(short.split(path.sep).join('/')).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').slice(-MAX_FILE);
   };
   const more = files.length > 1 ? ` +${files.length - 1}` : '';
   write(config, event, (session) => {

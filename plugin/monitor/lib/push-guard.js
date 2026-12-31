@@ -20,6 +20,7 @@ const { execFileSync } = require('child_process');
 const { isOwnerPrompt, cutTagged } = require('./finished-since');
 const { redact } = require('./redact');
 const { quotedCommands, quotedWords, programWords } = require('./gate-command');
+const { programPath } = require('./program-path');
 const { gitCalls, substitutions } = require('./checkout-guard');
 const { homeOf, writeOwn } = require('./session-binding');
 const approval = require('./push-approval');
@@ -130,7 +131,7 @@ const notePromptWhereGuarded = (event, env = process.env, now = Date.now()) => {
 
 // ---- the command -----------------------------------------------------------------------------------------------------------------------
 
-const git = (dir, ...words) => execFileSync('git', ['-C', dir, ...words], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
+const git = (dir, ...words) => execFileSync(programPath('git'), ['-C', dir, ...words], { windowsHide: true, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const orEmpty = (read) => { try { return read(); } catch { return ''; } };
 const plainOf = (words, withValue = []) => words.filter((word, at) => !word.startsWith('-') && !withValue.includes(words[at - 1]));
 const unquote = (word) => word.replace(/^['"]|['"]$/g, '');
@@ -283,8 +284,10 @@ const otherCalls = (command, depth = 0) => {
 // Every publishing action of a Bash command: [{ kind, text, targets }].
 const actionsIn = (command, cwd) => {
   const text = String(command || '');
-  if (!/push|publish|gh\b|\bnpm\b/.test(text)) return [];
-  const pushes = /push/.test(text) ? gitCalls(text, cwd).filter((call) => call.subcommand === 'push').flatMap(pushOf) : [];
+  // a quick look first, with backslashes and quotes taken out: the shell runs `pu\sh` and `pu"s"h` as push
+  const loose = text.replace(/\\\n/g, '').replace(/[\\'"]/g, ''); // also a line continuation inside a word (pu\<newline>sh)
+  if (!/push|publish|gh\b|\bnpm\b/.test(loose)) return [];
+  const pushes = /push/.test(loose) ? gitCalls(text, cwd).filter((call) => call.subcommand === 'push').flatMap(pushOf) : [];
   const all = [...pushes, ...otherCalls(text).flatMap((words) => otherOf(words, cwd))];
   return all.filter((action, at) => all.findIndex((other) => other.kind === action.kind && other.text === action.text) === at); // `sh -c "..."` is read twice
 

@@ -214,7 +214,7 @@ test('the signature must be the runner\'s, over these very bytes, for the agentd
   });
 });
 
-test('after a pass the macOS lane runs here, and its fail fails the gate', { skip: NO_KEYGEN }, async () => {
+test('after a pass the macOS lane runs here, and its fail fails the gate', { skip: NO_KEYGEN || (process.platform === 'win32' && 'the lane runs /bin/sh, which Windows has not') }, async () => {
   const setup = setUp({ remoteConfig: { macLane: 'npm run test:mac' } });
   const asked = [];
   const runMacLane = async (given) => { asked.push(given); return 'fail'; };
@@ -227,7 +227,7 @@ test('after a pass the macOS lane runs here, and its fail fails the gate', { ski
 });
 
 // TASK-644 (A4-6): a hanging test kept `merge` alive for ever, and a test a shell started lived on after a stop
-test('the macOS lane has the gate\'s time limit and ends its whole process group; it gets node_modules or does not run', async () => {
+test('the macOS lane has the gate\'s time limit and ends its whole process group; it gets node_modules or does not run', { skip: process.platform === 'win32' && 'the lane runs /bin/sh, which Windows has not' }, async () => {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(require('os').tmpdir()), 'agentdesk-maclane-'));
   const said = [];
   const print = (line) => said.push(line);
@@ -478,7 +478,7 @@ test('an answer that is not signed by the runner is never unpacked', { skip: NO_
   assert.equal('log' in remote.parseReply(replyWithPackedLog({ key: setup.runnerKey, record: { v: 1 }, packed: Buffer.from('x') })), false, 'parsing does not unpack');
 });
 
-test('both ssh calls take only a server key already in known_hosts, and an unknown key says what to do', async (t) => {
+test('both ssh calls take only a server key already in known_hosts, and an unknown key says what to do', { skip: process.platform === 'win32' && 'its stand-in for ssh runs by /bin/sh, which Windows has not' }, async (t) => {
   const settings = { identity: '/keys/id', user: 'agentdesk-gate', host: 'gate.example.invalid', timeoutSeconds: 30 };
   const options = remote.sshOptions(settings);
   for (const option of ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'IdentitiesOnly=yes']) assert.ok(options.includes(option), option);
@@ -559,7 +559,7 @@ test('start warns when git does not ignore the state folder, which holds the rem
   const config = loadConfig({ cwd: project.root, env: {} });
   assert.equal(stateNotIgnored(config), '', '.monitor/ is in .gitignore');
   fs.writeFileSync(path.join(project.root, '.gitignore'), 'node_modules/\n');
-  assert.match(stateNotIgnored(config), /^warning: git does not ignore the state folder \.monitor\/state: .*remote gate's key and allowed_signers \(\.monitor\/state\/remote-gate\)\. Add \.monitor\/ to \.gitignore$/);
+  assert.match(stateNotIgnored(config), /^warning: git does not ignore the state folder \.monitor[\\/]state: .*remote gate's key and allowed_signers \(\.monitor[\\/]state[\\/]remote-gate\)\. Add \.monitor\/ to \.gitignore$/);
   assert.equal(stateNotIgnored({ ...config, stateDir: path.join(path.dirname(project.root), 'elsewhere') }), '', 'outside the repository');
   const plain = makeProject();
   assert.equal(stateNotIgnored({ repo: plain.root, stateDir: plain.stateDir }), '', 'no repository: git cannot tell');
@@ -673,6 +673,7 @@ test('no result when a shard is missing, named twice, did not pass, counts other
     'a file in two shards': { shards: () => [TWO()[0], { ...TWO()[1], files: ['test/b.test.js', 'test/c.test.js'] }], why: /files in more than one shard: test\/c\.test\.js/ },
     'a file that is no test file of the commit': { shards: () => [TWO()[0], { ...TWO()[1], files: ['test/b.test.js', 'test/helpers.js'] }], why: /files that are no test file of the commit: test\/helpers\.js/ },
     'a shard that lists no files': { shards: () => [TWO()[0], { ...TWO()[1], files: null }], why: /a shard does not list the files it ran/ },
+    'a passed shard with fewer tests than files': { shards: () => [{ ...TWO()[0], counts: counts(1, 0, 1) }, { ...TWO()[1], counts: counts(2, 1, 1) }], why: /fewer tests than files in shard 1 \(1 tests, 2 files\)/ },
     'no shards in a v2 record': { shards: () => [], why: /a v2 record with no shards/ },
   };
   for (const [name, { shards, why }] of Object.entries(cases)) {
@@ -730,6 +731,10 @@ test('the runner passes a sharded run only when every shard passed and their fil
   assert.deepEqual([wholeKilled.v, wholeKilled.result, wholeKilled.exitStatus], [1, 'none', 1], 'no status file: exit status 1, no result');
   const missingShard = summarizeFolder(t, [{ log: shardLog(1, 2, ['test/a.test.js', 'test/c.test.js']), status: 0 }, {}]);
   assert.equal(missingShard.result, 'none', 'a shard with no log and no status');
+  const short = summarizeFolder(t, [{ log: shardLog(1, 2, ['test/a.test.js', 'test/c.test.js'], { tests: 1 }), status: 0 }, { log: shardLog(2, 2, ['test/b.test.js']), status: 0 }]);
+  assert.deepEqual([short.result, short.shards[0].result], ['none', 'none'], 'node counts each file it ran as a test at least: fewer tests than files is no pass');
+  const empty = summarizeFolder(t, [{ log: shardLog(1, 2, ['test/a.test.js', 'test/c.test.js']), status: 0 }, { log: shardLog(2, 2, ['test/b.test.js'], { tests: 0 }), status: 0 }]);
+  assert.deepEqual([empty.result, empty.shards[1].result], ['none', 'none'], 'a shard that ran no test is no pass');
 });
 
 test('gate.sh: shards are off until root\'s tuning file turns them on; then one container per shard, a log cap each, and memory that fits the server', { skip: process.platform === 'win32' }, (t) => {

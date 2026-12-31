@@ -1,6 +1,47 @@
 # Changelog
 
-All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
+All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version.
+
+## 1.8.4 (2026-12-31)
+
+**Update: one «Needs you» box holds everything that asks you, the page says when Claude Code waits for your permission, and the report window can send the report itself.** «Remaining» and the load warning are also more truthful.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it. If you use the remote gate, run `setup-server.sh` again on the server, as root.
+
+### The page
+
+- **One «Needs you» box at the top of the Work page holds everything that asks you**: decisions, questions, steps, tasks that need a decision, permission waits, a stopped click watcher, a lost or slow internet connection, a refused key, work on credit that stopped, AgentDesk's own error and the alerts you can fix. They are in three groups (the work stops now, waits on your answer, when you are free), oldest first, one line each with its main button; a line opens in place with every option. The first 5 show, then **All**, and an answer you have not read always shows. While something stops the work, the top line says so on every tab instead of «Healthy». The hand button and its count in the header, the «Waiting on you» panel and the alert strip's «Needs you» level are gone; rows of the strip that ask nothing are now Info, and its text is smaller.
+- **The page says when Claude Code waits for your permission**, or for your answer to a question: on the agent's row with the tool's name and how long ago, and in the «Needs you» box for the main session. It uses two new hooks, and only shows the wait: it does not answer the prompt or hold it up, and it keeps the tool's name, never what the tool was asked to do. After you click «Allow», the line stays until the command ends. Needs Claude Code 2.1.335 or later.
+- **«Remaining» no longer calls a task «stalled» when it is in the gate or waiting for something.** Every task of a running gate shows in Live operations, a new group «Waiting for something» holds tasks that wait and says on what, and a task with a bug still shows its state.
+- **The report window has «Send now»**: it shows the exact text, then sends it as a GitHub issue with your own signed-in `gh`. Without `gh` it says why, and the GitHub button stays. More of AgentDesk's own errors now raise the report alert (the monitor server's and the page's, not only a hook's).
+- **A very high load shows as critical at once** (more than 3 times the number of cores), and the load guard acts after 20 seconds instead of a minute.
+- **The mark of an agent that ran on your subscription after the Console credit limit is now two amber icons**, a sparkle and a person, with no text.
+- **«Ready now» no longer lists DEPLOY in a project with no deploy.** A project deploys when `monitor.json` has a `deploy` block or a deploy is on record. If yours deploys without backups and has recorded none yet, add `"deploy": {}`.
+
+### Cards, the janitor and tests
+
+- **A clean-up card no longer recommends removing work that is not in main.** When a worktree has unmerged commits, changed files or ignored files that would be lost, its first and recommended option is «Look into them first», and «Remove their folders» says that the branch stays. A worktree you lock with `git worktree lock`, or one of a task that is not Done, is never asked about.
+- **A test run no longer stays for ever**: the janitor keeps a run whose starter is still alive for one hour, then asks you about it (it does not close it by itself).
+- **The coordinator corrects an open decision card in place** instead of opening a new one.
+- **With the remote gate on, the MAIN gate runs on the server too.** `agentdesk gate MAIN` runs there with the same checks as a merge, and says so when the server gives no result instead of testing on this computer. Neither `next` nor the page asks for a MAIN gate over a merge that already passed its full gate, on the server or here.
+- **A sharded remote gate refuses a part that ran fewer tests than the files it was given.**
+- **The usual times learn from first runs only.** A resumed agent's later runs no longer count, and its first start and the time guessed at launch now stay on record. An agent resumed before this version lost its first run, so it is left out, and a usual time with fewer than 3 runs left is not shown until new runs gather. The page shows the same things as before.
+- **The guards read commands more as the shell does**: a line continuation inside a word, an escaped blank, a `<<<` here-string and `env NAME=value` with any name are no longer misread.
+- **Small faults a new user met are fixed**: `init` works with a main branch of another name and warns when `npm test` would fail; a port changed before the first start leaves no old `.claude/launch.json` entry; a check whose command does not start prints why; a lock wait shows a local time; and the expected time of a check no longer claims a setting you never made.
+
+### Windows (beta)
+
+Windows is still experimental and not supported.
+
+- **`/agentdesk:status` and `/agentdesk:stop` are expected to work there**, and `stop` ends the server. Tasks and decision cards are expected to work with Backlog.md installed. See [the trial page](docs/WINDOWS-BETA.md).
+- **The load is shown as not known** instead of 0.
+- **The gate does not start**, because it cannot stop its tests there, and the kill and checkout guards refuse nothing.
+
+### Old names
+
+- **The steps for updating from 0.2.x and from the two old names are gone** from the documents. An install under the marketplace's old name `agentdesk-local` gets no note about it any more. A process or command under the old name `dockstrator` is no longer treated as AgentDesk's, and the variable `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG` is no longer read: use `AGENTDESK_HOOKS_USE_MONITOR_CONFIG`.
+
+The guides, in English and Arabic, were also brought up to date with what the program does.
 
 ## 1.8.3 (2026-12-30)
 

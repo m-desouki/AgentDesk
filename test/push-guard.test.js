@@ -1377,3 +1377,10 @@ test('TASK-676 P3-F8: a clause that only cancels takes the go-ahead back', () =>
   for (const text of ['push it. cancel', 'ارفع. وقف', 'push it. nevermind', 'push it. cancel that', 'push it, scratch that', 'push it. cancel the push', 'ارفع، الغي', 'ارفع. وقف الرفع', 'ادمج 20. nvm']) assert.deepEqual(approvalIn(text).kinds, [], text);
   for (const [text, kinds] of [['push it. close the ticket', ['pr', 'push']], ['merge it. then stop the server', ['merge']], ['ادمج 20. وقف السيرفر القديم', ['merge']]]) assert.deepEqual(approvalIn(text).kinds, kinds, text);
 });
+
+test('a push word that a backslash or quotes split is still a push', () => {
+  const project = project532();
+  for (const command of ['git pu\\sh origin main', 'git pu"s"h origin main', "git pu's'h origin main", 'git pu\\\nsh origin main']) {
+    assert.deepEqual(actionsIn(command, project.root).map(({ kind }) => kind), ['push'], command);
+  }
+});

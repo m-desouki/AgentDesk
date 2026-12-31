@@ -5,13 +5,14 @@ const path = require('path');
 const { mainCheckoutOf } = require('./config');
 // the names as the disk spells them, also for a file that is not there yet: compared as text below
 const { realPlace: real } = require('./checkouts');
+const files = require('./platform/files');
 
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 
 // The monitor's own folders beside its state: all of `.monitor`, or only `share` when the state folder was moved somewhere else.
 const besideState = (stateDir) => { const parent = path.dirname(stateDir); return path.basename(parent) === '.monitor' ? parent : path.join(parent, 'share'); };
 
-const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
+const isInside = (folder, target) => files.key(target) === files.key(folder) || files.key(target).startsWith(`${files.key(folder)}${path.sep}`);
 
 // A file in a linked worktree counts as the same file of the main checkout, wherever the worktree is.
 const inMainCheckout = (file) => {
@@ -31,7 +32,7 @@ const directEditOf = (config, event) => {
   if (typeof named !== 'string' || !named) return '';
   const root = real(config.root);
   const file = inMainCheckout(real(path.resolve(event.cwd || config.root, named)));
-  if (!isInside(root, file) || path.basename(file) === 'CLAUDE.md') return '';
+  if (!isInside(root, file) || files.key(path.basename(file)) === files.key('CLAUDE.md')) return '';
   const inProject = path.relative(root, file);
   const own = [config.backlogDir, config.stateDir, config.archiveDir, besideState(config.stateDir), path.join(config.root, '.claude')];
   return own.some((folder) => isInside(folder, path.join(config.root, inProject))) ? '' : inProject;

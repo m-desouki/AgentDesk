@@ -6,26 +6,25 @@
 
 ## Expected to work, untried
 
-- `/agentdesk:init` and `/agentdesk:start`.
+- `/agentdesk:init`, `/agentdesk:start`, `/agentdesk:status` and `/agentdesk:stop`.
 - The page, in Arabic and in English.
 - Agents showing on the page and finishing.
+- Tasks and decision cards, with Backlog.md installed.
 
 ## What does not work, or cannot be relied on
 
-AgentDesk asks the system about processes and ports with `ps` and `lsof` as macOS and Linux have them, and there is no Windows version of these questions yet. So:
+On Windows, AgentDesk asks the system about processes and ports with PowerShell and `netstat`. It only reads: it does not stop processes on Windows yet, and it cannot tell which folder or user a process belongs to. So:
 
 - **The janitor does not work**: nothing closes leftover processes or merged worktrees.
 - **Background work of agents is not closed automatically.**
-- **`/agentdesk:stop` is not expected to stop the server.** Step 8 says how to stop it.
-- **Do not rely on the guards**: the kill, checkout, branch, task, temp-file and push guards were not tried on Windows and may stop nothing.
+- **Do not rely on the guards**: the kill and checkout guards refuse nothing there, and the branch, task, temp-file and push guards were not tried on Windows and may stop nothing.
 - **Without Git Bash the hooks do nothing**, and no error is shown.
-- **Tasks and decision cards are not expected to be saved**: AgentDesk does not yet run the `backlog` command in the way Windows needs.
 - **Token counts may be missing.**
-- **The load estimate is not real**: Windows gives no load average, so the page shows a load of 0.
+- **The load is not known**: Windows gives no load average, and the page says so.
 - **Nothing keeps the computer awake** while work runs.
 - **`bind`** (using another project's page from a session) is left out of this trial. Do not use it.
 - **No work on Console credit.**
-- **The gate** was not tried, so do not run one in this trial.
+- **The gate does not start**: it must be able to stop its tests.
 
 ## Before you start
 
@@ -67,11 +66,11 @@ Do the steps in order. For each, write down: worked, or failed, with the text yo
    If neither way installs it, stop here and send what you saw. That is a useful result.
 
 3. **Set up.** Start a new session on the same folder and send `/agentdesk:init`. Expected: the file `.claude/monitor.json` appears.
-4. **Start.** Send `/agentdesk:start`. Expected: a link to the page, and a warning that the monitor runs without its janitor. **The reason given in that warning is wrong on Windows, and that is expected**: it says that `ps` is not installed, or, if Git's own `ps` is found, that a sandbox hides processes. Do not install anything for it and do not run anything again because of it. Note the port number in the link.
+4. **Start.** Send `/agentdesk:start`. Expected: a link to the page, a warning that the monitor runs without its janitor because AgentDesk does not stop processes on Windows yet, and a line that lists what is off on Windows. Note the port number in the link.
 5. **The page.** Does it open beside the chat? If not, open the link in a browser. Does it show? Does the language switch between Arabic and English?
 6. **An agent.** Ask Claude: "start a subagent that counts the project's files". Does the agent appear on the page and then finish? Did a hook error show in the session?
 7. **Status.** Send `/agentdesk:status`. Copy what it says.
-8. **Stop.** Send `/agentdesk:stop` and copy what it says. It is expected to say that the server was not stopped, with the same wrong reason about `ps`. Then reload the page. If it still works, stop the server from PowerShell, with the port number in place of `PORT`:
+8. **Stop.** Send `/agentdesk:stop` and copy what it says. Expected: the server is stopped (AgentDesk asks it to end itself). Then reload the page. If it still works, stop the server from PowerShell, with the port number in place of `PORT`:
 
    ```powershell
    Get-NetTCPConnection -LocalPort PORT -State Listen | ForEach-Object { Get-Process -Id $_.OwningProcess }

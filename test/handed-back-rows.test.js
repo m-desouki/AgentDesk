@@ -70,5 +70,8 @@ test('a waiting row says a hand-back or a recorded wait for a review, and never 
   assert.deepEqual(told(16), [1, 'wait', 'handed'], 'a wait recorded before the latest step is left out');
   assert.equal(rows.get('TASK-17').state, 'run');
   assert.equal(rows.get('TASK-17').recordedWait, undefined, 'its own gate runs');
-  assert.deepEqual(told(18), [2, 'wait', ''], 'the gate of the batch includes it');
+  // TASK-698: a task in a batch whose gate is filed under another of its tasks is in that gate, not waiting for it: the row runs at the
+  // gate step and names the gate's task, and its recorded wait is still left out
+  assert.deepEqual(told(18), [2, 'run', ''], 'the gate of the batch includes it');
+  assert.equal(rows.get('TASK-18').gate, 'TASK-17');
 });

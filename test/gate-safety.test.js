@@ -28,19 +28,24 @@ test('backgroundPriority: off unless VERIFY_BACKGROUND_QOS is 1/true/on/yes; the
   assert.deepEqual([linux.command, ...linux.args], ['nice', '-n', '10', 'sh', '-c', 'a && b']);
 });
 
-test('backgroundPriority: a real child still runs and exits with its own code through the wrapper', () => {
-  const { spawnSync } = require('child_process');
+// The next two tests run the real wrapper. A sandbox may refuse it (macOS taskpolicy in Claude Code's: exit 70): skipped there.
+const probe = safety.backgroundPriority('true', [], { env: { VERIFY_BACKGROUND_QOS: '1' } });
+const probed = spawnSync(probe.command, probe.args, { encoding: 'utf8' });
+const refused = (probed.status === 70 || /Operation not permitted/.test(probed.stderr)) && `${probe.command} is refused here (exit ${probed.status}: a sandbox)`;
+
+test('backgroundPriority: a real child still runs and exits with its own code through the wrapper', { skip: refused }, () => {
   const launch = safety.backgroundPriority('/bin/sh', ['-c', 'exit 7'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
   assert.equal(spawnSync(launch.command, launch.args).status, 7);
 });
 
-test('backgroundPriority: SIGTERM reaches the command through the wrapper', async () => {
-  const { spawn } = require('child_process');
+test('backgroundPriority: SIGTERM reaches the command through the wrapper', { skip: refused }, async () => {
   const launch = safety.backgroundPriority('sleep', ['90'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
   const child = spawn(launch.command, launch.args, { stdio: 'ignore' });
+  // listened for at once: a child that ends early has sent `close` before a later listener, and the test would wait for ever
+  const closed = new Promise((resolve) => child.on('close', (c, s) => resolve([c, s])));
   await new Promise((resolve) => setTimeout(resolve, 500));
   child.kill('SIGTERM');
-  const [code, signal] = await new Promise((resolve) => child.on('close', (c, s) => resolve([c, s])));
+  const [code, signal] = await closed;
   assert.equal(signal, 'SIGTERM', `code ${code}`);
 });
 
@@ -221,11 +226,12 @@ test('a gate whose checkout nobody touched still passes, and its log says how it
   assert.match(logOf(project, 'MAIN'), /^keep awake: /m);
 });
 
-test('the gate command runs at normal priority unless VERIFY_BACKGROUND_QOS=1, and the log says which', () => {
+test('the gate command runs at normal priority unless VERIFY_BACKGROUND_QOS=1, and the log says which', (t) => {
   const make = () => makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
   const project = make();
   assert.equal(runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0);
   assert.match(logOf(project, 'MAIN'), /^priority: normal \(background priority is opt-in/m);
+  if (refused) return t.skip(refused); // the second half runs the real wrapper
   const low = make();
   assert.equal(runScript(low, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_BACKGROUND_QOS: '1' } }).status, 0);
   assert.match(logOf(low, 'MAIN'), /^priority: (background \(taskpolicy -b\)|nice -n 10)$/m);
@@ -338,6 +344,13 @@ test('a test run inside a gate\'s lane is told so (AGENTDESK_GATE_RUN), so it do
   assert.equal(fs.readFileSync(path.join(project.root, 'seen'), 'utf8'), 'TASK-4');
 });
 
+test('a check command that cannot be started says why in the terminal, not only in the log', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'agentdesk-no-such-program' } } } } });
+  const run = runScript(project, 'verify.js', ['TASK-4'], { env: GATE_ENV });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout, /TASK-4: could not start the gate command: spawn agentdesk-no-such-program ENOENT/);
+});
+
 test('one full gate at a time: a full gate in another checkout of the project waits for the running one', async () => {
   const project = flagProject();
   const worktree = path.join(project.root, '..', `${path.basename(project.root)}-wt`);
@@ -349,6 +362,9 @@ test('one full gate at a time: a full gate in another checkout of the project wa
   // the machine lock comes before the full lane, so the second one waits there first; either way it does not run beside the first
   await waitFor(() => /waiting, another gate is running for the full lane|waiting for the machine: temp \(MAIN, full lane\)/.test(second.output()), { what: 'the second gate to wait' });
   assert.equal(checksOf(project)['TASK-2']?.startedAt, undefined, 'it has not started its tests');
+  // the waiting line says a local clock time, never a raw ISO time
+  assert.match(second.output(), /since \d\d:\d\d\b/);
+  assert.doesNotMatch(second.output(), /since \d{4}-/);
   fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
   assert.equal((await first.exited).status, 0);
   fs.mkdirSync(path.join(worktree, '.monitor'), { recursive: true });

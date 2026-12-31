@@ -260,3 +260,17 @@ test('a secret is masked before the text is cut, so half of one never shows', ()
   const said = describePreflight({ status: 1, stderr: `password=${'hunter2'.repeat(20)} ${'y'.repeat(560)}` }); // the start of the line is cut off
   assert.doesNotMatch(said, /hunter2/);
 });
+
+test('(TASK-692) in prose a plain word after bearer or basic stays readable; any other value is masked, as the report window does', () => {
+  for (const [text, want] of [
+    ['Basic dXNlcjpwYXNz', 'Basic ***'],
+    ['Authorization: Basic dXNlcjpwYXNz', 'Authorization: Basic ***'],
+    ['Bearer abcdefghijklmnopqrstuvwxyzABCDEF', 'Bearer ***'],
+    ['Bearer 1234567890', 'Bearer ***'],
+    ['Bearer abc.def-ghi_jkl~mno', 'Bearer ***'],
+  ]) {
+    assert.equal(redact(text, { prose: true }), want, text);
+    assert.notEqual(redact(text), text, `${text} (not prose)`);
+  }
+  for (const text of ['basic authentication', 'basic configuration', 'Bearer authentication fails', 'bearer certificate', 'Basic knowledge of it']) assert.equal(redact(text, { prose: true }), text, text);
+});

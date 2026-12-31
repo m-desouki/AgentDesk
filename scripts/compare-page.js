@@ -26,7 +26,7 @@ const NAMED = ['data-i18n', 'data-i18n-title', 'data-i18n-aria-label', 'data-i18
 // Each is looked at on a freshly loaded page: the tabs, then what a button opens.
 const VIEWS = [
   { name: 'now', click: [] }, { name: 'feed', click: ['#tabs [data-go="feed"]'] }, { name: 'team', click: ['#tabs [data-go="team"]'] },
-  { name: 'finished', click: ['#since-toggle'] }, { name: 'waiting', click: ['#inbox-btn'] }, { name: 'ideas', click: ['#ideas-btn'] }, { name: 'settings', click: ['#gear'] },
+  { name: 'finished', click: ['#since-toggle'] }, { name: 'waiting', click: ['#needs-all'] }, { name: 'ideas', click: ['#ideas-btn'] }, { name: 'settings', click: ['#gear'] },
   { name: 'all-tasks', click: ['#all-tasks-box > summary'] }, { name: 'archive', click: ['#archive-box > summary'] }, { name: 'search', click: ['#search-box > summary'] },
 ];
 

@@ -12,6 +12,7 @@ const { inQuotes, named } = require('./lib/plain-name');
 const { sessionIdIn, sessionFile, bindingUnknown, writeBinding, noteProcess } = require('./lib/session-binding');
 const { cliCommand, shownPath } = require('./lib/cli-command');
 const { envValue, envName } = require('./lib/env-names');
+const { stopRefusal } = require('./lib/platform');
 const EXIT = require('./lib/exit-codes');
 const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('./lib/file-error');
 const { readStateJsonOr } = require('./lib/state-file');
@@ -53,6 +54,7 @@ const changedLines = (session, config) => {
 };
 
 const bind = (folder) => {
+  if (stopRefusal()) throw new BindInputError('`bind` is off on Windows for now. Start Claude Code in the folder of the other project instead');
   const session = requireSession();
   if (envValue('AGENTDESK_CONFIG')) throw new BindInputError(`${envName('AGENTDESK_CONFIG')} is set here (${shownPath(envValue('AGENTDESK_CONFIG'))}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
   const dir = path.resolve(folder);

@@ -19,6 +19,7 @@ const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
 const { realPath, isSameFolder, otherBacklog } = require('./checkouts');
 const { isInside, leadsOutside, confinedProblem, ROOT_ONLY_EXPLICIT } = require('./path-rules');
+const files = require('./platform/files');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -56,6 +57,7 @@ const mainCheckoutOf = (dir) => {
   const found = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   if (!found) return '';
   const gitDir = path.resolve(dir, found[1]);
+  if (files.leavesComputer(dir, gitDir)) return '';
   const worktreesDir = path.dirname(gitDir);
   if (path.basename(worktreesDir) !== 'worktrees') return '';
   const commonDir = path.dirname(worktreesDir);
@@ -70,8 +72,8 @@ const findConfigFile = (startDir) => {
   const jumped = new Set();
   let jumps = 0;
   for (;;) {
-    const main = jumped.has(dir) ? '' : mainCheckoutOf(dir);
-    if (main && main !== dir) { if (++jumps > MAX_JUMPS) return ''; jumped.add(dir); jumped.add(main); dir = main; continue; }
+    const main = jumped.has(files.key(dir)) ? '' : mainCheckoutOf(dir);
+    if (main && files.key(main) !== files.key(dir)) { if (++jumps > MAX_JUMPS) return ''; jumped.add(files.key(dir)); jumped.add(files.key(main)); dir = main; continue; }
     const candidate = path.join(dir, CONFIG_RELATIVE_PATH);
     if (fs.existsSync(candidate)) return candidate;
     const parent = path.dirname(dir);
@@ -84,8 +86,7 @@ const findConfigFile = (startDir) => {
 //   CLI scripts: AGENTDESK_CONFIG, else the working directory, else CLAUDE_PROJECT_DIR.
 //   Hooks (forHook): the session's project folder first (CLAUDE_PROJECT_DIR), then the event's cwd, so a session whose cwd wandered
 //   into another monitored project still records into its own. AGENTDESK_CONFIG is ignored there (a shell that still has it
-//   exported would send every session's agents to that one project) unless AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1 allows it
-//   (the old name DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG is still read).
+//   exported would send every session's agents to that one project) unless AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1 allows it.
 //   Both: a AGENTDESK_CONFIG that counts comes first, then the monitor the session is bound to, then the folders. session: the id from the
 //   hook's event, or the one the MCP server worked out; a script reads it from its environment. A binding that cannot be followed is an
 //   error (code BINDING): falling back to the folder's monitor would mix two projects without a word.
@@ -94,7 +95,7 @@ const bindingOf = ({ env = process.env, session = sessionIdIn(env) }) => {
   catch (e) { if (e instanceof BindingError) throw new MonitorConfigError(e.message, 'BINDING'); throw e; }
 };
 const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = false, session, ignoreBinding = false } = {}) => {
-  const envConfigAllowed = !forHook || [env.AGENTDESK_HOOKS_USE_MONITOR_CONFIG, env.DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG].includes('1');
+  const envConfigAllowed = !forHook || env.AGENTDESK_HOOKS_USE_MONITOR_CONFIG === '1';
   const named = envValue('AGENTDESK_CONFIG', env);
   if (named && envConfigAllowed) return { file: path.resolve(named), explicit: true };
   const binding = ignoreBinding ? null : bindingOf({ env, session });
@@ -149,6 +150,7 @@ const normalizeLanes = (lanes, file) => {
     out[name] = {
       command: lane.command.trim(),
       usualSeconds: Number(lane.usualSeconds) > 0 ? Number(lane.usualSeconds) : 300,
+      usualSecondsSet: Number(lanes?.[name]?.usualSeconds) > 0, // the project's own, not a built-in number
       explain: typeof lane.explain === 'string' ? lane.explain : '',
       // npm script that must exist in the checkout for this lane to run; without it the gate falls back to the default lane
       requiresScript: typeof lane.requiresScript === 'string' ? lane.requiresScript : '',
@@ -173,14 +175,14 @@ const staleAfterHours = (raw, file) => {
 // place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
 // itself and the subfolders the monitor writes in; a project's own subfolders there (reports and the like) are never written by it. A link to
 // a folder inside the project is the user's choice; what is deleted there is checked again (own-folder.js).
-const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', path.join('run', 'agents'), path.join('run', 'asked'), 'archive'];
+const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', path.join('run', 'agents'), path.join('run', 'asked'), path.join('run', 'permission'), 'archive'];
 const STATE_FILE_NAME = /^action-token|\.(?:json|jsonl|geojson|txt|log|lock|break|pid|prev|gz|tmp|wake|unsure|listed)$|\.log\.1$/;
 const leadsToFolder = (link) => { try { return fs.statSync(link).isDirectory(); } catch { return false; } };
 const leakingEntry = (root, store) => {
   for (const dir of [store, ...WRITTEN_SUBFOLDERS.map((name) => path.join(store, name))]) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-    for (const { name } of entries.filter((entry) => entry.isSymbolicLink())) {
+    for (const { name } of entries.filter((entry) => files.isLinkEntry(entry, path.join(dir, entry.name)))) {
       const link = path.join(dir, name);
       if (leadsOutside(root, link)) return { link, why: 'is a symlink that leads outside the project root' };
       if (STATE_FILE_NAME.test(name) && !leadsToFolder(link)) return { link, why: 'is a symlink in the place of a file the monitor writes' };
@@ -202,9 +204,9 @@ const holdsHome = (folder, home) => {
 const homeOfAccount = () => { try { return os.userInfo().homedir; } catch { return ''; } };
 const isTooWideRoot = (root) => {
   const real = realPath(root);
-  if (real === path.parse(real).root) return true;
+  if (files.key(real) === files.key(path.parse(real).root)) return true;
   const [account, named] = [homeOfAccount(), os.homedir()].map((home) => (home && path.isAbsolute(home) ? realPath(home) : ''));
-  return Boolean(account && holdsHome(real, account)) || Boolean(named && (real === named || isSameFolder(real, named)));
+  return Boolean(account && holdsHome(real, account)) || Boolean(named && (files.key(real) === files.key(named) || isSameFolder(real, named)));
 };
 
 // ownerSteps: false, true, or { enabled, verbs: { ar, en }, skipVerbs: { ar, en } }. "verbs" are added to the built-in step verbs,
@@ -479,7 +481,8 @@ const normalize = (raw, file, explicit) => {
       quickCommand: commandOf(gate.quickCommand, file, 'gate.quickCommand'),
       filesCommand: commandOf(gate.filesCommand, file, 'gate.filesCommand'),
     },
-    deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
+    // defined: monitor.json has a "deploy" block, so the project deploys even with no backups and nothing on record yet (stagesOf)
+    deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file), ...(raw.deploy ? { defined: true } : {}) },
     janitor: {
       enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
       auto: janitorAuto, // false: the server starts no run of its own (lib/janitor-runs.js)
@@ -566,8 +569,8 @@ const otherMonitors = (config, options = {}) => {
   if (!binding) return [];
   const load = (read) => { try { return read(); } catch { return null; } };
   const found = [load(() => loadConfig({ ...options, ignoreBinding: true })), ...[binding.config, ...binding.earlier].filter(Boolean).map((file) => load(() => loadConfigFile(file)))];
-  const files = new Set(config ? [config.file] : []);
-  return found.filter((other) => other && !files.has(other.file) && files.add(other.file));
+  const seen = new Set(config ? [files.key(config.file)] : []);
+  return found.filter((other) => other && !seen.has(files.key(other.file)) && seen.add(files.key(other.file)));
 };
 
 // The monitors whose gates a hook protects: the one in use and the others above. A binding that cannot be followed takes no

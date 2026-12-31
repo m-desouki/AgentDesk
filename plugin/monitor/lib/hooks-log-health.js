@@ -1,5 +1,6 @@
 // (0.2.43) A health line at each prompt: the hooks write every failure to <state>/logs/hooks.log and exit 0, so a hook that
-// keeps failing (a full disk, a broken state file) used to go unseen for hours. At UserPromptSubmit the session guard asks
+// keeps failing (a full disk, a broken state file) used to go unseen for hours. (TASK-692) The server's own labelled errors
+// (<state>/logs/server.log, lib/server-errors.js) are counted the same way, with a read position of their own. At UserPromptSubmit the session guard asks
 // here for the lines added since this session's last prompt and adds one short line to the coordinator's context. A failure that
 // repeats is told once per session: a line counts only when its kind (the text without its numbers and paths) is new to the session.
 //
@@ -16,6 +17,7 @@ const { updateJson } = require('./safe-write');
 const { redact } = require('./redact');
 const { inQuotes } = require('./plain-name');
 const { shownPath } = require('./cli-command');
+const { parseLine: parseServerLine } = require('./server-errors');
 
 const MAX_READ_BYTES = 64 * 1024;
 const FIRST_LOOK_MS = 10 * 60 * 1000;
@@ -54,37 +56,60 @@ const completeLines = ({ bytes, cut }) => {
   return { lines: lines.filter((line) => line.trim()), used: end + 1 };
 };
 
-// { count, newest, more } for the lines of a kind this session has not been told yet; count 0 when there are none.
+// The logs read here: the hooks' (every line is an error), and (TASK-692) the server's own, where only a labelled error line counts
+// (lib/server-errors.js: an informational line or one nobody listed is no error). pos and kinds: the session's fields for this log.
+const LOGS = {
+  hooks: { file: 'hooks.log', pos: 'hooksLog', kinds: 'hookErrorKinds', isError: () => true, shown: (line) => line.replace(STAMP, '') },
+  server: { file: 'server.log', pos: 'serverLog', kinds: 'serverErrorKinds', isError: (line) => { const parsed = parseServerLine(line); return Boolean(parsed && parsed.source !== 'other'); }, shown: (line) => { const parsed = parseServerLine(line); return `${parsed.source}${parsed.message ? `: ${parsed.message}` : ''}`; } },
+};
+
+// { count, newest, more } for the error lines of one log of a kind this session has not been told yet; count 0 when there are none.
 // more: the read was capped, so there may be more lines than count.
-const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {}) => {
+const newLogErrors = (config, sessionId, log, { now, nudgesFile }) => {
   const none = { count: 0, newest: '', more: false };
   try {
-    const file = hooksLogOf(config);
+    const file = path.join(config.stateDir, 'logs', log.file);
     let stat = null;
     try { stat = fs.statSync(file); } catch { return none; }
     let found = none;
     updateJson(nudgesFile, (nudges) => {
       nudges.sessions = nudges.sessions || {};
       const session = nudges.sessions[sessionId] || { questions: [] };
-      const seen = session.hooksLog && typeof session.hooksLog === 'object' ? session.hooksLog : null;
+      const seen = session[log.pos] && typeof session[log.pos] === 'object' ? session[log.pos] : null;
       const sameFile = seen && seen.ino === stat.ino && Number.isInteger(seen.at) && seen.at <= stat.size;
       const from = sameFile ? seen.at : seen ? 0 : Math.max(0, stat.size - MAX_READ_BYTES);
       const read = readFrom(file, from, stat.size);
       const { lines, used } = completeLines({ ...read, cut: read.cut || (!seen && from > 0) });
-      const fresh = seen ? lines : lines.filter((line) => { const at = STAMP.exec(line); return at && now - Date.parse(at[1]) <= FIRST_LOOK_MS; });
-      const known = Array.isArray(session.hookErrorKinds) ? session.hookErrorKinds : [];
+      const fresh = (seen ? lines : lines.filter((line) => { const at = STAMP.exec(line); return at && now - Date.parse(at[1]) <= FIRST_LOOK_MS; })).filter(log.isError);
+      const known = Array.isArray(session[log.kinds]) ? session[log.kinds] : [];
       const told = fresh.filter((line) => !known.includes(kindOf(line)));
       const kinds = [...new Set([...known, ...told.map(kindOf)])].slice(-KEEP_KINDS);
       if (told.length) {
-        const newest = redact(told[told.length - 1].replace(STAMP, '').replace(/\s+/g, ' ').trim());
+        const newest = redact(log.shown(told[told.length - 1]).replace(/\s+/g, ' ').trim());
         found = { count: told.length, newest: clip(newest, MAX_NEWEST), more: read.cut };
       }
-      nudges.sessions[sessionId] = { ...session, ...(kinds.length ? { hookErrorKinds: kinds } : {}), hooksLog: { ino: stat.ino, at: read.start + used }, at: new Date(now).toISOString() };
+      nudges.sessions[sessionId] = { ...session, ...(kinds.length ? { [log.kinds]: kinds } : {}), [log.pos]: { ino: stat.ino, at: read.start + used }, at: new Date(now).toISOString() };
     }, {}, { onCorrupt: 'reset' });
     return found;
   } catch { return none; }
 };
 
-const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: ${inQuotes(newest, MAX_NEWEST)}. The monitor may be missing rows or reminders: look at the log, and if it keeps failing, tell the owner and suggest the page's report button (gear → Report a problem). The same kind of error is not said again in this session.`;
+// { count, newest, more } of the hooks' log, and server: the same for the server's log. count: the hooks' lines and the server's together.
+const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {}) => {
+  const hooks = newLogErrors(config, sessionId, LOGS.hooks, { now, nudgesFile });
+  const server = newLogErrors(config, sessionId, LOGS.server, { now, nudgesFile });
+  return { ...hooks, count: hooks.count + server.count, hooks, server };
+};
 
-module.exports = { newHookErrors, hookErrorsText, hooksLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };
+const serverLogOf = (config) => path.join(config.stateDir, 'logs', 'server.log');
+const lineWords = (count, more) => `${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'}`;
+const hookErrorsText = (config, { hooks = null, server = null, ...found }) => {
+  const own = hooks || (server ? { count: 0 } : found);
+  const parts = [
+    ...(own.count ? [`${lineWords(own.count, own.more)} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: ${inQuotes(own.newest, MAX_NEWEST)}. The monitor may be missing rows or reminders: look at the log`] : []),
+    ...(server && server.count ? [`${lineWords(server.count, server.more)} in the monitor server's log (${shownPath(serverLogOf(config))}) since the last prompt; the newest: ${inQuotes(server.newest, MAX_NEWEST)}`] : []),
+  ];
+  return `AgentDesk: ${parts.join('; and ')}. If it keeps failing, tell the owner and suggest the page's report button (the alert line, or gear → Report a problem). The same kind of error is not said again in this session.`;
+};
+
+module.exports = { newHookErrors, hookErrorsText, hooksLogOf, serverLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };

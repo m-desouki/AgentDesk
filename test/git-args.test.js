@@ -28,9 +28,10 @@ test('a config whose mainBranch is a git option is refused, and no command write
 });
 
 test('a branch on disk with such a name is neither written into a new config nor handed to git', async () => {
-  const target = path.join(tmpDir(), 'written');
-  const name = `--output=${target}`;
   const root = aloneDir('agentdesk-args-');
+  // git takes no \ or : in a name, so on Windows it names a file in the folder git runs in
+  const target = path.join(process.platform === 'win32' ? root : tmpDir(), 'written');
+  const name = `--output=${process.platform === 'win32' ? 'written' : target}`;
   git(root, 'init', '-q', '-b', 'main', '.');
   git(root, 'commit', '-q', '--allow-empty', '-m', 'first');
   git(root, 'update-ref', `refs/heads/${name}`, 'HEAD');
@@ -86,6 +87,7 @@ const LOOKED_AT = {
   // refs/heads/ before a checked branch name or the word HEAD, commits from rev-parse, a full path made here, and a message after its -m
   'monitor/lib/remote-gate.js': [
     "'bundle', 'create', '-q', bundle, 'HEAD'",
+    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit", // commit: what rev-parse said of HEAD; reason as in merge-guarded.js
     "'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`",
     "'worktree', 'remove', '--force', '--', dir",
     "'worktree', 'add', '-q', '--detach', '--', dir, commit",

@@ -1,6 +1,12 @@
 {
-  "description": "What an older Claude Code does not know: Interrupt, from 2.1.335, in hooks.json made such a version drop every hook. Hence this file of its own, named in plugin.json. The notification that Claude Code goes on after a usage limit is new too, and PreCompact (the role lines kept in the summary of a compaction) is kept here as well.",
+  "description": "What an older Claude Code does not know: Interrupt, from 2.1.335, in hooks.json made such a version drop every hook. Hence this file of its own, named in plugin.json. The notification that Claude Code goes on after a usage limit is new too, and PreCompact (the role lines kept in the summary of a compaction) is kept here as well. PermissionRequest and PostToolBatch show on the monitor that Claude Code waits for a permission (lib/permission-wait.js): both are \"async\" and print nothing, so they can neither answer the prompt nor hold it up.",
   "hooks": {
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/permission-wait.js\"; exit 0", "async": true, "timeout": 10 }] }
+    ],
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/permission-clear.sh\"; exit 0", "async": true, "timeout": 10 }] }
+    ],
     "Interrupt": [
       { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] }
     ],

@@ -282,27 +282,30 @@ const openPage = async (t, base) => {
   return { run, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000, retryThrows: true }) };
 };
 
-test('in a browser: the waiting line, the new answer first with a dot, the full text, "Read", and a card closed before it was read', { skip: SKIP, timeout: 120000 }, async (t) => {
-  const project = projectWith([note({ target: 'decision-2' })], { config: { port: freshPort(), language: 'en' } });
+test('in a browser: the waiting line, the new answer on its line of the box, the full text, "Read", and a card closed before it was read', { skip: SKIP, timeout: 120000 }, async (t) => {
+  // no internet probe: where ping gets no reply (GitHub's Linux runners), its «Needs you» line arrives late and is counted with the cards
+  const project = projectWith([note({ target: 'decision-2' })], { config: { port: freshPort(), language: 'en', net: false } });
   const { base } = await serve(t, project);
   const { run, eventually } = await openPage(t, base);
   const row = (n) => `document.querySelector('#decisions .row[data-item="decision-${n}"]')`;
   const order = "[...document.querySelectorAll('#decisions .row')].map((r) => r.dataset.item).join()";
-  const dot = "!!document.querySelector('#inbox-btn .qa-dot')";
-  await run("document.getElementById('inbox-btn').click()");
+  // a new answer: the main button of the card's line says «Read» (the hand button and its dot are gone, decision-452)
+  const dot = `${row(2)}?.closest('.ny-it')?.querySelector('.ny-main').textContent === 'Read the answer'`;
+  await eventually(`!!${row(2)}`, 'the card in the «Needs you» box');
+  await run("document.querySelectorAll('#decisions .ny-it').forEach((it) => setNeedOpen(it, true))");
   assert.match(await run(`${row(2)}.querySelector('.qa').innerText`), /What is the difference\?[\s\S]*The answer will appear here/);
   assert.equal(await run(dot), false);
-  const count = await run("document.getElementById('inbox-badge').textContent");
+  const count = await run("document.getElementById('dec-cnt').textContent");
   const orderBefore = await run(order);
 
   const markup = '<img src=x onerror="window.hacked=1"> **bold** [link](https://example.com)';
   const long = [markup, ...Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer.`)].join('\n');
   assert.equal(closing(project)({ id: NOTE, status: 'done', message: long }).status, 0);
   await eventually(`!!${row(2)}.querySelector('.qa.new')`, 'the new answer');
-  assert.match(await run(order), /^decision-2,/, 'the card with the new answer is the first');
+  assert.equal(await run(order), orderBefore, 'the box keeps its order, the oldest first (decision-445)');
   assert.equal(await run(dot), true);
-  assert.match(await run("document.getElementById('inbox-btn').title"), /a new answer to your note/);
-  assert.equal(await run("document.getElementById('inbox-badge').textContent"), count, 'an answer is not one more thing that waits');
+  assert.equal(await run(`!${row(2)}.closest('.ny-d').hidden`), true, 'the line stays open');
+  assert.equal(await run("document.getElementById('dec-cnt').textContent"), count, 'an answer is not one more thing that waits');
   assert.deepEqual(await run(`(() => { const t = ${row(2)}.querySelector('.qa-t'); return [t.textContent.startsWith('<img src=x'), t.children.length, window.hacked === undefined]; })()`), [true, 0, true], 'the answer is text, never markup');
   assert.equal(await run(`${row(2)}.querySelectorAll('.opts, textarea.dnote, .act[data-type]').length > 0`), true, 'the card keeps its buttons');
 
@@ -326,17 +329,16 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await run("(() => { const real = window.fetch; window.fetch = (url, o) => (String(url).includes('/api/action') ? Promise.reject(new Error('down')) : real(url, o)); window.restoreFetch = () => { window.fetch = real; }; })()");
   await run("document.querySelector('#drawer-qa [data-read-answer]').click()");
   await eventually("!!document.getElementById('toast') && !!document.querySelector('#drawer-qa .qa.new')", 'the mark to come back');
-  const listOpen = "!document.getElementById('inbox-sec').hidden";
-  await run("closeDrawer(); setDock('inbox'); document.getElementById('toast').remove()");
+  const listOpen = `!document.getElementById('waitbox').hidden && !${row(2)}.closest('.ny-d').hidden`;
+  await run("closeDrawer(); document.getElementById('toast').remove()");
   await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
   await eventually(`!!document.getElementById('toast') && !!${row(2)}.querySelector('.qa.new')`, 'the mark to come back in the list');
-  assert.equal(await run(listOpen), true, 'a failed "Read" leaves the list open');
+  assert.equal(await run(listOpen), true, 'a failed "Read" leaves the line open');
   await run('restoreFetch()');
   // as from the keyboard: the focus is on the button that goes away
   await run(`(() => { const b = ${row(2)}.querySelector('[data-read-answer]'); b.focus(); b.click(); })()`);
   assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
-  await eventually(`!(${listOpen})`, '"Read" to close the list');
-  assert.equal(await run('document.activeElement.id'), 'inbox-btn', 'the focus is on the hand button');
+  assert.equal(await run(`document.activeElement === ${row(2)}.closest('.ny-it').querySelector('.ny-chev')`), true, 'the focus stays on the line of the card');
   assert.equal(await run(order), orderBefore, 'the card is back in its place');
   const options = `[...${row(2)}.querySelectorAll('.act[data-type="decide"]')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))`;
   assert.deepEqual(await run(options), ['Approve', 'Reject'], 'an open card keeps its options after "Read"');
@@ -361,16 +363,17 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await eventually("!!document.querySelector('#drawer-qa .qa-closed') && !!document.querySelector('#drawer-qa [data-read-answer]')", 'the details say it too');
   assert.deepEqual(await run("[document.querySelector('#drawer-qa [data-read-answer]').textContent, document.querySelectorAll('#drawer-acts .act').length]"), ['Hide card', 0]);
   await run('closeDrawer()');
-  assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'a closed card is not counted');
-  await run(`setDock('inbox'); ${row(2)}.querySelector('[data-read-answer]').click()`);
-  assert.deepEqual(await run(`[${row(2)} === null, ${dot}]`), [true, false], 'gone once read');
+  await run(`${row(2)}.closest('.ny-it').querySelectorAll('.ny-d:not(:empty)').forEach((d) => { d.hidden = false; })`);
+  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  assert.deepEqual(await run(`[${row(2)} === null, !!(${dot})]`), [true, false], 'gone once read');
   await eventually("!lastState.notes.some((n) => n.target === 'decision-2')", 'the server to let it go');
-  assert.equal(await run(listOpen), true, '"Hide card" leaves the list open');
+  assert.equal(await run("!document.getElementById('waitbox').hidden"), true, '"Hide card" leaves the box');
 
   // an option taken clears the mark
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(note({ id: 'dddddddddddddd04' }))}\n`);
   assert.equal(closing(project)({ id: 'dddddddddddddd04', status: 'done', message: 'Either works.' }).status, 0);
-  await eventually(dot, 'the answer on the other card');
+  const dot1 = `${row(1)}?.closest('.ny-it')?.querySelector('.ny-main').textContent === 'Read the answer'`;
+  await eventually(dot1, 'the answer on the other card');
   await run(`optimistic.set('decision-1', { type: 'decide', choice: 'accepted', at: Date.now() }); render(rawState)`);
-  assert.deepEqual(await run(`[${dot}, ${row(1)} === null]`), [false, true]);
+  assert.deepEqual(await run(`[!!(${dot1}), ${row(1)} === null]`), [false, true]);
 });

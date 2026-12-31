@@ -16,7 +16,7 @@ const MINUTE_MS = 60 * 1000;
 const STALL_TIMEOUT_MS = Math.max(1, Number(process.env.AGENTDESK_STALL_MIN) || 30) * MINUTE_MS;
 
 const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, awakeSince = 0) => {
-  if (!agent || agent.status !== 'working' || agent.inTool || givesNoSign(agent)) return null;
+  if (!agent || agent.status !== 'working' || agent.inTool || agent.waitingPermission || givesNoSign(agent)) return null;
   const lastAt = lastActivityMs(agent);
   if (!lastAt) return null;
   const quietMs = Math.max(0, now - Math.max(lastAt, awakeSince));

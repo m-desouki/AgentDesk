@@ -335,7 +335,9 @@ test('the window: diagnostics are a switch, the text is read under «Read the fu
   assert.match(drawer, /<button type="button" class="sw" id="report-diag" role="switch" aria-checked="true"/, 'on by default');
   assert.match(drawer, /<div class="rp-full" id="report-full" hidden>[\s\S]*?id="report-copy"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>/, 'Copy text lives inside the full text');
   for (const gone of ['id="report-cancel"', 'id="diag-text"', 'id="diag-copy"', 'report.auto']) assert.ok(!drawer.includes(gone), `${gone} is gone`);
-  assert.equal((drawer.match(/class="rp-go"/g) || []).length, 1, 'one big button');
+  // one solid button for each view: «Send now» on the form (the GitHub link beside it is framed, rp-alt), «Send the report» under its text (TASK-692)
+  assert.equal((drawer.match(/class="rp-go"/g) || []).length, 2, 'one big button a view');
+  assert.match(drawer, /id="report-foot">\s*<div class="rp-btns"><button type="button" class="rp-go" id="report-send-now">[\s\S]*?<a class="rp-go rp-alt" id="report-send"/, 'Send now beside the GitHub link');
   const form = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'monitor_report.yml'), 'utf8');
   assert.match(form, /^labels: \[bug, from-monitor\]$/m);
   const details = form.split(/^  - type: /m).find((part) => /id: details/.test(part));
@@ -346,7 +348,7 @@ test('the window: diagnostics are a switch, the text is read under «Read the fu
 });
 
 // The window's own code, with a page made of plain objects.
-const openWindow = ({ ok = true, clipOk = true, diagnostics = `${PAGE_LINE}\n${PAGE_ERRORS_LINE}` } = {}) => {
+const openWindow = ({ ok = true, clipOk = true, diagnostics = `${PAGE_LINE}\n${PAGE_ERRORS_LINE}`, fetch = async () => { throw new Error('no fetch in this test'); } } = {}) => {
   const elements = new Map();
   const copied = []; const toasts = []; const quieted = []; const timers = [];
   const element = () => {
@@ -366,13 +368,15 @@ const openWindow = ({ ok = true, clipOk = true, diagnostics = `${PAGE_LINE}\n${P
     navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { if (!clipOk) throw new Error('denied'); copied.push(text); } } }, document,
     // the page reads them with timedRead (a fetch with a time limit, defined with the polls, outside this slice)
     timedRead: async () => ({ ok, status: 500, json: async () => ({ text: diagnostics }) }),
+    fetch, refreshActionToken: async () => false, AbortSignal: { timeout: () => null },
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const params = () => Object.fromEntries(new URL($('report-send').href).searchParams);
   const send = () => { let prevented = false; $('report-send').onclick({ preventDefault() { prevented = true; } }); while (timers.length) timers.shift()(); return prevented; };
   // the alert's Review report: the click the page listens for on the document
   const review = () => document.click({ target: { closest: (selector) => (selector === '[data-problem-act]' ? { dataset: { problemAct: 'review' } } : null) } });
-  return { $, copied, toasts, quieted, settle, params, send, review, PROBLEM };
+  const flush = () => { while (timers.length) timers.shift()(); };
+  return { $, copied, toasts, quieted, settle, params, send, review, flush, PROBLEM };
 };
 
 test('the found error opens ready: diagnostics on and in the link, a switch takes them out, a failed load leaves them out and says so', async () => {
@@ -489,4 +493,89 @@ test('a report too long for the link: the diagnostics lose their last lines firs
   refusedIdea.$('report-idea').value = 'Sort'; refusedIdea.$('report-why').value = 'ش'.repeat(1500);
   refusedIdea.send(); await refusedIdea.settle();
   assert.deepEqual([refusedIdea.$('report-long').textContent, refusedIdea.$('report-step-body').textContent], ['report.step.notCopiedIdea', 'report.step.bodyNotCopiedIdea'], 'a suggestion that could not be copied is called a suggestion');
+});
+
+// ---- «Send now» (TASK-692, decision-464): the exact text first, then one click sends it with the owner's gh ----
+const sendNowWindow = (answers) => {
+  const posts = [];
+  const w = openWindow({ fetch: async (url, options) => { posts.push([url, options]); const [status, body] = answers.shift(); return { ok: status === 200, status, json: async () => body }; } });
+  return { ...w, posts };
+};
+
+test('Send now shows the exact text on its own view and posts nothing until «Send the report»; sent: the alert is quieted and the issue linked', async () => {
+  const w = sendNowWindow([[200, { url: 'https://github.com/m-desouki/AgentDesk/issues/7' }]]);
+  w.review(); await w.settle();
+  w.$('report-note').value = 'it broke';
+  w.$('report-send-now').onclick();
+  assert.deepEqual([w.$('report-form').hidden, w.$('report-foot').hidden, w.$('report-now').hidden, w.$('report-now-foot').hidden], [true, true, false, false]);
+  assert.equal(w.posts.length, 0, 'showing the text sends nothing');
+  assert.equal(w.$('report-issue-title').textContent, 'guard-push: Cannot read <project>/<path> on branch <path>: ENOENT');
+  const body = w.$('report-issue-body').innerHTML;
+  assert.match(body, /^### What happened\n\nHook: guard-push \(PreToolUse\)\nError: Cannot read <mark>&lt;project&gt;<\/mark>/);
+  assert.match(body, /it broke\n\n### Details from the monitor\n\n```text\nAgentDesk 9\.9\.9 · macOS \(Darwin 1\.2\), Node 24\.0\.0\n\nPage: Chrome 159/);
+  assert.equal(w.$('report-now-to').textContent, 'report.now.to', 'the repository is named');
+  assert.equal(w.$('report-refused').hidden, true);
+  assert.equal(w.$('report-now-go').disabled, true, 'not armed yet');
+  await w.$('report-now-go').onclick();
+  assert.equal(w.posts.length, 0, 'a double click on Send now does not send on its second click');
+  w.flush(); // REPORT_ARM_MS later
+  assert.equal(w.$('report-now-go').disabled, false);
+  await w.$('report-now-go').onclick();
+  assert.equal(w.posts.length, 1);
+  const [url, options] = w.posts[0];
+  assert.equal(url, '/api/report/send');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.headers['X-AgentDesk'], '1');
+  const sent = JSON.parse(options.body);
+  assert.deepEqual(Object.keys(sent).sort(), ['body', 'title'], 'only the text: never where it goes');
+  assert.equal(sent.title, w.$('report-issue-title').textContent);
+  assert.match(sent.body, /it broke/);
+  assert.deepEqual(w.quieted, ['k1']);
+  assert.deepEqual([w.$('report-now').hidden, w.$('report-done').hidden, w.$('report-done-open').href], [true, false, 'https://github.com/m-desouki/AgentDesk/issues/7']);
+});
+
+test('Send now refused: gh missing or signed out says why, offers the GitHub button and sends nothing more; Back returns to the form', async () => {
+  for (const [reason, github] of [['no-gh', true], ['signed-out', true], ['failed', true], ['busy', false], ['timeout', false]]) {
+    const w = sendNowWindow([[409, { reason }]]);
+    w.review(); await w.settle();
+    w.$('report-send-now').onclick(); w.flush();
+    await w.$('report-now-go').onclick();
+    assert.equal(w.$('report-refused').hidden, false, reason);
+    assert.equal(w.$('report-now-github').hidden, !github, reason);
+    assert.deepEqual(w.quieted, [], 'nothing quieted');
+    assert.equal(w.$('report-done').hidden, true);
+    w.$('report-now-github').onclick();
+    assert.deepEqual([w.$('report-form').hidden, w.$('report-now').hidden], [false, true], 'back to the form, where the GitHub button is');
+  }
+  const offline = openWindow({ fetch: async () => { throw new Error('down'); } });
+  offline.review(); await offline.settle();
+  offline.$('report-send-now').onclick(); offline.flush();
+  await offline.$('report-now-go').onclick();
+  assert.equal(offline.$('report-refused').hidden, false);
+  assert.equal(offline.$('report-now-github').hidden, true, 'the request never arrived: try again, not the other button');
+  const slow = openWindow({ fetch: async () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); } });
+  slow.review(); await slow.settle();
+  slow.$('report-send-now').onclick(); slow.flush();
+  await slow.$('report-now-go').onclick();
+  assert.deepEqual([slow.$('report-refused').hidden, slow.$('report-now-github').hidden], [false, true], 'no answer in time: it may have been sent, so no second way is offered');
+  offline.$('report-now-back').onclick();
+  assert.deepEqual([offline.$('report-form').hidden, offline.$('report-now').hidden], [false, true]);
+});
+
+test('Send now waits for the diagnostics, asks for a missing text, and a text too long to send is refused before any post', async () => {
+  const w = sendNowWindow([]);
+  w.$('report-open').onclick();
+  assert.equal(w.$('report-send-now').disabled, true, 'waits for the diagnostics like the GitHub button');
+  await w.settle();
+  assert.equal(w.$('report-send-now').disabled, false);
+  w.$('report-send-now').onclick();
+  assert.equal(w.$('report-now').hidden, true, 'an empty text is asked for first');
+  assert.deepEqual(w.toasts.at(-1), ['report.missing', 'info']);
+  w.$('report-note').value = 'ش'.repeat(20000);
+  w.$('report-send-now').onclick();
+  assert.equal(w.$('report-now').hidden, false);
+  assert.equal(w.$('report-refused').hidden, false, 'too long: said at once');
+  w.flush();
+  await w.$('report-now-go').onclick();
+  assert.equal(w.posts.length, 0, 'never posted');
 });

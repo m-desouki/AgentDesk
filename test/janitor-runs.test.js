@@ -7,7 +7,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { makeProject, needsBacklogCli, runScript, startScript, tmpDir, readJson, sleep, waitFor, MONITOR_DIR, freshPort } = require('./helpers');
 const { forScript } = require('./support/for-script');
-const { createJanitorRuns, resultOf } = require('../plugin/monitor/lib/janitor-runs');
+const { createJanitorRuns, cardFor, resultOf } = require('../plugin/monitor/lib/janitor-runs');
+const i18n = require('../plugin/monitor/lib/i18n-safe');
 const { decisionFacts } = require('../plugin/monitor/lib/decisions');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 const { loadConfig } = require('../plugin/monitor/lib/config');
@@ -15,6 +16,8 @@ const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 
 const psWorks = inspectPids([process.pid]).has(process.pid);
 const skip = !psWorks && 'ps is blocked here (sandbox)';
+// the janitor ends no process on Windows (stopRefusal in lib/platform/windows.js)
+const skipStop = skip || (process.platform === 'win32' && 'the janitor stops nothing on Windows');
 const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 const runLines = (stateDir) => lines(path.join(stateDir, 'janitor.jsonl')).map((line) => JSON.parse(line)).filter((row) => row.run);
 const configOf = (project) => loadConfig({ cwd: project.root, env: {} });
@@ -115,7 +118,7 @@ test('janitor.auto false or janitor.enabled false: no run of the server’s own;
   assert.throws(() => configOf(makeProject({ config: { janitor: { auto: 'no' } } })), /janitor\.auto must be true or false/);
 });
 
-test('one --apply round at a time: with the lock held a run closes nothing and says refused', { skip }, () => {
+test('one --apply round at a time: with the lock held a run closes nothing and says refused', { skip: skipStop }, () => {
   const { project, isThere } = withLeftover();
   const dir = path.join(project.stateDir, 'run');
   assert.ok(gateLock.acquire('janitor-round', { dir }).ok);
@@ -133,7 +136,7 @@ test('one --apply round at a time: with the lock held a run closes nothing and s
   assert.ok(!fs.existsSync(path.join(dir, 'janitor-round.lock')));
 });
 
-test('the server runs the janitor when a row ends and says the result in /api/state', { skip }, async (t) => {
+test('the server runs the janitor when a row ends and says the result in /api/state', { skip: skipStop }, async (t) => {
   const port = freshPort();
   const { project, isThere } = withLeftover({ port, net: false, openInBrowser: false });
   const agents = path.join(project.stateDir, 'agents.json');
@@ -168,7 +171,7 @@ test('the server runs the janitor when a row ends and says the result in /api/st
 });
 
 const asking = (asks, result = 'ok') => script('janitor.js', report({ result, reason: result === 'ok' ? '' : 'x', asks }));
-const ask = { key: 'worktree:TASK-7', kind: 'worktree', name: 'TASK-7', why: '2 unmerged commit(s)' };
+const ask = { key: 'worktree:TASK-7', kind: 'worktree', name: 'TASK-7', why: '2 unmerged commit(s)', blockers: ['unmerged'] };
 
 test('an ASK row gets one card, and again only after a good run without it', async (t) => {
   quiet(t);
@@ -265,12 +268,52 @@ test('the card for an ASK row is one card.js accepts, in both languages', needsB
     const ids = [ask.key, one.key].map((key) => ledger().cards[key]?.card);
     for (const id of ids) assert.match(String(id), /^decision-\d+$/, JSON.stringify(ledger()));
     assert.equal(ids[0], ids[1], 'one card for both');
-    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[ids[0]].options.length, 2);
+    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[ids[0]].options.length, 3, 'look first, remove the folders, keep them');
     await run([ask]); // the service went: the card still holds the worktree
     await run([]);
     const single = await (async () => { await run([{ ...ask, key: 'worktree:TASK-8', name: 'TASK-8' }]); return ledger().cards['worktree:TASK-8'].card; })();
     assert.match(String(single), /^decision-\d+$/);
-    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[single].options.length, 2);
+    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[single].options.length, 3);
+  }
+});
+
+// TASK-691 (decision-449): a card of seven worktrees with 21 to 223 unmerged commits each called them leftovers and recommended
+// cleaning them up. Work main does not have: look first, no word of leftovers, and the folder goes while the branch stays.
+test('TASK-691: a card with unmerged, changed or ignored work recommends a look, never a clean-up', () => {
+  const wt = (name, blockers) => ({ key: `worktree:${name}`, kind: 'worktree', name, why: blockers.join(', '), blockers });
+  const svc = { key: 'service:chrome:9', kind: 'service', name: 'chrome', id: '9', why: 'its driver is gone' };
+  for (const language of ['ar', 'en']) {
+    const t = (key) => i18n.translate(language, `server.janitor.${key}`);
+    for (const kind of ['unmerged', 'changed', 'ignored']) {
+      const card = cardFor([wt('task-220', [kind, 'noTask']), wt('release-old', ['noTask']), svc], language);
+      assert.deepEqual(card.options.map((o) => o.label), [t('card.many.inspect'), t('card.many.remove'), t('card.many.keep')], `${language} ${kind}`);
+      assert.equal(card.recommend, t('card.many.recommendInspect'));
+      assert.doesNotMatch(`${card.title} ${card.recommend}`, language === 'ar' ? /بقايا|تنظيف/ : /leftover|clean/i);
+      assert.match(card.options[1].effect, language === 'ar' ? /يزال مجلد كل worktree ويبقى فرعه/ : /folder goes and its branch stays/);
+      assert.match(card.options[2].effect, /git worktree lock/);
+      const one = cardFor([wt('task-220', [kind])], language);
+      assert.deepEqual(one.options.map((o) => o.label), [t('card.worktree.inspect'), t('card.worktree.remove'), t('card.worktree.keep')]);
+      assert.equal(one.recommend, t('card.worktree.recommendInspect'));
+      assert.match(one.options[1].effect, language === 'ar' ? /يزال المجلد ويبقى الفرع/ : /folder goes and the branch stays/);
+      // its title is that of the card without reasons: a card whose id was not read is found again by its title
+      assert.equal(one.title, cardFor([{ key: 'worktree:task-220', kind: 'worktree', name: 'task-220', why: '' }], language).title);
+    }
+    // on no branch (detached): removing the folder leaves no branch, and the card does not say it does
+    const branchWords = language === 'ar' ? /ويبقى الفرع/ : /the branch stays/;
+    const lone = cardFor([wt('scratch', ['unmerged', 'detached'])], language);
+    assert.equal(lone.options[1].effect, t('card.worktree.removeEffectDetached'));
+    assert.doesNotMatch(lone.options[1].effect, branchWords);
+    assert.match(lone.options[1].effect, language === 'ar' ? /ينشئ المنسق فرعا/ : /makes a branch/);
+    assert.equal(cardFor([wt('scratch', ['detached', 'noTask'])], language).options[0].effect, t('card.worktree.finishEffectDetached'));
+    assert.equal(cardFor([wt('scratch', ['unmerged', 'detached']), wt('task-220', ['unmerged'])], language).options[1].effect, t('card.many.removeEffectDetached'));
+    assert.equal(cardFor([wt('scratch', ['detached']), svc], language).options[0].effect, t('card.many.cleanEffectDetached'));
+    assert.equal(cardFor([wt('task-220', ['unmerged']), svc], language).options[1].effect, t('card.many.removeEffect'), 'on a branch: the usual words');
+    // nothing kept in them (only no task id in the name, or only services): the clean-up card as before
+    const plain = cardFor([wt('release-old', ['noTask', 'detached']), svc], language);
+    assert.deepEqual(plain.options.map((o) => o.label), [t('card.many.clean'), t('card.many.keep')]);
+    assert.equal(plain.recommend, t('card.many.recommend'));
+    assert.equal(cardFor([wt('release-old', ['noTask'])], language).recommend, t('card.worktree.recommend'));
+    assert.equal(cardFor([svc], language).recommend, t('card.service.recommend'));
   }
 });
 
@@ -288,7 +331,7 @@ test('TASK-667: the ASK rows of one run go on one card that names each, and the 
   assert.deepEqual(three.map((one) => ledger().cards[one.key].card), [id, id, id]);
   const details = readJson(path.join(project.stateDir, 'details.json'))[id];
   for (const one of three) assert.ok(details.summary.includes(one.name), `${one.name} in ${details.summary}`);
-  assert.equal(details.options.length, 2);
+  assert.equal(details.options.length, 3, 'a row without its reasons counts as holding work: look first');
   const title = decisions()[0];
   assert.match(title, /3/);
   // the same rows again: nothing new
@@ -344,7 +387,8 @@ test('TASK-667: a card that was made but whose id the janitor did not learn is f
   const three = worktreeAsk('task-640');
   const before = new Set(decisions());
   await run([three], real);
-  const orphan = (/^decision-\d+/.exec(decisions().find((file) => !before.has(file))) || [''])[0];
+  const added = decisions().find((file) => !before.has(file)); // Backlog.md 2.0.5 leaves the id out of the file name
+  const orphan = added ? (/^id:\s*['"]?(decision-\d+)/im.exec(fs.readFileSync(path.join(project.root, 'backlog', 'decisions', added), 'utf8')) || ['', ''])[1].toLowerCase() : '';
   assert.equal(ledger().cards[three.key].card, orphan);
   const saved = readJson(path.join(project.stateDir, 'janitor-cards.json'));
   saved.cards[three.key] = { card: '', date: '', at: saved.cards[three.key].at };

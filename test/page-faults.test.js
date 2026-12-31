@@ -80,18 +80,19 @@ test('the monitor page: faults of TASK-645', { skip: SKIP, timeout: TEST_MS }, a
     assert.deepEqual(await run('window.held.map((el) => !!el && el.isConnected)'), [true, true, true, true]);
   });
 
-  await t.test('no card moves under the pointer', async () => {
-    const order = "[...document.querySelectorAll('#decisions > .row')].map((el) => el.dataset.item)";
-    await run(`setDock('inbox'); ${draw({})}`);
-    const at = await run("(() => { const row = document.querySelector('#decisions > .row'); row.scrollIntoView({ block: 'center' }); const r = row.getBoundingClientRect(); return { x: r.x + 20, y: r.y + 10 }; })()");
+  await t.test('no line of the «Needs you» box moves under the pointer', async () => {
+    const order = "[...document.querySelectorAll('#decisions > .ny-it')].map((el) => el.dataset.item)";
+    const older = `render({ ...window.base, userActions: [...window.base.userActions, { id: 'ask-b', title: 'an older question', isQuestion: true, status: 'open', createdAt: '${new Date(Date.parse(AT) - 3600000).toISOString()}' }] })`;
+    await run(draw({}));
+    const at = await run("(() => { const row = document.querySelector('#decisions > .ny-it'); row.scrollIntoView({ block: 'center' }); const r = row.getBoundingClientRect(); return { x: r.x + 20, y: r.y + 10 }; })()");
     await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
     assert.equal(await run("document.getElementById('decisions').matches(':hover')"), true);
-    await run(draw({ decisions: [DECISION] }));
-    assert.deepEqual(await run(order), ['ask-a', 'decision-9']);
+    await run(older);
+    assert.deepEqual(await run(order), ['ask-a', 'ask-b'], 'the new line comes last while the pointer is over the lines');
     await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
-    await run(draw({ decisions: [DECISION] }));
-    assert.deepEqual(await run(order), ['decision-9', 'ask-a'], 'the usual order once the pointer left');
-    await run('setDock(null)');
+    await run(older);
+    assert.deepEqual(await run(order), ['ask-b', 'ask-a'], 'the usual order, the oldest first, once the pointer left');
+    await run(draw({}));
   });
 
   await t.test('the credit is asked for again after a first read that failed', async () => {

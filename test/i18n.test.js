@@ -73,7 +73,7 @@ const NO_ZERO_YET = {
     'more', 'notify.waitingMany', 'gear.parallelSub', 'gear.limit', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
     'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'ops.creditWorking',
     'ops.creditLimit', 'remaining.count', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
-    'remaining.actions', 'remaining.approvals', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
+    'remaining.actions', 'remaining.approvals', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count', 'needs.newAnswers', 'strip.needsStop',
     'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
     'server.janitor.removed', 'sched.dependents', 'sched.ui.idleN', 'sched.ui.cores',
   ],
@@ -113,8 +113,8 @@ test('Arabic text: Arabic letters, no diacritics, Western digits; English text h
 });
 
 test('translate and plural: slots, fallbacks, Arabic plural forms', () => {
-  assert.equal(i18n.translate('en', 'inbox.tip', { n: 3 }), 'Waiting on you: 3');
-  assert.equal(i18n.translate('ar', 'inbox.tip', { n: 3 }), ar['inbox.tip'].replace('{n}', '3'));
+  assert.equal(i18n.translate('en', 'needs.all', { n: 3 }), 'All (3)');
+  assert.equal(i18n.translate('ar', 'needs.all', { n: 3 }), ar['needs.all'].replace('{n}', '3'));
   assert.equal(i18n.translate('fr', 'close'), en.close, 'an unknown language is the default language');
   assert.equal(i18n.translate('en-GB', 'close'), 'Close');
   assert.equal(i18n.translate('en', 'no.such.key'), 'no.such.key');
@@ -233,9 +233,10 @@ test('Arabic plurals say the number once and agree with it', () => {
   assert.equal(p('stale.sec', 45), '45 ثانية');
 });
 
-test('one name for the waiting panel, and no English words for the lanes, the gate or the main branch', () => {
+test('one name for the box of what needs the owner, and no English words for the lanes, the gate or the main branch', () => {
   const ar = i18n.strings.ar;
-  assert.equal(ar['wait.zone'], 'بانتظارك');
+  assert.equal(ar['needs.title'], 'يحتاجك');
+  assert.deepEqual(ar['needs.groups'], { stop: 'العمل متوقف الآن', reply: 'ينتظر ردك', free: 'حين تفرغ' });
   assert.deepEqual(ar.lane, { fast: 'سريع', full: 'كامل' });
   assert.equal(ar['btn.delegate'], 'ينفذها المنسق');
   for (const [key, value] of Object.entries(ar)) {
@@ -278,4 +279,25 @@ test('Arabic page text uses the terms of decision-368 (TASK-662)', () => {
   assert.equal(t('server.janitor.card.worktree.finish'), 'إنهاؤه أو إزالته');
   assert.equal(t('server.janitor.card.worktree.recommend'), 'إنهاؤه أو إزالته');
   assert.match(t('server.janitor.card.worktree.finishEffect'), /^يفحص المنسق ما فيه أولا/);
+});
+
+test('TASK-691: the janitor says why it asks about a service in Arabic too', () => {
+  const reasons = require('../plugin/monitor/lib/janitor-reasons');
+  const say = (language) => (key, vars) => i18n.translate(language, `server.janitor.${key}`, vars);
+  const cases = [
+    [{ kind: 'svcMainStarterGone' }, 'خادم تطوير في المجلد الرئيسي، واختفى من بدأه'],
+    [{ kind: 'svcMainTerminal' }, 'next dev في المجلد الرئيسي، بدأ من طرفية'],
+    [{ kind: 'svcSimMentioned' }, 'يعمل منذ أكثر من 30 دقيقة ومساعد يذكره'],
+    [{ kind: 'svcAgentMentions', id: 'exec-1', status: 'stopped' }, 'المساعد exec-1 (stopped) يذكره'],
+    [{ kind: 'agent', id: 'exec-1', status: 'failed' }, 'المساعد exec-1 حالته failed ولم ينته'],
+    [{ kind: 'svcAgentsWorking', n: 2, ids: 'a, b' }, 'بلا رقم مهمة، ومساعدون يعملون الآن (2: a, b): قد يكون لهم'],
+    [{ kind: 'svcTerminal', inner: { kind: 'svcMainNoGate' } }, 'بدأ من طرفية (next dev في المجلد الرئيسي ولا فحص يملكه)'],
+    [{ kind: 'svcTerminal', inner: { kind: 'svcNoOwner' } }, 'بدأ من طرفية (بلا مهمة ولا فحص ولا مساعد يعمل، وعمره أكثر من 10 دقائق)'],
+    [{ kind: 'svcTerminal', inner: null }, 'بدأ من طرفية (بلا مهمة ولا فحص ولا مساعد يعمل، وعمره أكثر من 10 دقائق)'],
+  ];
+  for (const [reason, ar] of cases) {
+    assert.equal(reasons.serviceReason({ reason, why: 'english' }, say('ar')), ar);
+    assert.doesNotMatch(reasons.serviceReason({ reason, why: 'english' }, say('en')), /[\u0600-\u06FF]|^english$/);
+  }
+  assert.equal(reasons.serviceReason({ reason: { kind: 'svcTerminal', inner: { kind: 'svcTaskNoAgent', task: 'TASK-5' } } }, say('en')), 'started from a terminal (TASK-5 has no active agent or gate)');
 });

@@ -208,7 +208,7 @@ test('the hook lets [sub: reason] start; the tag leaves the note and the reason 
   assert.equal(row.note, 'TASK-9 build the filter');
 });
 
-test('what the real service says passes the host filter with every field "credit first" reads', async (t) => {
+test('what the real service says passes the host filter with every field "credit first" reads', { skip: process.platform === 'win32' && 'work on Console credit is off on Windows' }, async (t) => {
   const { service } = await newOn(t, { tasks: [] });
   const said = JSON.parse(JSON.stringify(await service.state())); // as it comes over the host's socket
   const clean = fromHost({ worktreesDir: '/wt', reviewsFile: '/state/reviews.json' }).state(said);

@@ -66,7 +66,8 @@ test('an edit the guard lets through counts unmarked', () => {
   assert.equal(roleLineOf(config).list[0].refused, undefined);
 });
 
-test('a write in the session\'s own scratchpad is not counted; a Bash write into the project still is', (t) => {
+// the scratchpad's folder name needs process.getuid, which Windows does not have: a later Windows gap (TASK-86.7)
+test('a write in the session\'s own scratchpad is not counted; a Bash write into the project still is', { skip: process.platform === 'win32' && 'no scratchpad without process.getuid (Windows gap, later)' }, (t) => {
   const { root, config } = started();
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'role-line-temp-')));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
@@ -137,9 +138,10 @@ test('which Bash commands write files', () => {
     ['mv -f a.js b.js', ['b.js']],
     ["cat <<'EOF' > a.md\nx > y\nEOF", ['a.md']],
     ['cd src && echo x > a.js', ['src/a.js']],
+    ['echo x > /dev/../srv/project/README.md', ['README.md']], // only the device names themselves are no file
   ]) assert.deepEqual(writes(command), files, command);
   for (const command of [
-    'ls -la', 'cat a.txt | grep "x > y"', 'git log --format="%an <%ae>" 2>&1 | head', "sed -n '1,5p' a.js", 'cp a.js /srv/elsewhere/', 'echo x > /dev/null',
+    'ls -la', 'cat a.txt | grep "x > y"', 'git log --format="%an <%ae>" 2>&1 | head', "sed -n '1,5p' a.js", 'cp a.js /srv/elsewhere/', 'echo x > /dev/null', 'echo x > /dev/stdout', 'echo x > /dev/fd/2', 'echo x > /dev/tty',
     'echo x > /srv/scratch/a', 'echo x >&2', 'echo x > "$OUT"', 'cd "$DIR" && echo x > a', '[[ a > b ]] && echo', '(( n > 3 )) && echo', 'node -e "a => b"', 'grep x <<< "a > b" # c > d',
   ]) assert.deepEqual(writes(command), [], command);
 });

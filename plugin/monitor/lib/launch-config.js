@@ -30,16 +30,19 @@ const blocked = (file, done, error) => ({ file, name: '', changed: false, blocke
 // Returns { file, name, changed, skipped }: name is the entry to open ('' when nothing could be added), skipped says why not.
 // blocked: the system would not let the file be read or written (the command sandbox protects it), so a later `start` can add it.
 // Never throws for that: the setup and the start go on without the entry.
-// usedPort: the port the monitor last ran on, from its record in the state folder, when there is one.
+// usedPort: the port (or ports) this project's monitor is known to have used: its record in the state folder, the computer's port list.
 const ensureLaunchEntry = ({ root, port, usedPort }) => {
   const file = path.join(root, LAUNCH_RELATIVE_PATH);
   const url = monitorUrl(port);
   let launch = { version: LAUNCH_VERSION, configurations: [] };
   let existed = false;
   let text = '';
+  let mark = ''; // a Windows editor's mark (BOM) at the start: kept when the file is written back
   if (leadsOutside(root, file)) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} leads outside the project through a symlink; left as it is` };
   try {
-    text = String(readPlainFile(file));
+    // as written, \r\n kept: the entry is put into the owner's own layout
+    text = String(readPlainFile(file, { asWritten: true }));
+    if (text.startsWith('\uFEFF')) { mark = '\uFEFF'; text = text.slice(1); }
     launch = JSON.parse(text);
     existed = true;
   } catch (e) {
@@ -57,7 +60,7 @@ const ensureLaunchEntry = ({ root, port, usedPort }) => {
   const entry = (name) => ({ name, url, port });
   for (const name of ENTRY_NAMES) {
     const at = entries.findIndex((candidate) => candidate && candidate.name === name);
-    if (at >= 0 && !isOurs(entries[at], [port, usedPort])) continue; // somebody's own entry: never replaced
+    if (at >= 0 && !isOurs(entries[at], [port].concat(usedPort))) continue; // somebody's own entry: never replaced
     const configurations = entries.slice();
     if (at >= 0) configurations[at] = { ...entries[at], ...entry(name) }; // our older entry (the port changed)
     else configurations.push(entry(name));
@@ -68,7 +71,7 @@ const ensureLaunchEntry = ({ root, port, usedPort }) => {
       const edited = existed ? withEntry(text, { at, entry: configurations[at >= 0 ? at : configurations.length - 1] }) : '';
       let kept = false;
       try { kept = Boolean(edited) && isDeepStrictEqual(JSON.parse(edited), next); } catch { /* written anew */ }
-      fs.writeFileSync(file, kept ? edited : `${JSON.stringify(next, null, 2)}\n`);
+      fs.writeFileSync(file, mark + (kept ? edited : `${JSON.stringify(next, null, 2)}\n`));
     } catch (e) { return blocked(file, 'written', e); }
     return { file, name, changed: true, skipped: '' };
   }

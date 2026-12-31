@@ -88,6 +88,9 @@ test('an apostrophe in a heredoc body hides no command behind it', () => {
   ]);
 });
 
+// a path written into a command without quotes: with / it reads the same on Windows, where bash would take the \ away
+const slash = (place) => place.replaceAll('\\', '/');
+
 test('the branch is that of the folder the command acts on, also one with a space in its name', () => {
   const project = projectOn('main');
   const worktree = path.join(path.dirname(project.root), 'a work tree');
@@ -111,8 +114,8 @@ test('a folder from cd: a written path is followed; in one only the shell knows 
   const worktree = path.join(path.dirname(project.root), 'task-tree');
   git(project.root, 'worktree', 'add', '-q', worktree, 'task-1');
   fs.mkdirSync(path.join(project.root, 'sub'));
-  refused(project, ['cd sub && git merge x', 'cd sub; git reset --hard HEAD~1', `cd ${worktree} && cd ${project.root} && git merge x`, `cd ${worktree}/.. && cd ${path.basename(project.root)}/sub && git reset --hard HEAD~1`]);
-  allowed(project, [`cd ${worktree} && git merge x`, `cd "${worktree}" && git reset --hard HEAD~1`]);
+  refused(project, ['cd sub && git merge x', 'cd sub; git reset --hard HEAD~1', `cd ${slash(worktree)} && cd ${slash(project.root)} && git merge x`, `cd ${slash(worktree)}/.. && cd ${slash(path.basename(project.root))}/sub && git reset --hard HEAD~1`]);
+  allowed(project, [`cd ${slash(worktree)} && git merge x`, `cd "${slash(worktree)}" && git reset --hard HEAD~1`]);
   refused(project, ['cd "$D" && git push origin HEAD:main', 'cd "$D" && git push origin main']);
   allowed(project, ['cd "$D" && git merge main', 'cd "$D" && git merge x', 'cd "$D" && git reset --hard origin/main', 'cd "$D" && git rebase main',
     'cd "$D" && git push origin task-1', 'cd "$D" && git pull', 'cd "$D" && git push -u origin HEAD', 'git -C "$X" merge main']);
@@ -123,15 +126,15 @@ test('NAME=value given earlier in the command names the folder: merging main int
   const worktree = path.join(path.dirname(project.root), 'task-wt');
   git(project.root, 'worktree', 'add', '-q', worktree, 'task-1');
   allowed(project, [
-    `W=${worktree}; git -C $W -c user.name=Dos -c user.email=noreply@agentdesk.invalid merge --no-ff main -m "Merge main into task-1"`,
-    `W=${worktree}; git -C "$W" -c user.name=Dos merge --no-ff main -m "Merge main"`, `export W="${worktree}" && git -C "\${W}" merge main`,
-    `W=${worktree}; cd "$W" && git merge main`, `cd ${worktree} && L=$(pwd) && git -C "$L" merge main`,
+    `W=${slash(worktree)}; git -C $W -c user.name=Dos -c user.email=noreply@agentdesk.invalid merge --no-ff main -m "Merge main into task-1"`,
+    `W=${slash(worktree)}; git -C "$W" -c user.name=Dos merge --no-ff main -m "Merge main"`, `export W="${slash(worktree)}" && git -C "\${W}" merge main`,
+    `W=${slash(worktree)}; cd "$W" && git merge main`, `cd ${slash(worktree)} && L=$(pwd) && git -C "$L" merge main`,
   ]);
-  refused(project, [`W=${project.root}; git -C $W merge task-1`, `W=${project.root}; cd "$W" && git reset --hard HEAD~1`, `M=${project.root} && T=$M; git -C $T merge x`,
-    `git --git-dir=${project.root}/.git merge task-1`, `GIT_DIR=${project.root}/.git git merge task-1`, `export GIT_DIR=${project.root}/.git; git -C ${worktree} reset --hard HEAD~1`]);
+  refused(project, [`W=${slash(project.root)}; git -C $W merge task-1`, `W=${slash(project.root)}; cd "$W" && git reset --hard HEAD~1`, `M=${slash(project.root)} && T=$M; git -C $T merge x`,
+    `git --git-dir=${slash(project.root)}/.git merge task-1`, `GIT_DIR=${slash(project.root)}/.git git merge task-1`, `export GIT_DIR=${slash(project.root)}/.git; git -C ${slash(worktree)} reset --hard HEAD~1`]);
   const dev = projectOn('main');
   git(dev.root, 'checkout', '-q', '-b', 'dev');
-  allowed(projectOn('main'), [`L=${dev.root}; git -C $L merge --ff-only main`]);
+  allowed(projectOn('main'), [`L=${slash(dev.root)}; git -C $L merge --ff-only main`]);
   refused(projectOn('task-1'), ['B=main; git push origin HEAD:$B', 'git push origin HEAD:$B', 'git push origin "$TARGET"']);
   allowed(projectOn('task-1'), ['B=$(git branch --show-current); git push -u origin "$B"', 'B="$(git rev-parse --abbrev-ref HEAD)" && git push origin HEAD:$B',
     'export B=$(git branch --show-current); git push origin "${B}"']);
@@ -180,7 +183,7 @@ test('a repository without .claude/monitor.json is left alone', () => {
   const other = tmpDir('agentdesk-other-');
   git(other, 'init', '-q', '-b', 'main');
   assert.equal(refusal('git push origin main', other), '');
-  assert.equal(refusal(`git -C ${other} push origin main`, projectOn('main').root), '');
+  assert.equal(refusal(`git -C ${slash(other)} push origin main`, projectOn('main').root), '');
 });
 
 // --- the hook, end to end ---
@@ -247,4 +250,10 @@ test('TASK-676: a branch only a backtick or a substitution names is refused, in 
   }
   allowed(projectOn('task-1'), ['git update-ref refs/tags/v$(cat .v) x', 'git update-ref refs/heads/$(git branch --show-current) x', 'git commit -m "`date`"']);
   refused(projectOn('main'), ['git update-ref refs/heads/$(git branch --show-current) x']);
+});
+
+test('an escaped blank, a joined line and a here-string hide no merge into main', () => {
+  const project = projectOn('main');
+  refused(project, ['git -c user.name=A\\ B merge x', 'X=a\\ b git merge x', 'echo a\\ #b ; git merge x', 'g\\\nit merge x', 'grep -c x <<<"$y"\ngit merge x']);
+  allowed(project, ['git checkout\\ main', 'git commit -m a\\ --no-verify']);
 });

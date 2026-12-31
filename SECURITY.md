@@ -111,4 +111,4 @@ You should get a first answer within a week. This is a volunteer project; there 
 
 ## Supported versions
 
-Only the latest 1.x release gets fixes. The 0.2.x releases get none: [update](MIGRATION.md#from-02x-to-100).
+Only the latest 1.x release gets fixes.

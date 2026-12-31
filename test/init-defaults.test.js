@@ -38,8 +38,49 @@ const listen = async (t, port) => {
   atEnd(t, () => server.close());
 };
 
+test('init in a repository on master writes it as the main branch and as the protected one', (t) => {
+  const root = folder(t, 'app');
+  git(root, 'init', '-q');
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/master');
+  const out = init(root, 'app', String(ownPort()));
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual([config(root).mainBranch, config(root).protectedBranches], ['master', ['master']]);
+});
+
+test('init warns that npm test would fail without a package.json or a test script; with one it says nothing', (t) => {
+  const bare = init(folder(t, 'bare'), 'bare', String(ownPort()));
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.match(bare.stdout, /^warning: .*npm test.*no package\.json.*gate\.lanes\.full\.command/m);
+  const withPackage = (name, json) => {
+    const root = folder(t, name);
+    fs.writeFileSync(path.join(root, 'package.json'), json);
+    const out = init(root, name, String(ownPort()));
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  };
+  assert.match(withPackage('empty', '{}\n'), /^warning: .*npm test.*package\.json has no "test" script.*gate\.lanes\.full\.command/m);
+  const placeholder = JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } });
+  assert.match(withPackage('fresh', placeholder), /^warning: .*npm test.*npm init.*gate\.lanes\.full\.command/m);
+  assert.doesNotMatch(withPackage('node', '{"scripts":{"test":"node --test"}}\n'), /package\.json/);
+});
+
+test('a port changed before the first start leaves one launch.json entry, not the old one beside it', { skip: !psWorks && 'ps cannot run here' }, (t) => {
+  const root = folder(t, 'moved');
+  const [first, second] = [ownPort(), ownPort()];
+  assert.equal(init(root, 'moved', String(first)).status, 0);
+  const file = path.join(root, '.claude', 'monitor.json');
+  fs.writeFileSync(file, JSON.stringify({ ...config(root), port: second, janitor: { enabled: false } }));
+  const cli = (verb) => spawnSync(process.execPath, [CLI_FILE, verb], { cwd: root, env: projectEnv({ root }), encoding: 'utf8' });
+  atEnd(t, () => cli('stop'));
+  const started = cli('start');
+  assert.equal(started.status, 0, started.stderr + started.stdout);
+  const launch = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'launch.json'), 'utf8'));
+  assert.deepEqual(launch.configurations, [{ name: 'monitor', url: `http://127.0.0.1:${second}`, port: second }]);
+});
+
 test('init with no values takes the folder name and a free port from 6400, and says both', (t) => {
-  const root = folder(t, 'My "quoted" app');
+  // no folder has a quote in its name on Windows
+  const root = folder(t, process.platform === 'win32' ? 'My quoted app' : 'My "quoted" app');
   const out = init(root);
   assert.equal(out.status, 0, out.stderr);
   const { name, port } = config(root);

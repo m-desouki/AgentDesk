@@ -30,7 +30,9 @@ const strictClean = (message, pattern = null) => {
   let out = String(message ?? '').normalize('NFC');
   if (pattern) out = out.replace(pattern, '<name>');
   out = out
-    .replace(/\bCommand failed: *(git|node|npm|ps|lsof|backlog|ping)?\b.*$/i, (_all, command) => `Command failed: ${command || 'other'}`) // its arguments can be anything
+    // its arguments can be anything, also after a command named by its path (/opt/homebrew/bin/gh, or <path> once cleaned): only a known
+    // command's name stays (TASK-692: a gh call's --title held the owner's text)
+    .replace(/\bCommand failed:(?: *(?:<\w+>[\\/]?|[^\s<>]*[\\/])?(git|node|npm|ps|lsof|backlog|ping|gh)(?![\w.<>-]))?.*$/i, (_all, command) => `Command failed: ${command || 'other'}`)
     .replace(/(['"`])(<(?:state|plugin|project|path)>(?:\/[^\s'"`]*)?)\1/g, '$2'); // these marks say which file failed
   out = withoutQuotes(out)
     .replace(/(?:[\p{L}\p{N}_@.-]*[@_.-])?<(?:user|host|project|name)>(?:[_.-]+[\p{L}\p{N}_][\p{L}\p{N}_.-]*)?/gu, (all) => (/^<\w+>$/.test(all) ? all : '<name>')) // the rest of a word that held a name

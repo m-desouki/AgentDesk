@@ -194,7 +194,7 @@ if (process.env.CREDIT_TOOLS) {
   const service = require(`${lib}/credit-service`);
   const makeService = service.createCreditService;
   service.createCreditService = (options) => {
-    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, reach: async () => tools.reach || 'yes' }); // no test looks at the real service
+    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, reach: async () => tools.reach || 'yes', ...(tools.isUnsupported ? { isUnsupported: true } : {}) }); // no test looks at the real service
     return tools.stateFails ? { ...made, state: async () => { throw new Error(tools.stateFails); } } : made;
   };
 }

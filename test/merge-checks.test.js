@@ -240,7 +240,7 @@ test('failuresOfGate reads the log of the failed gate of that very commit, and s
   assert.equal(read(), null, 'no log');
 });
 
-test('runQuick and runFiles run the configured commands in the checkout: exit code, failing names, and "none" for what says nothing', async () => {
+test('runQuick and runFiles run the configured commands in the checkout: exit code, failing names, and "none" for what says nothing', { skip: process.platform === 'win32' && 'the merge\'s commands run with /bin/sh, which Windows has not' }, async () => {
   const project = makeProject({ config: { language: 'en' }, files: { 'test/a.test.js': '' } });
   const dir = project.root;
   const configWith = (gate) => { const config = loadConfig({ cwd: dir, env: {} }); return { ...config, gate: { ...config.gate, ...gate } }; };
@@ -267,7 +267,7 @@ test('runQuick and runFiles run the configured commands in the checkout: exit co
 });
 
 // TASK-672 (audit P4-F34): the load guard paused the test files a merge runs; scripts/test.js records no run with this mark.
-test('the commands of a merge run with AGENTDESK_MERGE_RUN, so its npm test records nothing for the load guard', async () => {
+test('the commands of a merge run with AGENTDESK_MERGE_RUN, so its npm test records nothing for the load guard', { skip: process.platform === 'win32' && 'the merge\'s commands run with /bin/sh, which Windows has not' }, async () => {
   const project = makeProject({ config: { language: 'en' }, files: { 'test/a.test.js': '' } });
   const dir = project.root;
   const config = loadConfig({ cwd: dir, env: {} });

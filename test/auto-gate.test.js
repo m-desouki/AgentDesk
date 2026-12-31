@@ -274,7 +274,7 @@ test('a merge worktree whose merge died holds no start; one with no owner on rec
   assert.equal(held.feed.length, 1);
   assert.equal(held.feed[0].kind, 'warn');
   assert.match(held.feed[0].text, /^autogate\.feed\.mergeUnknown /);
-  assert.ok(held.feed[0].text.includes(dir), held.feed[0].text);
+  assert.ok(held.feed[0].text.includes(fs.realpathSync.native(dir).replaceAll('\\', '/')), held.feed[0].text);
   clock += 60 * 60000;
   await held.auto.tick();
   assert.equal(held.feed.length, 1, 'once for the same worktree');
@@ -522,7 +522,7 @@ test('off by default and when switched off; an earlier server\'s batch is waited
   assert.equal(await waiting.auto.tick(), 'a batch of an earlier server runs');
   const busy = autoGateFor(on, ['TASK-1'], { machine: { gateIds: ['TASK-9'], level: 'safe' } });
   assert.equal(await busy.auto.tick(), 'a gate runs (TASK-9)');
-  assert.deepEqual(busy.feed.map(({ kind, text }) => [kind, text]), [['warn', 'autogate.feed.unknown {"tasks":"TASK-7","log":"logs/auto-gate.log"}']]);
+  assert.deepEqual(busy.feed.map(({ kind, text }) => [kind, text]), [['warn', `autogate.feed.unknown ${JSON.stringify({ tasks: 'TASK-7', log: path.join('logs', 'auto-gate.log') })}`]]);
   assert.equal(readJson(path.join(on.stateDir, STATE_FILE)).running, null);
   assert.equal(readJson(path.join(on.stateDir, STATE_FILE)).tried[0].outcome, 'unknown', 'its end is told to the coordinator as unknown');
   const high = autoGateFor(on, ['TASK-1'], { machine: { gateIds: [], level: 'high' } });
@@ -594,7 +594,7 @@ test('a batch that cannot be checked holds the gate as long as any gate can run,
   assert.equal(held.feed.length, 0);
   const late = after(MAX_UNVERIFIED_HOLD_MS + 1);
   assert.equal(await late.auto.tick(), 'a gate runs (TASK-9)');
-  assert.deepEqual(late.feed.map(({ kind, text }) => [kind, text]), [['warn', 'autogate.feed.unverified {"pid":424242,"hours":3,"tasks":"TASK-7","log":"logs/auto-gate.log"}']]);
+  assert.deepEqual(late.feed.map(({ kind, text }) => [kind, text]), [['warn', `autogate.feed.unverified ${JSON.stringify({ pid: 424242, hours: 3, tasks: 'TASK-7', log: path.join('logs', 'auto-gate.log') })}`]]);
   assert.equal(readJson(path.join(project.stateDir, STATE_FILE)).running, null);
   assert.equal(readJson(path.join(project.stateDir, STATE_FILE)).tried[0].outcome, 'unknown');
 });

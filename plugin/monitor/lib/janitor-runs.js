@@ -43,6 +43,17 @@ const childEnv = (config) => {
   const { MONITOR_CONFIG: _old, ...env } = process.env;
   return { ...env, AGENTDESK_CONFIG: config.file };
 };
+// Why a card.js run failed, for the server's log: the first line it wrote on its error output, else how it ended. Never the error's own
+// message: Node puts the whole command there, the card's JSON with its title and branch names (TASK-692).
+const failureOf = ({ error, stderr }) => {
+  const said = String(stderr || '').split('\n').map((line) => line.trim()).find(Boolean);
+  if (said) return redact(said);
+  if (!error) return 'no answer';
+  if (error.killed) return 'stopped: it took too long';
+  if (error.signal) return `ended by ${error.signal}`;
+  if (Number.isInteger(error.code)) return `exit code ${error.code}, nothing on its error output`;
+  return typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code) ? error.code : 'it did not start';
+};
 // timeout counts the time the machine was awake (lib/gate-safety.js sleepWatch): a Mac that sleeps through a run, or through a
 // card.js that has made its decision and not yet written its text, does not have it killed on waking (TASK-667: 13 runs and one
 // card were killed so in one night). Node's timers go on while macOS sleeps, so the wall clock is sampled and its jumps left out.
@@ -98,6 +109,14 @@ const readLog = (file) => {
   return { last, lastOkAt };
 };
 
+// A worktree row that holds work main does not have (TASK-691, decision-449: a card that said "clean up" seven worktrees with 21 to 223
+// unmerged commits each). Such a card recommends nothing that removes: its first option is a look, and it says the branch stays.
+// A row from before the reasons were kept (blockers missing) counts as holding work.
+const WORK_KINDS = ['unmerged', 'changed', 'ignored'];
+const holdsWork = (ask) => ask.kind === 'worktree' && (!Array.isArray(ask.blockers) || ask.blockers.some((kind) => WORK_KINDS.includes(kind)));
+// on no branch: removing its folder leaves no branch, so the card does not say the branch stays
+const detached = (ask) => ask.kind === 'worktree' && Array.isArray(ask.blockers) && ask.blockers.includes('detached');
+
 // more: how many due rows wait beyond this card (named on the next one)
 const cardFor = (asks, language, more = 0) => {
   const text = (key, vars) => i18n.translate(language, `server.janitor.${key}`, vars);
@@ -109,16 +128,31 @@ const cardFor = (asks, language, more = 0) => {
     const shown = `${names.join(', ')}${names.length < asks.length ? ` +${asks.length - names.length}` : ''}`;
     const list = asks.map((ask) => `${nameOf(ask)}: ${redact(ask.why)}`).join('; ');
     const vars = { n: asks.length, names: shown, list, more };
-    return card(text('card.many.title', vars), `${text('card.many.summary', vars)}${more ? ` ${text('card.many.more', vars)}` : ''}`, [
-      [text('card.many.clean'), text('card.many.cleanEffect')], [text('card.many.keep'), text('card.many.keepEffect')],
+    const summary = `${text('card.many.summary', vars)}${more ? ` ${text('card.many.more', vars)}` : ''}`;
+    const noBranch = asks.some(detached);
+    if (asks.some(holdsWork)) {
+      return card(text('card.many.workTitle', vars), summary, [
+        [text('card.many.inspect'), text('card.many.inspectEffect')], [text('card.many.remove'), (noBranch ? text('card.many.removeEffectDetached') : text('card.many.removeEffect'))],
+        [text('card.many.keep'), text('card.many.keepEffect')],
+      ], text('card.many.recommendInspect'));
+    }
+    return card(text('card.many.title', vars), summary, [
+      [text('card.many.clean'), (noBranch ? text('card.many.cleanEffectDetached') : text('card.many.cleanEffect'))], [text('card.many.keep'), text('card.many.keepEffect')],
     ], text('card.many.recommend'));
   }
   const [ask] = asks;
   const why = redact(ask.why);
   if (ask.kind === 'worktree') {
     const vars = { name: ask.name, why };
+    // the title is the same either way: a card whose id was never read is found again by its title (askOfKey keeps no reasons)
+    if (holdsWork(ask)) {
+      return card(text('card.worktree.title', vars), text('card.worktree.summary', vars), [
+        [text('card.worktree.inspect'), text('card.worktree.inspectEffect')], [text('card.worktree.remove'), (detached(ask) ? text('card.worktree.removeEffectDetached') : text('card.worktree.removeEffect'))],
+        [text('card.worktree.keep'), text('card.worktree.keepEffect')],
+      ], text('card.worktree.recommendInspect'));
+    }
     return card(text('card.worktree.title', vars), text('card.worktree.summary', vars), [
-      [text('card.worktree.finish'), text('card.worktree.finishEffect')], [text('card.worktree.keep'), text('card.worktree.keepEffect')],
+      [text('card.worktree.finish'), (detached(ask) ? text('card.worktree.finishEffectDetached') : text('card.worktree.finishEffect'))], [text('card.worktree.keep'), text('card.worktree.keepEffect')],
     ], text('card.worktree.recommend'));
   }
   const vars = { name: text('kinds')[ask.name] || ask.name, id: ask.id || '', why };
@@ -209,7 +243,7 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
       if (!card || Object.hasOwn(readJsonOr(path.join(stateDir, 'details.json')), card)) return;
       const { title: _title, ...text } = input;
       const wrote = await run([cardScript, 'details', JSON.stringify({ id: card, ...text })], { cwd: config.root, env: childEnv(config), timeout: cardTimeoutMs, now });
-      if (wrote.error) console.error(`janitor card failed: the text of ${card} was not written: ${redact(wrote.stderr.trim().split('\n')[0] || wrote.error.message.split('\n')[0])}`);
+      if (wrote.error) console.error(`janitor card failed: the text of ${card} was not written: ${failureOf(wrote)}`);
     };
     const heldCards = new Set(Object.values(cards).map((entry) => entry.card).filter(Boolean));
     const remember = (keys, card) => {
@@ -244,7 +278,7 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
     const input = cardFor(due, config.language, more);
     const made = await run([cardScript, 'decision', JSON.stringify(input)], { cwd: config.root, env: childEnv(config), timeout: cardTimeoutMs, now });
     let card = made.error ? '' : (/decision-\d+/i.exec(made.stdout) || [''])[0].toLowerCase();
-    if (made.error) console.error(`janitor card failed: ${redact(made.stderr.trim().split('\n')[0] || made.error.message.split('\n')[0])}`);
+    if (made.error) console.error(`janitor card failed: ${failureOf(made)}`);
     // card.js may have made it and then failed, or printed nothing that could be read: the card is looked for by its title
     titles = null; // a card may have been made: read again
     if (!card) {
@@ -309,4 +343,4 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
   return { see, start, stop, status, trigger };
 };
 
-module.exports = { createJanitorRuns, resultOf, outcomeOf, REPORT_MARK, RUN_EVERY_MS };
+module.exports = { createJanitorRuns, cardFor, resultOf, outcomeOf, REPORT_MARK, RUN_EVERY_MS };

@@ -100,3 +100,27 @@ test('a command inside $( ), backticks, a subshell or after bash -l -c is read a
     assert.equal(startsDeploy(command), false, command);
   }
 });
+
+// Backslashes as bash reads them: a Windows path in double quotes stays whole (macOS guards read the same words)
+test('a backslash is read as bash reads it, inside and outside double quotes', () => {
+  const { simpleCommands, wordsOf } = require('../plugin/monitor/lib/gate-command');
+  const words = (command) => simpleCommands(command).map(wordsOf);
+  assert.deepEqual(words('git -C "C:\\Users\\x" merge t'), [['git', '-C', 'C:\\Users\\x', 'merge', 't']]);
+  assert.deepEqual(words('cd "C:\\work\\a b" && git merge x'), [['cd', 'C:\\work\\a', 'b'], ['git', 'merge', 'x']]);
+  assert.deepEqual(words('echo "a\\"b \\$HOME \\\\ c"'), [['echo', 'a"b', '$HOME', '\\', 'c']]);
+  assert.deepEqual(words('cd C:\\work\\x && git merge y'), [['cd', 'C:workx'], ['git', 'merge', 'y']], 'unquoted: the backslash goes, the letter stays');
+  assert.deepEqual(words('echo a\\;b; git push'), [['echo', 'a;b'], ['git', 'push']], 'an escaped ; splits nothing');
+  assert.deepEqual(words('git merge \\\nx'), [['git', 'merge', 'x']], 'a line continuation');
+  assert.deepEqual(words("echo 'C:\\x'"), [['echo', 'C:\\x']], 'single quotes keep everything');
+});
+
+test('an escaped blank stays in its word, a line continuation joins, and <<< is no heredoc', () => {
+  const { simpleCommands, wordsOf } = require('../plugin/monitor/lib/gate-command');
+  const words = (command) => simpleCommands(command).map(wordsOf);
+  assert.deepEqual(words('X=a\\ b git push origin main'), [['X=a b', 'git', 'push', 'origin', 'main']]);
+  assert.deepEqual(words('echo a\\ #b ; git merge x'), [['echo', 'a #b'], ['git', 'merge', 'x']], 'no comment after an escaped blank');
+  assert.deepEqual(words('git\\ push origin main'), [['git push', 'origin', 'main']], 'one word, as bash runs it');
+  assert.deepEqual(words('git push origin ma\\\nin'), [['git', 'push', 'origin', 'main']]);
+  assert.deepEqual(words('g\\\nit merge x'), [['git', 'merge', 'x']]);
+  assert.deepEqual(words('grep -c x <<<"$y"\ngit push origin main'), [['grep', '-c', 'x', '<<<$y'], ['git', 'push', 'origin', 'main']]);
+});

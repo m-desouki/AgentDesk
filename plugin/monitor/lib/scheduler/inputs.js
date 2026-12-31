@@ -48,7 +48,7 @@ const hasGateRecord = ({ gatesRunning, checks, gateRuns }) => gatesRunning.lengt
 // Which of these stages the project has: set up in monitor.json (gate, deploy: the config's blocks), or on record.
 const stagesOf = ({ gate, deploy, gatesRunning = [], checks = {}, gateRuns, deploys = [] }) => ({
   gate: Boolean((gate && (gate.hasOwnLanes || (gate.jobCommands || []).length)) || hasGateRecord({ gatesRunning, checks, gateRuns })),
-  deploy: Boolean((deploy && deploy.backupPattern) || deploys.length),
+  deploy: Boolean((deploy && (deploy.defined || deploy.backupPattern)) || deploys.length),
 });
 
 // ---- the step a task waits on ----
@@ -69,7 +69,7 @@ const isGateStale = (check, runs, moved) => {
 // A task still To Do whose worktree changed nothing has not been built, whatever ran on it (a run that only prepared the work is
 // recorded as an executor too).
 const stepOf = (task, row, runs, hasChanges, moved) => {
-  if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', rereview: !!row.rereview, fix: !!row.fix };
+  if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', gatedCommit: row.gatedCommit || '', rereview: !!row.rereview, fix: !!row.fix };
   const check = task.check && !isGateStale(task.check, runs, moved) ? task.check : null;
   if (check && check.result === 'passed' && task.merged === false) return { step: 3, state: 'wait', since: check.finishedAt };
   if (check && check.result === 'failed') return { step: 2, state: 'fail', since: check.finishedAt };
@@ -94,7 +94,7 @@ const actionOf = ({ step, state, local, fix }, gates) => {
 
 // state: the monitor's /api/state object. extra: { now, checks, gateRuns, changed (Set of task ids whose worktree has changes),
 // mergedAt (Map of task id -> when it was merged), moved (Map of task id -> isGateStale's), onCredit, creditResults (Sets of task ids: a run on the owner's Console credit is on it;
-// its result waits for a review) }.
+// its result waits for a review), hasDeploy (stagesOf's deploy; false: no DEPLOY line) }.
 const buildSnapshot = (state, extra = {}) => {
   const now = Number(extra.now) || Date.now();
   const checks = extra.checks || {};
@@ -139,6 +139,7 @@ const buildSnapshot = (state, extra = {}) => {
   const deployCovers = [];
   let mainFix = '';
   let deployCommit = '';
+  let gatedCommit = ''; // newer than the MAIN record for the rows that carry it (server.js buildPipeline)
   for (const task of tasks) {
     const id = idOf(task);
     const row = rows.get(id);
@@ -167,7 +168,11 @@ const buildSnapshot = (state, extra = {}) => {
       item.step = STAGES.indexOf(item.failedStage);
     }
     if (action === 'main-gate') { mainCovers.push(item); continue; }
-    if (action === 'deploy') { deployCovers.push(item); deployCommit = deployCommit || where.commit; continue; }
+    if (action === 'deploy') {
+      if (extra.hasDeploy === false) continue; // the project has no deploy (stagesOf): a merged task has nothing left to start
+      deployCovers.push(item); deployCommit = deployCommit || where.commit; gatedCommit = gatedCommit || where.gatedCommit || '';
+      continue;
+    }
 
     // What holds it back. Only work that is already merged goes on whatever its dependencies say; a mockup holds the build only. A row the
     // server marked as waiting on another open task (the hourglass) is held at every step listed for the task itself; the MAIN gate and
@@ -198,10 +203,11 @@ const buildSnapshot = (state, extra = {}) => {
   if (mainCovers.length) items.push(shared('MAIN', 'main-gate', 4, mainCovers));
   if (deployCovers.length) {
     const passed = checks.MAIN && checks.MAIN.result === 'passed' ? String(checks.MAIN.commit || '').slice(0, 8) : '';
-    items.push({ ...shared('DEPLOY', 'deploy', 5, deployCovers), commit: passed || deployCommit, ...(deployCovers.some((c) => c.held) ? { held: true } : {}) });
+    items.push({ ...shared('DEPLOY', 'deploy', 5, deployCovers), commit: gatedCommit || passed || deployCommit, ...(deployCovers.some((c) => c.held) ? { held: true } : {}) });
   }
 
-  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, gatesWaiting, running, items };
+  const one = machine.one === null ? null : Number(machine.one) || 0; // null: not known (Windows)
+  return { now, load: { one, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, gatesWaiting, running, items };
 };
 
 module.exports = { buildSnapshot, durationsOf, stagesOf, openDepsOf, depsOf, DEFAULT_MINUTES };

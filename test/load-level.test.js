@@ -37,29 +37,41 @@ test('scheduler.loadStart moves only the start of high; danger stays 3n', () => 
 // The server samples every 5 s; a longer gap is a machine sleep (TASK-672), so the tracker is driven at that pace.
 const walk = (t, limits, from, to, one) => { let r; for (let s = from; s <= to; s += 5) r = t.step({ one, at: s * 1000, limits }); return r; };
 
-test('tracker: danger only after 60 s above 3n; a reading above 3n before that shows as high', () => {
+test('tracker: danger only after 20 s above 3n; a reading above 3n before that shows as high', () => {
   const limits = limitsOf({ cores: 10 });
   const t = createTracker();
   const at = (s) => s * 1000;
   assert.deepEqual(t.step({ one: 40, at: at(0), limits }), { level: 'high', danger: false, since: null, change: '' });
-  assert.equal(walk(t, limits, 5, 55, 40).danger, false);
-  const entered = t.step({ one: 40, at: at(60), limits });
-  assert.deepEqual(entered, { level: 'danger', danger: true, since: at(60), change: 'enter' });
+  assert.equal(walk(t, limits, 5, 15, 40).danger, false);
+  const entered = t.step({ one: 40, at: at(20), limits });
+  assert.deepEqual(entered, { level: 'danger', danger: true, since: at(20), change: 'enter' });
 });
 
-test('tracker: a dip under 3n restarts the 60 s', () => {
+test('tracker: one reading at or under 3n does not restart the 20 s; two in a row do', () => {
+  const limits = limitsOf({ cores: 10 });
+  const one = createTracker();
+  walk(one, limits, 0, 10, 40);
+  assert.equal(one.step({ one: 30, at: 15000, limits }).change, '');
+  assert.equal(one.step({ one: 40, at: 20000, limits }).change, 'enter');
+  const two = createTracker();
+  walk(two, limits, 0, 10, 40);
+  walk(two, limits, 15, 20, 29);
+  assert.equal(walk(two, limits, 25, 40, 40).danger, false);
+  assert.equal(two.step({ one: 40, at: 45000, limits }).change, 'enter');
+});
+
+test('tracker: the danger starts only on a reading above 3n', () => {
   const limits = limitsOf({ cores: 10 });
   const t = createTracker();
-  walk(t, limits, 0, 25, 40);
-  t.step({ one: 29, at: 30000, limits });
-  assert.equal(walk(t, limits, 35, 90, 40).danger, false);
-  assert.equal(t.step({ one: 40, at: 95000, limits }).change, 'enter');
+  walk(t, limits, 0, 15, 40);
+  assert.equal(t.step({ one: 29, at: 20000, limits }).danger, false);
+  assert.equal(t.step({ one: 40, at: 25000, limits }).change, 'enter');
 });
 
 test('tracker: leaves only after 2 min under 0.8 x 3n; between 0.8 x 3n and 3n it stays danger', () => {
   const limits = limitsOf({ cores: 10 });
   const t = createTracker();
-  assert.equal(walk(t, limits, 0, 60, 40).change, 'enter');
+  assert.equal(walk(t, limits, 0, 20, 40).change, 'enter');
   assert.equal(walk(t, limits, 65, 400, 26).level, 'danger'); // under 3n, above 24: still danger
   assert.equal(walk(t, limits, 405, 465, 20).danger, true);
   assert.equal(walk(t, limits, 470, 475, 25).danger, true); // back above 24: the 2 min start again
@@ -73,10 +85,10 @@ test('tracker: leaves only after 2 min under 0.8 x 3n; between 0.8 x 3n and 3n i
 test('tracker: a machine sleep is no time above or under the line', () => {
   const limits = limitsOf({ cores: 10 });
   const t = createTracker();
-  walk(t, limits, 0, 20, 40);
-  assert.equal(t.step({ one: 40, at: 620000, limits }).change, '', 'ten minutes asleep do not enter the danger');
-  assert.equal(walk(t, limits, 625, 650, 40).danger, false, 'only awake time counts: 20 s + 30 s');
-  assert.equal(walk(t, limits, 655, 660, 40).change, 'enter');
+  walk(t, limits, 0, 10, 40);
+  assert.equal(t.step({ one: 40, at: 610000, limits }).change, '', 'ten minutes asleep do not enter the danger');
+  assert.equal(walk(t, limits, 615, 615, 40).danger, false, 'only awake time counts: 10 s + 5 s');
+  assert.equal(walk(t, limits, 620, 620, 40).change, 'enter');
   walk(t, limits, 670, 700, 10);
   assert.equal(t.step({ one: 10, at: 1300000, limits }).change, '', 'nor do they count as time under it');
   assert.equal(walk(t, limits, 1305, 1380, 10).danger, true);

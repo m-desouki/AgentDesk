@@ -57,9 +57,9 @@ const failedOn = (config, task, commit) => {
 // Always the full lane: a TASK-n gate would take the fast one where the project has it.
 // batch: the tasks of `merge TASK-a:branch-a TASK-b:branch-b` whose merges the commit holds (lib/merge-batch.js); the gate's log and record name them.
 // noTally: the gate is the remote gate's recheck, which counts the whole gate once itself (lib/gate-tally.js)
-const runFullGate = ({ config, task, dir, commit, batch = [], noTally = false }) => new Promise((resolve) => {
+const runFullGate = ({ config, task, dir, commit, batch = [], noTally = false, stdio = 'inherit' }) => new Promise((resolve) => {
   const env = { ...cleanEnv(), AGENTDESK_GATE_LANE: 'full', AGENTDESK_GATE_MERGE: '1', ...(batch.length ? { AGENTDESK_GATE_BATCH: batch.join(',') } : {}), ...(noTally ? { AGENTDESK_GATE_NO_TALLY: '1' } : {}) };
-  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env, stdio: 'inherit', windowsHide: true });
+  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env, stdio, windowsHide: true });
   // a stop goes to the gate, which ends its tests; this process lives on to remove its worktree (lib/merge-stop.js)
   const release = mergeStop.forward(child);
   const settle = (result) => { release(); resolve(result); };
@@ -163,9 +163,14 @@ const mergeOnce = async ({ config, task: givenTask, branch, runGate = gateFor(co
 // The ledger the git guard reads: in the git folder, where git never writes the files of a commit.
 const guardLedgerOf = (repo) => path.join(path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir'])), 'agentdesk', LEDGER);
 
+// A gate must be able to stop its tests, and where it cannot (Windows: stopRefusal in lib/platform/windows.js) no gate runs, local or
+// remote (verify.js refuses the local one; this refuses gate.remote and a batch too). The auto-gate's merge comes through here as well.
+const mergeRefusal = () => { const why = require('./platform').stopRefusal(); return why ? `not started: ${why}, and a gate must be able to stop its tests` : ''; };
+
 // Exit codes: 0 merged, 1 not merged, 2 wrong arguments or config.
 const main = async () => {
   endOnRefusal('merge');
+  if (mergeRefusal()) { console.error(`merge: ${mergeRefusal()}`); process.exitCode = 1; return; }
   const args = process.argv.slice(2);
   if (args.length && args.every((arg) => arg.includes(':'))) { await require('./merge-batch').main(args); return; }
   if (args.length !== 2 || !TASK_ID.test(args[0]) || !isBranchName(args[1])) { console.error(`usage: ${cliCommand('merge TASK-n <branch>')}, or several in one gate: ${cliCommand('merge TASK-a:<branch-a> TASK-b:<branch-b> ...')}`); process.exit(2); }
@@ -184,7 +189,7 @@ const main = async () => {
 };
 
 module.exports = {
-  LEDGER, TASK_ID, MergeRefused, guardLedgerOf, mergeGuarded, protectedBranchesOf,
+  LEDGER, TASK_ID, MergeRefused, guardLedgerOf, mergeGuarded, mergeRefusal, protectedBranchesOf,
   // for lib/merge-batch.js
   git, commitOf, currentBranch, positions, removeWorktree, tempWorktree, fastForward, dirtyBeforeRun, runFullGate, whyOf, gateFor, gateOutcome,
 };

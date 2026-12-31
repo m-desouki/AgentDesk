@@ -71,7 +71,9 @@ const task = /^TASK-\d+(?:\.\d+)*$/i.test(given || '') ? given.toUpperCase() : g
 if (!task || unknownFlag) { console.error(`${unknownFlag ? `gate: unknown option ${unknownFlag}\n` : ''}usage: ${cliCommand('gate <TASK-n|MAIN> [checkout] [--no-stream | --events-only]')}`); process.exit(2); }
 if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(2); }
 const eventsOnly = flags.includes('--events-only');
-const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream'));
+// A MAIN gate run inside the remote one (its recheck, or a distrusted runner): the outer run prints the GATE- lines, not this one.
+const insideRemoteGate = task === 'MAIN' && envValue('AGENTDESK_GATE_MERGE') === '1';
+const streamEvents = !insideRemoteGate && (eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream')));
 // events-only: stdout is the event stream; everything else the gate says goes to stderr (the Monitor tool keeps stderr in a file)
 if (eventsOnly) console.log = (...args) => console.error(...args);
 const scriptStart = Date.now();
@@ -81,6 +83,10 @@ const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE $
 // The id names the log file and the lock file, so it must be a plain name: no path parts, no leading dot.
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
+
+// a gate that is stopped or runs out of time must take its tests with it
+const { stopRefusal } = require('./lib/platform');
+if (stopRefusal()) { console.error(`gate: not started: ${stopRefusal()}, and a gate must be able to stop its tests`); emitDone(false); process.exit(1); }
 
 // AGENTDESK_GATE_BATCH=TASK-a,TASK-b: `merge TASK-a:<branch> TASK-b:<branch>` (lib/merge-batch.js) runs this one gate for the merges of
 // all these tasks; the record and the log name them.
@@ -170,8 +176,31 @@ const exitIfCached = (checkout) => {
   emitDone(true);
   process.exit(0);
 };
-if (noCommitWhy) console.log(`${task}: ${noCommitWhy}: the tests run, but the result names no commit and is not kept for the next gate`);
+// the full MAIN gate goes to the runner (below)
+const goesRemote = task === 'MAIN' && requestedLane === 'full' && config.gate.remote?.enabled === true && !insideRemoteGate;
+if (noCommitWhy && !goesRemote) console.log(`${task}: ${noCommitWhy}: the tests run, but the result names no commit and is not kept for the next gate`);
 exitIfCached(readCheckout());
+
+// gate.remote.enabled: the full MAIN gate runs on the runner, as a merge's does (lib/remote-gate.js). No load or machine lock wait:
+// the tests do not run here. A runner that gives no result is a failed command, never a local run in its place.
+if (goesRemote) {
+  const finishRemote = (result) => {
+    const ok = result === 'pass';
+    const check = readStateJsonOr(FILE, {})[task];
+    if (result === 'fail') for (const name of (check && check.failedTests) || []) emitEvent(`GATE-FAIL full ${gateEvents.UNKNOWN_LOCATION} ${inQuotes(String(name), 200)}`);
+    if (result === 'none') console.error(`${task}: not passed: the remote gate gave no result, and nothing was run on this computer in its place. Fix the runner (${cliCommand('remote-gate info')}), or set gate.remote.enabled to false to gate here`);
+    // a record of another lane is the local gate's: the runner is not trusted, or a recheck here differed
+    else console.log(`${task}: ${ok ? 'passed' : 'failed'} (${check && check.lane !== 'remote' ? 'ran on this computer: the runner is not trusted' : 'remote gate'})`);
+    try { backgroundJobs.closeGateJobs(config, task, ok, Date.now(), false); } catch { /* the page row is a convenience: a gate never fails over it */ }
+    emitDone(ok);
+    process.exitCode = ok ? 0 : 1;
+  };
+  if (noCommitWhy) { console.error(`${task}: not run: ${noCommitWhy}: the remote gate tests a commit`); emitDone(false); process.exitCode = 1; return; }
+  emitEvent('GATE-STEP started remote gate');
+  require('./lib/remote-gate').runRemoteMain({ config, target, quiet: eventsOnly, print: (line) => console.log(line) })
+    .then(finishRemote, (error) => { console.error(`${task}: ${error.message}`); finishRemote('none'); });
+  return;
+}
 
 // Locks, always in the same order (id, then checkout) so two gates can never wait on each other.
 const waitSeconds = Number(envValue('AGENTDESK_GATE_LOCK_WAIT_S') ?? 900);
@@ -240,12 +269,14 @@ const browserBudget = () => budgetUntil(Date.now() + browserWaitSeconds * 1000, 
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
 // A holder in another container or sandbox cannot be checked from here (its pid means nothing), so its lock only goes stale with age.
 const whereHeld = (holder) => (gateLock.pidIsLocal(holder) ? `pid ${holder.pid}` : `pid ${holder.pid} in another container or sandbox`);
+// The local time of a recorded moment, for a waiting line; '' when it is not a time.
+const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 const takeLock = (name, what, budget = LOCK_BUDGET) => {
   const got = gateLock.acquire(name, {
     info: { task, target },
     waitMs: msLeft(budget),
     notCounted: uncounted(budget),
-    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${oneWord(holder.task, '?')}, ${whereHeld(holder)}, since ${oneWord(holder.at, '?')})`); },
+    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${oneWord(holder.task, '?')}, ${whereHeld(holder)}, since ${clockOf(holder.at) || '?'})`); },
   });
   if (got.ok) { held.push(name); return; }
   notRunAfterWait(what, got.holder, got.waitedMs, budget);
@@ -344,7 +375,6 @@ const machineLines = [];
 let machineWaitedMs = 0;
 let machineRecord = null; // what the running record says about a gate that runs without the machine lock
 let queuedAt = '';
-const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 const minutesText = (seconds) => require('./lib/i18n-safe').plural(config.language, 'mwait.minutes', Math.round(seconds / 60));
 const translate = (...args) => require('./lib/i18n-safe').translate(...args);
 const feedMachine = (kind, text) => {
@@ -353,7 +383,7 @@ const feedMachine = (kind, text) => {
 };
 const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };
 process.on('exit', () => { if (queuedAt) markQueued(false); });
-const holderLine = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'}${view.lane ? `, ${view.lane} lane` : ''}) runs since ${view.since || '?'}${view.leftSeconds !== null ? `, about ${view.leftSeconds}s left` : ''}` : 'another heavy run is under way (holder unknown)');
+const holderLine = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'}${view.lane ? `, ${view.lane} lane` : ''}) runs since ${clockOf(view.since) || '?'}${view.leftSeconds !== null ? `, about ${view.leftSeconds}s left` : ''}` : 'another heavy run is under way (holder unknown)');
 // owner, ownerStartC: this process, its start time in one language and time zone (lib/merge-owner.js stableStart). The waits block the
 // event loop, so no signal handler could run in them: a gate killed while it waits writes nothing more, and the janitor tells such a
 // record from a live one by these two (lib/janitor-rules.js runningGates, TASK-644 audit A4-11).
@@ -541,7 +571,7 @@ const dirtyFlag = (dirty) => (dirty ? { dirty: true } : {});
 const fellBack = lane !== requestedLane; // a branch without the fast script ran the full lane: an older suite, not a sample
 const batteryLine = gateSafety.batteryWarning();
 const expected = estimateFor(lane);
-const expectedLine = `expected about ${expected.seconds}s (${expected.source === 'runs' ? `median of the last ${expected.samples} passed ${lane} runs` : `usualSeconds from the config: fewer than ${gateEstimate.MIN_SAMPLES} passed ${lane} runs recorded`})`;
+const expectedLine = `expected about ${expected.seconds}s (${expected.source === 'runs' ? `median of the last ${expected.samples} passed ${lane} runs` : `${config.gate.lanes[lane].usualSecondsSet ? 'the time set for this check in the settings' : 'a first estimate'}, until ${gateEstimate.MIN_SAMPLES} passed ${lane} runs are recorded`})`;
 // startedAt is the real start of the run, so the janitor and the page judge a running gate by it; the machine wait is in queuedAt
 record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now(), ...(queuedAt ? { queuedAt } : {}), ...(machineRecord ? { machine: machineRecord } : {}) });
 for (const line of machineLines) console.log(`${task}: ${line}`);
@@ -777,5 +807,10 @@ if (!envValue('AGENTDESK_GATE_NO_PREFLIGHT')) {
   setInterval(observeOwnTree, 10000).unref();
 }
 const settle = (status) => { if (done) return; done = true; finish(status, stopSignal); };
-child.on('error', (e) => { try { fs.writeSync(logFd, `\ncould not start the gate command: ${e.message}\n`); } catch { /* log closed */ } settle(null); });
+child.on('error', (e) => {
+  const why = `could not start the gate command: ${e.message}`;
+  console.log(`${task}: ${why}`); // the reason in the terminal too, not only in the log
+  try { fs.writeSync(logFd, `\n${why}\n`); } catch { /* log closed */ }
+  settle(null);
+});
 child.on('close', (status) => settle(status));
