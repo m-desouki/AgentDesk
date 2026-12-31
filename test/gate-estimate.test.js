@@ -59,7 +59,7 @@ test('verify.js records every real pass as a run of its lane, says what it expec
   const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', usualSeconds: 77 } } } }, files: { 'gate.js': "process.exit(require('fs').existsSync('fail') ? 1 : 0);\n" } });
   const first = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
   assert.equal(first.status, 0, first.stderr + first.stdout);
-  assert.match(first.stdout, /MAIN: expected about 77s \(usualSeconds from the config/);
+  assert.match(first.stdout, /MAIN: expected about 77s \(the time set for this check in the settings, until 3 passed full runs are recorded\)/);
   for (let i = 0; i < 2; i++) assert.equal(runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0);
   const runs = runsOf(project);
   assert.equal(runs.full.length, 3);
@@ -69,6 +69,20 @@ test('verify.js records every real pass as a run of its lane, says what it expec
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /expected about \d+s \(median of the last 3 passed full runs\)/);
   assert.equal(runsOf(project).full.length, 3, 'a failed run is not a sample');
+});
+
+test('a lane without its own usualSeconds is not said to be set in the settings', () => {
+  for (const lane of [{ command: 'node gate.js' }, { command: 'node gate.js', usualSeconds: 0 }]) {
+    const project = makeProject({ withGit: true, config: { gate: { lanes: { full: lane } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+    const out = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+    assert.equal(out.status, 0, out.stderr + out.stdout);
+    assert.match(out.stdout, /MAIN: expected about 300s \(a first estimate, until 3 passed full runs are recorded\)/);
+  }
+});
+
+test('the monitor calls the usual time of a lane without usualSeconds a first estimate, not the config\'s', () => {
+  const lanes = snapshotOf(makeProject({ config: { gate: { lanes: { full: { command: 'npm run verify' } } } } })).lanes;
+  assert.deepEqual([lanes.full.usualMs, lanes.full.usualSource], [300000, 'default']);
 });
 
 test('a pass served from the gate cache is not a run', () => {

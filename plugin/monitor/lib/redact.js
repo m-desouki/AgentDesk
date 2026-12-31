@@ -26,7 +26,8 @@ const NAMED_VALUE = namedValue(JSON_VALUE);
 const NAMED_VALUE_PROSE = namedValue(JSON_QUOTED_VALUE);
 // A quoted value left readable in prose is read once more for names in it, by the plain form only (its JSON part never matches).
 const NAMED_VALUE_PLAIN = namedValue('(?!)', '(?!)');
-const BEARER = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+const BEARER = /\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})/gi;
+const PLAIN_WORD = /^[A-Za-z][a-z]+$/;
 // The password ends at the last @ before the host (https://bob:p@ss@host): a run to the next / ? # space, quote, < > ( ) [ ] { } , ; | &
 // backslash or backtick (where a URL in JSON, a list, markdown or a command ends: "author":"a@b.com" after it stays), read back to its
 // last @. When that run holds no @, the password itself holds one of those characters (https://u:pa,ss@host): then it runs to the
@@ -134,7 +135,8 @@ const looksSecretIn = (value, jsonSeparator) => (jsonSeparator ? !/\s/.test(valu
 const maskNamedValue = (prose, nested) => (match, name, _word, jsonSeparator, jsonValue, plainSeparator, plainValue) => {
   const separator = jsonSeparator ?? plainSeparator;
   const value = jsonValue ?? plainValue;
-  if (value === MASK || /^(bearer|basic|token|digest)$/i.test(value) || value.endsWith(MASK)) return match;
+  // a value masked already stays as it is, also quoted ("password":"***"): masking twice must change nothing (TASK-692)
+  if (value === MASK || /^(bearer|basic|token|digest)$/i.test(value) || value.endsWith(MASK) || value.replace(/^\\?["']|\\?["']$/g, '') === MASK) return match;
   const isFlag = name.startsWith('-');
   if (!isFlag && !/[=:]/.test(separator)) return match;
   if (prose && !isFlag && !separator.includes('=') && (PROSE_HEADINGS.test(name) || (!/pass|pwd/i.test(name) && !looksSecretIn(value, jsonSeparator)))) { // a password is masked whatever it looks like
@@ -148,7 +150,9 @@ const maskByPattern = (text, prose) => BARE_TOKENS.reduce((out, pattern) => out.
   .replace(URL_PASSWORD, `$1:${MASK}@`)
   .replace(URL_USERINFO, `$1${MASK}@`)
   .replace(AUTH_HEADER, (match, head, value) => (prose && !looksSecret(value) ? match : `${head}${MASK}`)) // prose: "authorization: basic steps" stays
-  .replace(BEARER, `$1 ${MASK}`)
+  // prose: a plain word after it stays ("basic authentication", "Bearer certificate"); anything else is masked: mixed case inside, a
+  // digit, any of ._~+/=- (Basic dXNlcjpwYXNz). The report window's maskTyped reads it by the same rule (TASK-692).
+  .replace(BEARER, (match, scheme, value) => (prose && PLAIN_WORD.test(value) ? match : `${scheme} ${MASK}`))
   .replace(prose ? NAMED_VALUE_PROSE : NAMED_VALUE, maskNamedValue(prose, false));
 // The -p scanner runs last, on text whose other secrets are masked already: a quote it reads as open (mysql -p'S3cret …) can then
 // swallow no name that a pattern above would have found (export TOKEN='abc def'). prose: "the mysql -people page" is not a command.

@@ -13,15 +13,22 @@ const { readStateTextOr } = require('./state-file');
 const GATE_LEDGER = 'gate-ledger.jsonl'; // the name in lib/merge-guarded.js; test/phase0.test.js compares them
 const COMMIT = /^[0-9a-f]{7,64}$/;
 
-// { commit, at } of the newest line that says pass, or null. A line that is broken or half written is passed over.
-const lastPassOf = (stateDir) => {
+// { commit, at, fullGate } of the lines that say pass, newest first, at most `max`. A line that is broken or half written is passed over.
+const passesOf = (stateDir, max) => {
   const lines = readStateTextOr(path.join(stateDir, GATE_LEDGER), '').split('\n');
-  for (let at = lines.length - 1; at >= 0; at--) {
+  const found = [];
+  for (let at = lines.length - 1; at >= 0 && found.length < max; at--) {
     let entry = null;
     try { entry = JSON.parse(lines[at]); } catch { continue; }
-    if (entry && entry.result === 'pass' && COMMIT.test(entry.commit) && !Number.isNaN(Date.parse(entry.at))) return { commit: entry.commit, at: entry.at };
+    if (entry && entry.result === 'pass' && COMMIT.test(entry.commit) && !Number.isNaN(Date.parse(entry.at))) found.push({ commit: entry.commit, at: entry.at, fullGate: entry.fullGate || 'pass' });
   }
-  return null;
+  return found;
+};
+
+// { commit, at } of the newest line that says pass, or null.
+const lastPassOf = (stateDir) => {
+  const [last] = passesOf(stateDir, 1);
+  return last ? { commit: last.commit, at: last.at } : null;
 };
 
 const openIn = (tasks) => tasks.filter((task) => task.id && task.status !== 'Done').length;
@@ -52,4 +59,4 @@ const phase0Line = (config) => {
   return `${said} · ${translate(language, cap === null ? 'phase0.tasksNoCap' : 'phase0.tasks', { n: open, cap })}`;
 };
 
-module.exports = { GATE_LEDGER, lastPassOf, openTaskCount, phase0Of, phase0Line };
+module.exports = { GATE_LEDGER, lastPassOf, passesOf, openTaskCount, phase0Of, phase0Line };

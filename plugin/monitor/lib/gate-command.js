@@ -12,7 +12,7 @@ const KEYWORDS = new Set(['!', '(', '{', 'do', 'then', 'else', 'elif', 'while', 
 const WRAPPERS = { timeout: ['-k', '-s', '--kill-after', '--signal'], gtimeout: ['-k', '-s'], caffeinate: ['-t', '-w'], env: ['-u', '-C', '-S'], nice: ['-n'], nohup: [], npx: ['-p', '--package'], sudo: ['-u'], sh: ['-o'], bash: ['-o'], zsh: ['-o'], dash: ['-o'] };
 const SKIPPABLE = /^-|^\d+(?:\.\d+)?[smhd]?$|^[A-Za-z_]\w*=/; // a flag, a duration or pid, an assignment
 const GATE_SCRIPT = /^verify(?:\.next)?\.js$/;
-const CLI = /^(?:agentdesk|dockstrator)(?:\.js)?$/; // `node <plugin>/cli/agentdesk.js`, or a shell function or old command of that name
+const CLI = /^agentdesk(?:\.js)?$/; // `node <plugin>/cli/agentdesk.js`, or a shell function or command of that name
 
 const base = (word) => path.basename(word || '');
 // Operators split a command only OUTSIDE quotes: `grep -qE "verify.js (TASK-|MAIN)|deploy\.sh"` is one grep, not a pipe
@@ -20,6 +20,10 @@ const base = (word) => path.basename(word || '');
 // word); a backtick ends a word. Comments (`# don't wait`) and heredoc bodies are skipped, so an apostrophe in them opens no quote.
 // A deploy must never be missed: a command left inside an unterminated quote is read a second time quote-blind, and both readings count.
 const OPERATOR = /^(?:&&|\|\||[;|&\n])/;
+// An escaped blank (`a\ b`) is part of its word: it stands in the segment as this character, which no split takes for a blank and which
+// wordsOf turns back into a space
+const BLANK = '\uE000';
+const TAB = '\uE001';
 const HEREDOC = /^<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/;
 const blindSplit = (text) => String(text || '').replace(/["'\\]/g, '').replace(/`/g, ' ').split(/&&|\|\||[;|&\n]/);
 // mark: a space inside quotes becomes QUOTED_SPACE, so that the words of quotedCommands keep a quoted value whole (TASK-642).
@@ -34,15 +38,17 @@ const scanQuotes = (command, { mark = false } = {}) => {
     const ch = text[i];
     if (quote) {
       if (ch === quote) quote = '';
-      else if (ch === '\\' && quote === '"' && i + 1 < text.length) { i += 1; current += text[i]; }
+      // as bash: inside double quotes a backslash escapes only $ ` " \ and a newline; before anything else it stays (C:\Users stays whole)
+      else if (ch === '\\' && quote === '"' && i + 1 < text.length && '$`"\\\n'.includes(text[i + 1])) { i += 1; if (text[i] !== '\n') current += text[i]; }
       else current += mark && /\s/.test(ch) ? QUOTED_SPACE : ch;
       continue;
     }
     if (ch === '"' || ch === "'") { quote = ch; continue; }
-    // outside quotes a backslash keeps the character after it, as a shell does; before a newline both go, so a word goes on
-    if (ch === '\\') { i += 1; if (i < text.length && text[i] !== '\n') current += mark && /\s/.test(text[i]) ? QUOTED_SPACE : text[i]; continue; }
+    // outside quotes a backslash goes and the character after it stays, as a plain character (\; splits nothing, \  stays in its word);
+    // a line continuation joins the two lines where it stands (`ma\<newline>in` is main)
+    if (ch === '\\') { i += 1; if (i < text.length && text[i] !== '\n') current += mark && /\s/.test(text[i]) ? QUOTED_SPACE : text[i] === ' ' ? BLANK : text[i] === '\t' ? TAB : text[i]; continue; }
     if (ch === '#' && (current === '' || /\s$/.test(current))) { while (i + 1 < text.length && text[i + 1] !== '\n') i += 1; continue; }
-    if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+    if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<' && text[i - 1] !== '<') { // <<< is a here-string, no heredoc
       const heredoc = HEREDOC.exec(text.slice(i));
       if (heredoc) { pending.push({ word: heredoc[2] || heredoc[3] || heredoc[4], tabs: heredoc[1] === '-' }); i += heredoc[0].length - 1; continue; }
     }
@@ -136,7 +142,7 @@ const quotedCommands = (command, depth = 0) => splitOutsideQuotes(command, { mar
   return script ? [segment, ...quotedCommands(script, depth + 1)] : [segment];
 });
 const quotedWords = (segment) => segment.split(/\s+/).map((word) => word.split(QUOTED_SPACE).join(' ').replace(/^[({]+/, '')).filter(Boolean);
-const wordsOf = (segment) => segment.split(/\s+/).map((word) => word.replace(/^[({]+/, '')).filter(Boolean);
+const wordsOf = (segment) => segment.split(/\s+/).map((word) => word.replace(/^[({]+/, '').replaceAll(BLANK, ' ').replaceAll(TAB, '\t')).filter(Boolean);
 
 // The words of a simple command from its real program on: assignments, keywords and wrappers (with their options) removed.
 const programWords = (words) => {
@@ -148,7 +154,9 @@ const programWords = (words) => {
     const takesValue = WRAPPERS[base(word)];
     if (!takesValue) return words.slice(at);
     at += 1;
-    while (words[at] !== undefined && SKIPPABLE.test(words[at])) at += takesValue.includes(words[at]) ? 2 : 1;
+    // env takes any NAME=value before its program, whatever the name (`env A\&=b git merge`)
+    const isEnv = base(word) === 'env';
+    while (words[at] !== undefined && (SKIPPABLE.test(words[at]) || (isEnv && /^[^=]+=/.test(words[at])))) at += takesValue.includes(words[at]) ? 2 : 1;
   }
 };
 

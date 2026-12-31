@@ -129,7 +129,8 @@ const createScheduler = (deps) => {
     const isOver = (worker) => worker.credit && worker.active && !running.some((run) => run.task === worker.taskId);
     const workers = (state.workers || []).map((worker) => (isOver(worker) ? { ...worker, active: false } : worker)); // the state is read a moment later
     const credit = { onCredit: running.map((run) => run.task), creditResults: awaitingReview(left, [...workers, ...(state.archivedWorkers || [])]) };
-    return buildSnapshot({ ...state, workers }, { ...credit, now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()), moved: await optional(() => movedSinceGate(state), new Map()) });
+    const { deploy: hasDeploy } = stagesOf({ deploy: deps.deploy, deploys: deployRecords(stateFile('deploy.json')) });
+    return buildSnapshot({ ...state, workers }, { ...credit, hasDeploy, now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()), moved: await optional(() => movedSinceGate(state), new Map()) });
   };
   const compute = async (stamp) => {
     const state = await deps.getState();

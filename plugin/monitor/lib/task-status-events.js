@@ -114,10 +114,11 @@ const busyBacklogPids = (psText, ageSeconds) => String(psText || '').split('\n')
 });
 const isInside = (dir, root) => { const rel = path.relative(root, dir); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 // Is a backlog command writing in this project now? One that runs elsewhere is not; one whose folder cannot be read counts.
-// A `ps` that does not answer counts too: the move waits for the next event.
+// A `ps` that does not answer counts too: the move waits for the next event. Where the system gives no list at all (Windows, listsAges
+// false) nothing is known, and the move is not held back for ever: it goes on.
 const backlogWriting = (repo, platform = require('./platform')) => {
   const text = platform.listWithAge();
-  if (text === null) return true;
+  if (text === null) return platform.listsAges !== false;
   // a process's folder comes back with its links followed: the project's is compared the same way
   let root = repo;
   try { root = fs.realpathSync(repo); } catch { /* compared as written */ }

@@ -116,6 +116,8 @@ test('launch.json: the layout the user wrote is kept: only the entry is put in o
   const cases = [
     ['{"version":"0.0.1","configurations":[{"name":"web","port":3000}]}\n', '{"version":"0.0.1","configurations":[{"name":"web","port":3000},{"name":"monitor","url":"http://127.0.0.1:6400","port":6400}]}\n'],
     ['{\r\n\t"configurations": [\r\n\t\t{ "name": "web", "runtimeArgs": ["a", "b"] }\r\n\t]\r\n}', '{\r\n\t"configurations": [\r\n\t\t{ "name": "web", "runtimeArgs": ["a", "b"] },\r\n\t\t{ "name": "monitor", "url": "http://127.0.0.1:6400", "port": 6400 }\r\n\t]\r\n}'],
+    // a Windows editor's mark (BOM) at the start stays, and so do its \r\n
+    ['\uFEFF{\r\n  "configurations": []\r\n}\r\n', '\uFEFF{\r\n  "configurations": [\r\n    {\r\n      "name": "monitor",\r\n      "url": "http://127.0.0.1:6400",\r\n      "port": 6400\r\n    }\r\n  ]\r\n}\r\n'],
     ['{\n    "configurations": []\n}\n', '{\n    "configurations": [\n        {\n            "name": "monitor",\n            "url": "http://127.0.0.1:6400",\n            "port": 6400\n        }\n    ]\n}\n'],
   ];
   for (const [before, after] of cases) {

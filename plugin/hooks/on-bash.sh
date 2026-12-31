@@ -31,7 +31,10 @@
 #   push            in a monitored project, refuses a publishing command when the push guard is set to block, else warns (nothing when off)
 #   branch, task    in a monitored project, warn
 #   temp, background  say nothing: they only remind and count
-event=$(cat)
+# On Windows (windows.sh: Git Bash) no gate starts yet (stopRefusal in lib/platform/windows.js), so the gate guards (kill, checkout) have
+# nothing to protect: they end here, without node. The other checks run as elsewhere.
+windows=
+if [ -d /proc/registry/HKEY_LOCAL_MACHINE ] && [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh" ]; then . "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh"; windows=1; else event=$(cat); fi
 newline='
 '
 names_kill() { case "$1" in *kill*|*fuser*) return 0 ;; esac; return 1; }
@@ -183,12 +186,13 @@ check() {
 # wants <check>: does the event hold a word the check cares about? Any other call ends at once, silently, with no node
 wants() {
   case "$1" in
-    kill) names_kill "$event" ;;
-    checkout) names_move "$event" ;;
+    kill) [ -z "$windows" ] && names_kill "$event" ;;
+    checkout) [ -z "$windows" ] && names_move "$event" ;;
     branch) names_git "$event" ;;
     task) names_task "$event" ;;
     temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) return 0 ;; esac; return 1 ;;
-    push) case "$event" in *push*|*publish*|*'gh '*|*'gh\t'*|*npm*) return 0 ;; esac; return 1 ;;
+    # also a word that a backslash or a quote splits (pu\sh, pu"s"h: push to the shell); the guard reads them exactly
+    push) case "$event" in *push*|*publish*|*'gh '*|*'gh\t'*|*npm*|*p[\\\"\']*u*s*h*|*pu[\\\"\']*s*h*|*pus[\\\"\']*h*) return 0 ;; esac; return 1 ;;
     *) return 1 ;;
   esac
 }

@@ -49,6 +49,7 @@ const parsePs = (text) => text.split('\n').map((line) => {
 }).filter(Boolean);
 
 const CHROME_DRIVER_MAX_SECONDS = 30 * 60; // a task-less headless Chrome whose driver process is still alive is kept this long
+const OWNED_TEST_MAX_SECONDS = 60 * 60; // a test run whose starter is still alive is kept this long, then asked about
 // Broad on purpose: used only to PROTECT (a gate, its whole tree and its ancestors). A false match protects too much, never too little.
 const GATE_MENTION = /(?:monitor\/|\s)verify(?:\.next)?\.js(?:\s|$)/;
 // A `merge` (cli/agentdesk.js merge, or lib/merge-guarded.js itself): the macOS lane of the remote gate runs under it with no verify.js
@@ -235,7 +236,7 @@ const protectedPids = (procs, { ports = {}, selfPid = process.pid } = {}) => {
   const merges = procs.filter((p) => MERGE_MENTION.test(p.command)).map((p) => p.pid);
   for (const pid of descendantsOf(merges, procs)) add(pid, 'running merge');
   for (const p of procs) {
-    if (/monitor\/server\.js/.test(p.command) || /\bbacklog\b.*\bbrowser\b/.test(p.command) || /(?:agentdesk|dockstrator)(?:\.js)?["']?\s+(?:serve|start)\b/.test(p.command)) add(p.pid, 'monitor / backlog board');
+    if (/monitor\/server\.js/.test(p.command) || /\bbacklog\b.*\bbrowser\b/.test(p.command) || /agentdesk(?:\.js)?["']?\s+(?:serve|start)\b/.test(p.command)) add(p.pid, 'monitor / backlog board');
     if (/(?:hooks\/record-agent|mcp\/server)\.js/.test(p.command)) add(p.pid, 'monitor plugin');
     if (/load-\d{8}\.log|load-logger|monitor\/load/.test(p.command)) add(p.pid, 'load logger');
     if (/monitor\/janitor\.js/.test(p.command)) add(p.pid, 'janitor');
@@ -294,7 +295,7 @@ const decide = (svc, ctx) => {
   // and what looks foreign may be this project's own.
   if (ctx.blind && (verdict.action === 'CLOSE' || verdict.why === NOT_THIS_PROJECT)) return { action: 'UNSURE', why: 'its folder and ports are unknown without lsof' };
   if (verdict.action === 'CLOSE' && ctx.boundWork) return { action: 'KEEP', why: ctx.boundWork };
-  if (verdict.action === 'CLOSE' && svc.ownerIsTerminal) return { action: 'ASK', why: `started from a terminal (${verdict.why})` };
+  if (verdict.action === 'CLOSE' && svc.ownerIsTerminal) return { action: 'ASK', why: `started from a terminal (${verdict.why})`, reason: { kind: 'svcTerminal', inner: verdict.reason || null } };
   return verdict;
 };
 
@@ -316,16 +317,20 @@ const decideUnowned = (svc, ctx) => {
       // the main checkout is where people work: a dev server there is somebody's, never closed on a rule
       if (svc.ownerPid) return { action: 'KEEP', why: 'dev server in the main checkout, its starter is still running' };
       if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
-      return { action: 'ASK', why: 'dev server in the main checkout, its starter is gone' };
+      return { action: 'ASK', why: 'dev server in the main checkout, its starter is gone', reason: { kind: 'svcMainStarterGone' } };
     }
     // gate-only main checkout: a `next dev` there is a leftover whatever its age, gates start their own (those are protected as
     // gate descendants). Only one that started after a running MAIN gate did is spared, since it may be that gate's own server.
-    if (svc.ownerIsTerminal) return { action: 'ASK', why: 'next dev in the main checkout, started from a terminal' };
+    if (svc.ownerIsTerminal) return { action: 'ASK', why: 'next dev in the main checkout, started from a terminal', reason: { kind: 'svcMainTerminal' } };
     if (mainGateAgeSec !== null && svc.etimeSec <= mainGateAgeSec) return { action: 'KEEP', why: 'started during a running MAIN gate' };
-    return { action: 'CLOSE', why: 'next dev in the main checkout, no gate owns it' };
+    return { action: 'CLOSE', why: 'next dev in the main checkout, no gate owns it', reason: { kind: 'svcMainNoGate' } };
   }
-  // a test run is kept while whatever started it is alive; a tree whose gate/agent died (npm and sh still above it) is an orphan
-  if (svc.kind === 'node-test' && svc.ownerPid) return { action: 'KEEP', why: 'has a live parent' };
+  // a test run is kept while whatever started it is alive; a tree whose gate/agent died (npm and sh still above it) is an orphan.
+  // The starter may be a session that outlives the agent that ran the tests (TASK-681): after an hour it is asked about, never closed.
+  if (svc.kind === 'node-test' && svc.ownerPid) {
+    if (svc.etimeSec < OWNED_TEST_MAX_SECONDS) return { action: 'KEEP', why: 'has a live parent' };
+    return { action: 'ASK', why: 'test run up over 1 h, its starter is still running' };
+  }
   if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
   if (svc.task && isGateFor(runningGateTasks, svc.task)) return { action: 'KEEP', why: `gate running for ${svc.task}` };
   if (svc.task && active.some((a) => worksOn(a, svc.task))) return { action: 'KEEP', why: `active agent on ${svc.task}` };
@@ -335,21 +340,21 @@ const decideUnowned = (svc, ctx) => {
     // no task id to tie it to: any running gate may be using it
     if (!svc.task && (runningGateTasks.length || mainGateAgeSec !== null)) return { action: 'KEEP', why: 'no task id, and a gate is running' };
     if (mentionsSim(active) && svc.etimeSec < SIM_MAX_SECONDS) return { action: 'KEEP', why: 'an active agent mentions simulator' };
-    if (mentionsSim(active)) return { action: 'ASK', task: active.find((a) => SIM_WORDS.test(a.note || '')).task, why: 'up >30 min while an agent mentions it' };
+    if (mentionsSim(active)) return { action: 'ASK', task: active.find((a) => SIM_WORDS.test(a.note || '')).task, why: 'up >30 min while an agent mentions it', reason: { kind: 'svcSimMentioned' } };
     const stale = open.find((a) => SIM_WORDS.test(a.note || ''));
-    if (stale) return { action: 'ASK', task: stale.task, why: `agent ${named(stale.id)} (${named(stale.status)}) mentions it` };
+    if (stale) return { action: 'ASK', task: stale.task, why: `agent ${named(stale.id)} (${named(stale.status)}) mentions it`, reason: { kind: 'svcAgentMentions', id: named(stale.id), status: named(stale.status) } };
   }
 
   if (svc.task) {
     const stale = open.find((a) => worksOn(a, svc.task));
-    if (stale) return { action: 'ASK', task: svc.task, why: `agent ${named(stale.id)} is ${named(stale.status)}, not done` };
-    return { action: 'CLOSE', why: `${svc.task} has no active agent or gate` };
+    if (stale) return { action: 'ASK', task: svc.task, why: `agent ${named(stale.id)} is ${named(stale.status)}, not done`, reason: { kind: 'agent', id: named(stale.id), status: named(stale.status) } };
+    return { action: 'CLOSE', why: `${svc.task} has no active agent or gate`, reason: { kind: 'svcTaskNoAgent', task: svc.task } };
   }
   // a browser nobody can attribute to a task, but whose driver script is still running, is probably in use (a review from the repo root)
   if (svc.kind === 'chrome' && svc.ownerPid && svc.etimeSec < CHROME_DRIVER_MAX_SECONDS) return { action: 'KEEP', why: 'its driver process is still running (<30 min)' };
   // no task id to tie it to, but agents are at work: it may be one of theirs (a `next dev` on a fix/… branch). Ask, never close (0.2.1).
-  if (active.length) return { action: 'ASK', why: `no task id, but ${active.length} agent${active.length === 1 ? ' is' : 's are'} working (${active.slice(0, 3).map((a) => named(a.id)).join(', ')}): it may be theirs` };
-  return { action: 'CLOSE', why: 'no task, no gate, no working agent, older than 10 min' };
+  if (active.length) return { action: 'ASK', why: `no task id, but ${active.length} agent${active.length === 1 ? ' is' : 's are'} working (${active.slice(0, 3).map((a) => named(a.id)).join(', ')}): it may be theirs`, reason: { kind: 'svcAgentsWorking', n: active.length, ids: active.slice(0, 3).map((a) => named(a.id)).join(', ') } };
+  return { action: 'CLOSE', why: 'no task, no gate, no working agent, older than 10 min', reason: { kind: 'svcNoOwner' } };
 };
 
 // Build the full plan. `sims` = [{udid, name, etimeSec, cpu}] already parsed from simctl, `gates` = parsed gate processes.
@@ -380,8 +385,22 @@ const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w])/;
 // backlog has that sub-task (taskExists); otherwise it has no task id. Only the whole name: task-620-wake or task-620b say nothing
 // sure about their task (TASK-667).
 const LOWER_TASK_WORKTREE_NAME = /^task-(\d+(?:-\d+)*)$/;
+// task-86.3, task-86-7-win: the task it is most likely for, read only to keep it (TASK-691), never to remove it: the longest start of
+// the name that is a task the backlog has. A wrong guess here can only keep a worktree longer; for removal they have no task id.
+const TASK_WORKTREE_PREFIX = /^task-(\d+(?:[-.]\d+)*)(?=$|[-_.][a-z])/i;
 
 const ENDED_STATUSES = ['done', 'failed', 'stopped'];
+
+const keepingTask = (name, taskExists) => {
+  const start = TASK_WORKTREE_PREFIX.exec(name);
+  if (!start || !taskExists) return '';
+  const parts = start[1].split(/[-.]/);
+  for (let n = parts.length; n > 0; n -= 1) {
+    const id = `TASK-${parts.slice(0, n).join('.')}`;
+    if (taskExists(id)) return id;
+  }
+  return '';
+};
 
 const worktreeTask = (name, taskExists = null) => {
   const lower = LOWER_TASK_WORKTREE_NAME.exec(name);
@@ -451,7 +470,18 @@ const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTas
   if (!task) blockers.push({ kind: 'noTask', why: 'no TASK id in its name' });
   const unfinishedAgent = task && open.find((a) => worksOn(a, task) && !endedJob(a) && !finishedLater(a, agentRows(agents), task));
   if (unfinishedAgent) blockers.push({ kind: 'agent', id: named(unfinishedAgent.id), status: named(unfinishedAgent.status), why: `agent ${named(unfinishedAgent.id)} is ${named(unfinishedAgent.status)}, not done` });
-  if (blockers.length) return { ...verdict(idleSec > WORKTREE_ASK_IDLE_SECONDS ? 'ASK' : 'KEEP', blockers.map((b) => b.why).join('; ')), blockers };
+  if (blockers.length) {
+    const why = blockers.map((b) => b.why).join('; ');
+    if (idleSec <= WORKTREE_ASK_IDLE_SECONDS) return { ...verdict('KEEP', why), blockers };
+    // a worktree of a task that is not Done is its work, however long it waits (TASK-691: TASK-86.7 In Progress, waiting on a tester,
+    // was carded as leftovers after a day): no question while the backlog says the task goes on
+    const ownTask = task || keepingTask(folder, taskStatus && ((id) => taskStatus(id) !== null));
+    const status = taskStatus && ownTask ? taskStatus(ownTask) : null;
+    if (status !== null && status !== undefined && !/^done$/i.test(String(status).trim())) {
+      return { ...verdict('KEEP', `${ownTask} is ${status ? named(status) : 'unreadable'}, not Done; ${why}`), blockers };
+    }
+    return { ...verdict('ASK', why), blockers };
+  }
 
   if (idleSec < WORKTREE_REMOVE_IDLE_SECONDS) return verdict('KEEP', 'merged and clean, active in the last 2h');
   if (boundWork) return verdict('KEEP', boundWork);

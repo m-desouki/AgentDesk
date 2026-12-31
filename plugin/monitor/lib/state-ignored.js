@@ -8,6 +8,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
+const { programPath } = require('./program-path');
 
 const OWN_FOLDER = '.monitor';
 const IGNORE_LINE = `${OWN_FOLDER}/`;
@@ -20,7 +21,7 @@ const stateNotIgnored = ({ repo, stateDir }) => {
   const inside = path.relative(path.resolve(repo), path.resolve(stateDir));
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return '';
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !REPO_VARIABLES.includes(name)));
-  const asked = spawnSync('git', ['check-ignore', '-q', '--', inside], { cwd: repo, env, stdio: 'ignore', timeout: 10000, windowsHide: true });
+  const asked = spawnSync(programPath('git'), ['check-ignore', '-q', '--', inside], { cwd: repo, env, windowsHide: true, stdio: 'ignore', timeout: 10000 });
   if (asked.status !== 1) return ''; // 0: ignored; 128 or no git: cannot tell
   const top = inside.split(path.sep)[0];
   return `warning: git does not ignore the state folder ${inside}: a commit could take its files with it, among them the remote gate's key and allowed_signers (${path.join(inside, 'remote-gate')}). Add ${top}/ to .gitignore`;

@@ -183,6 +183,8 @@ for (const [what, [outcome, words, act]] of Object.entries(stops)) {
 
 const taskFile = (n) => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: Fix ${n}\nstatus: To Do\nlabels: []\n---\n`];
 const lines = "[...document.querySelectorAll('#alerts .al')].map((line) => line.textContent)";
+// what asks the owner (a refused key, a lost yes) is a line of the «Needs you» box (TASK-685): its whole text is the first paragraph of its details
+const asks = "[...document.querySelectorAll('#decisions .ny-it .ny-ad > p:first-child')].map((p) => p.textContent)";
 
 test('in the browser: × is a button of its own, and what it hid stays hidden after a reload', { skip: SKIP, timeout: 120000 }, async (t) => {
   const page = await openPage(t, {}, { files: Object.fromEntries([12, 13, 14, 15].map(taskFile)) });
@@ -199,25 +201,27 @@ test('in the browser: × is a button of its own, and what it hid stays hidden af
   for (const [name, text] of [12, 13, 14, 15].map(taskFile)) fs.writeFileSync(path.join(project.root, name), `${text}\n`);
   await load();
   // the server may have read the record while it was still being written: the page is waited for until it says all of it
-  await eventually(`/TASK-13[\\s\\S]*TASK-14[\\s\\S]*waits for review/.test(${lines}.join(' '))`, 'the two alerts');
+  await eventually(`/waits for review/.test(${lines}.join(' ')) && /TASK-13[\\s\\S]*TASK-14/.test(${asks}.join(' '))`, 'the two alerts');
   await eventually(`/did not start: a folder/.test(${lines}.join(' '))`, 'the run that never began');
-  assert.equal((await run(lines)).length, 3);
-  const [never, key, cap] = await run(lines);
-  assert.match(never, /TASK-15 · The work did not start: a folder for the task could not be made/);
-  assert.match(key, /Console refused the key.*TASK-13.*TASK-14/s);
-  assert.match(cap, /TASK-12 · Stopped at its cost cap; its unfinished work waits for review/);
-  assert.deepEqual(await run("[...document.querySelectorAll('#alerts .al')].map((line) => [line.classList.contains('bad'), line.classList.contains('warn'), line.lastElementChild.matches('button.al-x[aria-label]')])"), [[true, false, true], [true, false, true], [false, true, true]]);
-  await run("store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['hidden-in-another-tab']))");
-  await run("document.querySelector('#alerts .al.warn .al-x').click()");
-  assert.equal(await run("storedHiddenAlerts().includes('hidden-in-another-tab') && storedHiddenAlerts().length === 2"), true, 'the other tab\'s × is not erased');
   assert.equal((await run(lines)).length, 2);
+  const [never, cap] = await run(lines);
+  assert.match(never, /TASK-15 · The work did not start: a folder for the task could not be made/);
+  assert.match(cap, /TASK-12 · Stopped at its cost cap; its unfinished work waits for review/);
+  const [key] = await run(asks);
+  assert.match(key, /Console refused the key.*TASK-13.*TASK-14/s, 'the refused key asks the owner: the box has it');
+  assert.deepEqual(await run("[...document.querySelectorAll('#alerts .al')].map((line) => [line.classList.contains('bad'), line.classList.contains('info'), line.lastElementChild.matches('button.al-x[aria-label]')])"), [[true, false, true], [false, true, true]], 'the stop at the cap asks nothing: info');
+  await run("store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['hidden-in-another-tab']))");
+  await run("document.querySelector('#alerts .al.info .al-x').click()");
+  assert.equal(await run("storedHiddenAlerts().includes('hidden-in-another-tab') && storedHiddenAlerts().length === 2"), true, 'the other tab\'s × is not erased');
+  assert.equal((await run(lines)).length, 1);
   await load();
-  await waitFor(async () => (await run(lines)).length === 2, { what: 'two alerts after the reload', timeoutMs: WAIT_MS });
-  assert.match((await run(lines)).join(' '), /did not start: a folder[\s\S]*Console refused the key/);
+  await waitFor(async () => (await run(lines)).length === 1 && (await run(asks)).length === 1, { what: 'one alert and the key after the reload', timeoutMs: WAIT_MS });
+  assert.match((await run(lines)).join(' '), /did not start: a folder/);
   await run("document.querySelector('#alerts .al-x').click()");
-  await run("document.querySelector('#alerts .al-x').click()");
+  await run("document.querySelector('#decisions .ny-it [data-hide-alert]').click()");
   await load();
-  assert.deepEqual(await run(lines), []);
+  await waitFor(async () => !!(await run("typeof lastState !== 'undefined' && !!lastState")), { what: 'the page again', timeoutMs: WAIT_MS });
+  assert.deepEqual([await run(lines), await run(asks)], [[], []]);
 });
 
 test('a yes on Console credit that a stop took: one amber line that × hides for good', () => {
@@ -237,14 +241,14 @@ test('in the browser: the lost yes is said in both languages, another tab follow
     createKeyOwner({ root: project.root, name: '', env }).takeTyped(KEY);
     spend.changeCredit(project.root, { enabled: true, yesAt: at }, env);
     await load();
-    await eventually(`${lines}.some((line) => line.includes(${forScript(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
+    await eventually(`${asks}.some((line) => line.includes(${forScript(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
       // what the page knew, to tell a read that never answered from an alert that was not drawn
-      throw new Error(`${error.message} (${language}); credit: ${await run('JSON.stringify(credit)')}; alerts: ${await run(`JSON.stringify(${lines})`)}`);
+      throw new Error(`${error.message} (${language}); credit: ${await run('JSON.stringify(credit)')}; alerts: ${await run(`JSON.stringify(${asks})`)}`);
     });
-    assert.equal(await run("document.querySelectorAll('#alerts .al.warn button.al-x').length"), 1);
+    assert.equal(await run("document.querySelectorAll('#decisions .ny-it [data-hide-alert]').length"), 1, 'a line of the «Needs you» box, with its «Hide»');
     // the × of another tab: it writes the store, and this tab hears of it
     await run(`(() => { store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['creditLost:${at}'])); dispatchEvent(new StorageEvent('storage', { key: HIDDEN_ALERTS_KEY })); })()`);
-    assert.deepEqual(await run(lines), []);
+    assert.deepEqual(await run(asks), []);
     assert.deepEqual(await run("[{ outcome: 'owner' }, { outcome: 'owner', endedBy: 'bad-key' }, { outcome: 'cap' }].map((one) => runWords({ phase: 'ended', basis: 'reported', spentUsd: 1, ...one })[0])"), ['', 'warn', 'warn']);
   }
 });

@@ -1,4 +1,4 @@
-// The automatic intervention when the machine load is in danger (lib/load-level.js: above 3 x the core count for a minute). It acts on
+// The automatic intervention when the machine load is in danger (lib/load-level.js: above 3 x the core count for 20 s). It acts on
 // THIS project's test runs only, by itself, with no card and no waiting for anyone:
 //   step 1, on entering danger: new agent launches are refused (hooks/record-agent.js), new gates and new `npm test` runs wait
 //           (verify.js, scripts/test.js), all three by reading <stateDir>/load-guard.json; and this project's running test trees get
@@ -318,7 +318,7 @@ const systemDeps = ({ stateDir, root, worktreesDir, language = 'en', translate =
   const selfPids = new Set([process.pid, process.ppid]);
   const cwds = new Map(); // pid -> folder, for one danger at a time: lsof is slow, and an ancestor's folder does not change
   const worktrees = () => worktreesDir || rules.WORKTREES_DIR;
-  const inWorktrees = (cwd) => Boolean(cwd) && [worktrees()].filter(Boolean).some((dir) => cwd === dir || cwd.startsWith(`${dir}/`));
+  const inWorktrees = (cwd) => Boolean(cwd) && [worktrees()].filter(Boolean).some((dir) => cwd === dir || cwd.startsWith(`${dir}${path.sep}`));
   return {
     list: () => testRuns.list(stateDir),
     starts: (pids) => new Map([...platform.inspectPids(pids)].map(([pid, info]) => [pid, info.start])),

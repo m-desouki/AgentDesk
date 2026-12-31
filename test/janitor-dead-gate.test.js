@@ -38,7 +38,7 @@ test('a leader with another start time: the group is not the gate\'s', () => {
   assert.equal(members({ starts: new Map() }).members.length, 0, 'start not known');
 });
 
-test('with the leader gone, one member inside the gate\'s checkout proves the group', () => {
+test('with the leader gone, one member inside the gate\'s checkout proves the group', { skip: process.platform === 'win32' && 'asks the closing janitor, which is off on Windows' }, () => {
   const procs = tree.slice(1);
   assert.deepEqual(members({ procs, starts: new Map() }), { members: [], left: 2 });
   assert.equal(members({ procs, starts: new Map(), cwds: { 500003: '/work/wt-other' } }).members.length, 0);

@@ -47,6 +47,9 @@ const processListRefusedAsync = () => new Promise((resolve) => {
   } catch (e) { answer(e.code === 'EPERM' || e.code === 'EACCES'); }
 });
 
+// Why nothing may be stopped on this system, '' where stopping works. Asked before a signal is sent.
+const stopRefusal = () => '';
+
 // ---- One process, or a few ----
 
 // ---- Start times ----
@@ -192,6 +195,7 @@ const oneProcess = (pid, timeout = 15000) => printed('ps', oneArgs(pid), timeout
 const oneProcessAsync = (pid) => psAnswer(oneArgs(pid));
 // The same lines for the page, cut at the width ps chooses. done(error, text), also when `ps` cannot be started: a refused one makes
 // execFile throw at once (a sandbox: EPERM), and the server's state build waits for this answer.
+const LOOK_EVERY_MS = 5000; // how often the server takes this look
 const allProcessesAsync = (done) => {
   try { return execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * MB, windowsHide: true }, done); } catch (e) { done(e); return null; }
 };
@@ -254,7 +258,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, processListRefusedAsync, stableEnv, startOf, sameStart, startMs, START_FORMAT, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
+  toolProblem, processListRefused, processListRefusedAsync, stableEnv, startOf, sameStart, startMs, START_FORMAT, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, stopRefusal, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, processGroups, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };

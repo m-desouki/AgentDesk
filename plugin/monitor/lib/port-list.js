@@ -60,6 +60,9 @@ const readList = (file) => {
 
 // A list that is missing or not used holds nothing: the other checks of `init` stand.
 const listedPorts = (root, env = process.env) => othersIn(readList(portsFile(env)).list, root);
+// The ports listed for this very project: before `start` claims its port, the one `init` or the last start used.
+const listedPortsOf = (root, env = process.env) => entriesOf(readList(portsFile(env)).list)
+  .filter(([, dir]) => realFolder(dir) === realFolder(root)).map(([port]) => Number(port));
 
 // Puts `port` in the list for `root`, in place of any other port of that project. A port another project holds is left to it: { holder },
 // and `write` (init) is not run; else `write` runs under the list's lock, so two setups at once cannot take one port.
@@ -93,4 +96,4 @@ const claimPort = (port, root, { write, env = process.env } = {}) => {
   return { holder, distrust, failed: '' };
 };
 
-module.exports = { portsFile, listedPorts, claimPort };
+module.exports = { portsFile, listedPorts, listedPortsOf, claimPort };

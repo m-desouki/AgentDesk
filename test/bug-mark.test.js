@@ -1,5 +1,6 @@
-// A task labelled `bug` is told from an ordinary one at a glance: the bug stands where the row's sign stood, or before the number where
-// the sign asks for the owner's answer. Only the label makes a bug, never the title.
+// A task labelled `bug` is told from an ordinary one at a glance: on a live row the bug stands where the row's sign stood, or before the
+// number where the sign asks for the owner's answer; in Remaining it always goes before the number and the tile keeps the state (TASK-698).
+// Only the label makes a bug, never the title.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { SKIP, openPage } = require('./support/browser-page');
@@ -98,16 +99,17 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual([plain.kind, plain.drawn, plain.label.startsWith('TASK-2 · x · ')], ['ox-st fail', 'sign', true]);
   });
 
-  test(`Remaining: the bug is the tile's sign, and goes before the number where the card waits for the owner (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+  test(`Remaining: the tile keeps the state's sign, and the bug goes before the number in every group (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const { run } = await open(t, language);
     await run(`var listed = (n, group, change) => ({ id: 'TASK-' + n, title: 'Work ' + n, status: 'To Do', group, reason: 'notStarted', cards: { decision: 1 }, ...change })`);
     const tiles = (rows) => run(`rows = ${rows}; [...rows].map((one) => { const el = drawnBox(remRow(one)), tile = el.querySelector('.rem-ic'); return { drawn: tile.querySelector('.bug-body') ? 'bug' : 'sign', said: tile.getAttribute('aria-label'), before: [...el.querySelectorAll('.rem-1 > .bug-pre + .num')].length, words: el.querySelector('.rem-2').textContent }; })`);
-    const [bug, plain, owner, deferred] = await tiles("[listed(1, 'notStarted'), listed(2, 'notStarted'), listed(1, 'owner'), listed(3, 'deferred', { reason: 'deferred' })]");
-    assert.deepEqual([bug.drawn, bug.said, bug.before], ['bug', say('bug.word'), 0]);
+    const [bug, plain, owner, deferred, waiting] = await tiles("[listed(1, 'notStarted'), listed(2, 'notStarted'), listed(1, 'owner'), listed(3, 'deferred', { reason: 'deferred' }), listed(1, 'waiting', { status: 'In Progress', reason: 'idle', waitingOn: 'TASK-2' })]");
+    assert.deepEqual([bug.drawn, bug.said, bug.before], ['sign', null, 1]);
     assert.ok(bug.words.includes(say('remaining.reason').notStarted), 'the state is in words on the row');
     assert.deepEqual([plain.drawn, plain.said, plain.before], ['sign', null, 0]);
     assert.deepEqual([owner.drawn, owner.before], ['sign', 1]);
-    assert.equal(deferred.drawn, 'bug');
+    assert.deepEqual([deferred.drawn, deferred.before], ['sign', 1]);
+    assert.deepEqual([waiting.drawn, waiting.before, waiting.words], ['sign', 1, say('pipe.waitingOn', { id: 'TASK-2' })], 'the hourglass stays on a bug that waits');
   });
 
   test(`task rows and All tasks show the bug before the title and the number, and Remaining's sits on the number's line (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {

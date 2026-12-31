@@ -10,7 +10,7 @@
       "source": "./plugin",
       "displayName": "AgentDesk",
       "description": "Coordinator monitor for Claude Code: one person, many agents, one local page. You answer cards; test gates run before merge. Records subagents, shows deploys. After /agentdesk:start Claude starts ready tasks by itself; you can pause that. Also stops leftover processes and removes merged worktrees. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 22+.",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "author": {
         "name": "Mohamed Desouki"
       },

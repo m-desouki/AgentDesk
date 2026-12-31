@@ -20,6 +20,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { isLinkedTo } = require('./credit-folder');
+const { programPath } = require('./program-path');
 
 const TIMEOUT_MS = 10 * 1000;
 const MAX_FILES = 300; // on one command line
@@ -30,8 +31,8 @@ const REBASED = /^rebase \(finish\): \S+ onto ([0-9a-f]{40,64})$/;
 
 const git = (cwd, args) => new Promise((resolve) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-  execFile('git', ['--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
-    { cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' }, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+  execFile(programPath('git'), ['--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
+    { cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' }, windowsHide: true, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 },
     (e, out) => resolve({ code: e ? (Number.isInteger(e.code) ? e.code : -1) : 0, out: String(out || '') }));
 });
 

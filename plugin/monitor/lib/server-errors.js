@@ -1,4 +1,5 @@
-// The error lines of the server's own log (<state>/logs/server.log), for the diagnostics of a problem report.
+// The error lines of the server's own log (<state>/logs/server.log), for the diagnostics of a problem report and, the labelled ones,
+// for the page's report alert (lib/problem-report.js readOwnProblems, TASK-692).
 //   stampErrors   puts the time in front of every line the server process writes with console.error, warn or log, also the ones its
 //                 libraries write; a later line of the same text (a stack) also gets "| ", which marks it as no error of its own;
 //   parseLine     reads one such line back as { at, source, event, message }: source is a label from the fixed list below, never
@@ -23,7 +24,7 @@ const LABELS = [
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
     'could not remove the ended waits',
     'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler: the read was not logged', 'scheduler refresh failed', 'ready tasks were not recorded',
-    'janitor run failed', 'janitor card failed',
+    'janitor run failed', 'janitor card failed', 'report send failed',
     'load guard: feed line not written', 'load guard failed', 'load cards: sweep failed',
     'auto gate failed',
     'work watch: the facts could not be read', 'work watch: the open clicks could not be read', 'work events failed', 'work holds failed', 'work events not written', 'work pass failed',
@@ -42,7 +43,9 @@ const LABELS = [
 ];
 // "merge: ", "usage: " and "agentdesk guard: " are what the commands in lib/merge-guarded.js and lib/guard-install.js print in a
 // terminal; the server never runs them.
-const NOT_ERRORS = [/^\| /, /^merge: /, /^remote[- ]gate(?: check)?: /, /^usage: /, /^agentdesk guard: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^monitor server stopped by \S+ \(pid /, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
+const NOT_ERRORS = [/^\| /, /^merge: /, /^remote[- ]gate(?: check)?: /, /^usage: /, /^agentdesk guard: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^monitor server stopped by \S+ \(pid /, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/,
+  // (TASK-692) what the server did, not what failed: these raised the report alert as unknown errors
+  /^load guard: (?:started \S+ again\b|\S+ not started again: its folder )/, /^credit host: a restart of the monitor was announced/, /^removed \d+ old folders of credit runs/, /^asked to stop, with this project's token$/];
 
 const labelOf = (text) => {
   for (const [start, label] of LABELS) {

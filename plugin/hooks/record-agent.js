@@ -38,9 +38,10 @@ const { noteFolder } = require('../monitor/lib/session-binding');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
-const { waitForLocksUntil } = require('../monitor/lib/file-lock');
+const { waitForLocksUntil, BUSY_WAIT_MS } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
+const { clearOn } = require('../monitor/lib/permission-wait');
 const { noteHandedOut } = require('../monitor/lib/role-line');
 const { placesLine } = require('../monitor/lib/places-line');
 const { resultMarkOf } = require('../monitor/lib/result-delivery');
@@ -64,6 +65,7 @@ const { restoreArchived } = require('../monitor/lib/archived-row');
 const { expectedTagOf, isExpectedMs } = require('../monitor/lib/expected-time');
 const { noteFailure, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { moveOnLaunch, retryPending } = require('../monitor/lib/task-status-events');
+const { carriedOf } = require('../monitor/lib/run-legs');
 const {
   firstLine,
   clip,
@@ -281,7 +283,7 @@ const placeOf = (agents, { task, alsoTasks, parent }) => {
   return { task: task || under, ...(alsoTasks.length ? { alsoTasks } : {}), ...(parent ? { parentAgentId: parent } : {}), ...(under ? { sideOf: under } : {}) };
 };
 
-const readAgents = (config) => { try { return readStateJson(agentsFile(config)); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
+const readAgents = (config) => { try { return readStateJson(agentsFile(config), { waitMs: BUSY_WAIT_MS }); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
 
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
@@ -323,7 +325,8 @@ const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
     if (isOther(agents[id])) { startOther(agents, agents[id], given, agentId, now); return; }
     const { beforeResume: _before, ...past } = agents[id];
     const { endedAt: _endedAt, endedBy: _endedBy, endReason: _endReason, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, returned: _returned, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = past;
-    agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1, ...(isAnswer ? {} : { beforeResume: past }) };
+    // startedAt is the clock the page shows; the run that ended stays on the row for the usual times (lib/run-legs.js)
+    agents[id] = { ...kept, ...carriedOf(past), status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1, ...(isAnswer ? {} : { beforeResume: past }) };
   });
   return known;
 };
@@ -828,8 +831,11 @@ const writeFailure = (config, eventName, error) => {
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`);
-  } catch { /* nowhere left to report; the session must go on */ }
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`, { waitMs: BUSY_WAIT_MS });
+  } catch (e) {
+    // on Windows a log held open by another program is common enough to say so; elsewhere, as before, nowhere left to report
+    if (process.platform === 'win32') console.error(`AgentDesk: ${eventName} was not recorded${subject}, and its log cannot be written (${e.code || 'no code'})`);
+  }
 };
 
 // 7 of the 10 s that hooks.json gives, counted from the start of this process: the rest is for the shell before it and for the log.
@@ -846,6 +852,8 @@ const main = async () => {
     eventName = /^[A-Za-z]{1,40}$/.test(event.hook_event_name || '') ? String(event.hook_event_name) : 'unknown event';
     if (/^[\w-]{1,80}$/.test(event.agent_id || '')) subject = ` [agent ${event.agent_id}]`;
     const seen = process.argv[2] === 'seen';
+    // whatever else fails: the wait this event ends is taken off the page (its own failure costs nothing more)
+    if (!seen) { try { clearOn(event); } catch { /* the page drops it in time */ } }
     const handler = seen ? recordSeen : HANDLERS[eventName];
     if (!handler || (seen && !event.agent_id)) return;
     const left = eventName === 'SessionStart' && !event.agent_id ? leftBinding(event) : '';

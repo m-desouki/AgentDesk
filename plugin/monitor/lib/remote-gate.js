@@ -12,7 +12,8 @@
 //   5. one gate in gate.remote.recheckOneIn (default 10) also runs the full gate here; a different result stops trusting the runner
 //      (remote-gate-distrust.json in the state folder, removed by hand) and the local result counts
 // Shards (TASK-651): the runner runs the suite in parts side by side (record v2, `shards`). Then also: every part is there once, in
-// order; the counts are the parts' counts added up; a pass is a pass of every part; and the parts' files together are the commit's
+// order; the counts are the parts' counts added up; a pass is a pass of every part, each with at least one test per file it ran (node
+// counts a file of top-level test() calls as one test at least; one of describe() blocks only can count 0); and the parts' files together are the commit's
 // own test files (test/*.test.js of the tree built here), each in one part. A record of one part that names no files (a project whose
 // npm test cannot be cut) is checked as a whole run. A v1 record (a runner not yet updated) has no parts.
 // A dropped connection (TASK-666): ssh ends with 255 and neither a record nor a runner's error came back. What ssh said and how many
@@ -95,6 +96,10 @@ const shardProblems = ({ record, suiteFiles }) => {
   }
   if (shards.length === 1 && shards[0].files === null) return problems; // one whole run that names no files
   if (!shards.every((shard) => Array.isArray(shard.files) && shard.files.every((file) => typeof file === 'string'))) return [...problems, 'a shard does not list the files it ran'];
+  // `node --test` counts each file it ran as one test at least when its tests are test() at the top level, as in this suite (a file of
+  // describe() blocks only, empty or skipped, counts 0 on node 26): a passed shard with fewer tests than files lost some of them
+  const short = shards.filter((shard) => shard.result === 'pass' && shard.counts.tests < shard.files.length);
+  if (short.length) problems.push(`fewer tests than files in shard${short.length > 1 ? 's' : ''} ${short.map((shard) => `${shard.shard} (${shard.counts.tests} tests, ${shard.files.length} files)`).join(', ')}`);
   const ran = shards.flatMap((shard) => shard.files);
   const twice = [...new Set(ran.filter((file, at) => ran.indexOf(file) !== at))];
   if (twice.length) problems.push(`files in more than one shard: ${twice.slice(0, 5).join(', ')}`);
@@ -182,14 +187,14 @@ const sshTransport = ({ settings, commit, nonce, bundle }) => runProcess('ssh', 
 // monitor's (TASK-599). As a local lane (TASK-644, audit A4-6): the gate's time limit (gate.timeoutSeconds, 0 = none; a lane that runs
 // over it fails), a process group of its own that a stop or the limit ends whole, and node_modules linked from the main checkout when
 // the project declares dependencies (lib/gate-preflight.js). print: for tests.
-const runMacLane = async ({ dir, command, timeoutSeconds = 0, mainRepo = '', print = console.log }) => {
+const runMacLane = async ({ dir, command, timeoutSeconds = 0, mainRepo = '', print = console.log, stdout = 'inherit' }) => {
   if (mainRepo) {
     const modules = require('./gate-preflight').ensureNodeModules({ target: dir, mainRepo, merge: true });
     if (modules.line) print(`remote gate: macOS lane: ${modules.line}`);
     if (!modules.ok) return 'none';
   }
   const env = { ...require('./env-names').withoutProjectPointers(cleanEnv()), AGENTDESK_TEST_TIMEOUT_S: '0' }; // the lane has this limit instead
-  const { status, signal, error, timedOut } = await runProcess('/bin/sh', ['-c', command], { cwd: dir, env, stdio: ['ignore', 'inherit', 'inherit'], timeoutMs: timeoutSeconds > 0 ? timeoutSeconds * 1000 : 0, group: true });
+  const { status, signal, error, timedOut } = await runProcess('/bin/sh', ['-c', command], { cwd: dir, env, stdio: ['ignore', stdout, 'inherit'], timeoutMs: timeoutSeconds > 0 ? timeoutSeconds * 1000 : 0, group: true });
   if (timedOut) { print(`remote gate: macOS lane stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds)`); return 'fail'; }
   if (error || signal) return 'none';
   return status === 0 ? 'pass' : 'fail';
@@ -440,6 +445,29 @@ const runRemoteGateHeld = async ({ config, task, dir, commit, batch = [] }, deps
   return { result, record: fields };
 };
 
+// `gate MAIN` with gate.remote.enabled (verify.js): the commit at HEAD of `target`, in a temporary worktree, goes through the same
+// remote gate as a merge (signed record, nonce, macLane, recheck, distrust). Uncommitted files of `target` are not tested. No answer
+// from the runner is no result: nothing runs here in its place. quiet: stdout is for GATE- lines only (--events-only).
+// -> 'pass' | 'fail' | 'none'
+const runRemoteMain = async ({ config, target, quiet = false, print = console.log }, deps = {}) => {
+  const mergeStop = require('./merge-stop');
+  const { tempWorktree, runFullGate } = require('./merge-guarded');
+  const commit = git(target, ['rev-parse', '--verify', 'HEAD']);
+  if (git(target, ['status', '--porcelain', '--untracked-files=all'])) print('MAIN: uncommitted or untracked files are not sent to the runner: the commit at HEAD is tested');
+  const passed = quiet ? {
+    runLocalGate: (run) => runFullGate({ ...run, stdio: ['inherit', 2, 2] }),
+    runMacLane: (lane) => runMacLane({ ...lane, stdout: 2 }),
+  } : {};
+  return mergeStop.guard(async () => {
+    const temp = tempWorktree(target, 'the MAIN gate is tested here', (dir, reason) => git(target, ['worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit]));
+    try {
+      temp.make();
+      const outcome = await runRemoteGate({ config, task: 'MAIN', dir: temp.dir, commit }, { print, ...passed, ...deps });
+      return outcome.result;
+    } finally { temp.done(); }
+  });
+};
+
 // `agentdesk remote-gate info` / `agentdesk remote-gate check [<commit>]`: asks the runner without merging or recording anything,
 // also while gate.remote.enabled is false. check: the commit (default HEAD of the main checkout) in a temporary worktree.
 const main = async () => {
@@ -487,5 +515,5 @@ const checkCommit = ({ config, commit, parent, ask = askRunner }) => {
   });
 };
 
-module.exports = { NAMESPACE, DISTRUST, MAX_LOG, RemoteGateError, parseReply, readLog, sshOptions, hostKeyAdvice, verifySignature, recordProblems, shardProblems, commitTestFiles, askRunner, checkCommit, runRemoteGate, runMacLane, sshTransport };
+module.exports = { NAMESPACE, DISTRUST, MAX_LOG, RemoteGateError, parseReply, readLog, sshOptions, hostKeyAdvice, verifySignature, recordProblems, shardProblems, commitTestFiles, askRunner, checkCommit, runRemoteGate, runRemoteMain, runMacLane, sshTransport };
 if (require.main === module) main();

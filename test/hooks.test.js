@@ -170,6 +170,27 @@ test('R1b: a resumed agent starts with no stale lastActivity or inTool from its 
   assert.ok(!('lastActivity' in row) && !('inTool' in row));
 });
 
+test('TASK-680: a resume keeps the first start, the guess and each leg; the clock still starts again', () => {
+  const project = makeProject();
+  fire(project, launch('tool-a', 'TASK-12 build the thing [~30m]'));
+  fire(project, start('agent-aaaaaa1'));
+  fire(project, stop('agent-aaaaaa1'));
+  const first = Object.values(agentsOf(project))[0];
+  fire(project, sendMessage('agent-aaaaaa1', resumed('agent-aaaaaa1')));
+  fire(project, start('agent-aaaaaa1')); // the second signal of the same resume adds no leg
+  let row = Object.values(agentsOf(project))[0];
+  assert.ok(row.startedAt >= first.endedAt, 'the clock starts at the resume');
+  assert.equal('expectedMs' in row, false, 'the page shows no guess on a resumed run');
+  assert.deepEqual([row.firstStartedAt, row.guessMs], [first.startedAt, 30 * 60000]);
+  assert.deepEqual(row.legs, [{ startedAt: first.startedAt, ms: Date.parse(first.endedAt) - Date.parse(first.startedAt), status: 'done', resume: false }]);
+  const resumedAt = row.startedAt;
+  fire(project, stop('agent-aaaaaa1'));
+  fire(project, sendMessage('agent-aaaaaa1', resumed('agent-aaaaaa1')));
+  row = Object.values(agentsOf(project))[0];
+  assert.deepEqual([row.firstStartedAt, row.guessMs, row.resumes], [first.startedAt, 30 * 60000, 2]);
+  assert.deepEqual(row.legs.map((leg) => [leg.startedAt, leg.status, leg.resume]), [[first.startedAt, 'done', false], [resumedAt, 'done', true]]);
+});
+
 test('a resumed agent does not keep the progress and the step of its last run', () => {
   const project = makeProject();
   const first = finishedAgent(project);

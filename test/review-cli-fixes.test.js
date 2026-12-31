@@ -126,7 +126,7 @@ test('init --port 0 and --port "" say that the port is out of range', () => {
   }
 });
 
-test('stop waits for the janitor to end before it removes its record', async () => {
+test('stop waits for the janitor to end before it removes its record', { skip: process.platform === 'win32' && 'AgentDesk does not stop processes on Windows yet' }, async () => {
   const project = makeProject({ config: { port: freshPort() }, files: { 'janitor.js': "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1200)); setInterval(() => {}, 1000); console.log('up');\n" } });
   const fake = spawn(process.execPath, ['janitor.js'], { cwd: project.root, stdio: ['ignore', 'pipe', 'ignore'] });
   const ended = new Promise((resolve) => fake.on('exit', resolve));
@@ -185,7 +185,7 @@ test('names every object has: the MCP server answers in words, agent.js refuses 
   }
 });
 
-test('unbind says that it unbound also when the folder has a broken config', () => {
+test('unbind says that it unbound also when the folder has a broken config', { skip: process.platform === 'win32' && '`bind` is off on Windows' }, () => {
   const bound = makeProject();
   const folder = makeProject();
   const env = { CLAUDE_CODE_SESSION_ID: 's-unbind-1', AGENTDESK_HOME: tmpDir() };

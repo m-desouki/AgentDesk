@@ -242,7 +242,7 @@ const TOOLS = [
     name: 'monitor_decision_create',
     title: 'Ask the owner to decide',
     annotations: ADDS,
-    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection (not a postponement) stops the matter until the owner accepts a card for the task afterwards: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`).',
+    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection (not a postponement) stops the matter until the owner accepts a card for the task afterwards: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`). To correct or change a card already open, use monitor_card_details, not a second card.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -258,9 +258,9 @@ const TOOLS = [
   },
   {
     name: 'monitor_card_details',
-    title: 'Write a card explanation',
+    title: 'Correct or explain a card',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title. Another `task` or other `options` on an open decision are refused, as a new card would be, while a task it asks about depends or waits on one an agent is working on, unless the card or this call says `startsNothing`.',
+    description: 'Corrects an open decision card in place (summary, options, combinable, recommendation, pictures): the card keeps its id and notes, and a click from a page still showing the old summary, options or pictures is refused (a change of the recommendation alone is not; a click already recorded stays). Use it, not a new card, when the card is wrong or the owner asks to change it. Send `summary` on every call; with new `options` send `combinable` and `recommend` again, as they are kept only when `options` is left out. Also writes the explanation shown when the owner opens a task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title. Another `task` or other `options` on an open decision are refused, as a new card would be, while a task it asks about depends or waits on one an agent is working on, unless the card or this call says `startsNothing`.',
     inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'Decisions only: true when no option of the card starts work on a task it names; left out, the card keeps what it said' } }, required: ['id', 'summary'] },
     run: (input) => runScript('card.js', ['details', JSON.stringify(input)]),
   },

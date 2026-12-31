@@ -42,7 +42,7 @@ test('a background job that ended as stopped does not hold a worktree; a real ag
   assert.equal(verdict({}, { [agent.id]: agent, [planner.id]: planner }).action, 'ASK');
 });
 
-test('an ignored file is lost only when the main checkout has no copy with the same bytes at the same path', () => {
+test('an ignored file is lost only when the main checkout has no copy with the same bytes at the same path', { skip: process.platform === 'win32' && 'asks the closing janitor, which is off on Windows' }, () => {
   const main = tmpDir('agentdesk-main-'), tree = tmpDir('agentdesk-tree-');
   const put = (root, file, body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), body); };
   put(tree, 'backlog/docs/monitor-ui/task-621/compare.png', Buffer.from([1, 2, 3, 4]));
@@ -137,7 +137,7 @@ test('a card found again by its title gets its text when it has none', needsBack
   const real = path.join(MONITOR_DIR, 'card.js');
   // card.js stopped between making the decision and writing its text (decision-383): the backlog decision only
   const titleOnly = script('card.js', `if (process.argv[2] === 'details') { require('child_process').execFileSync(process.execPath, [${JSON.stringify(real)}, ...process.argv.slice(2)], { stdio: 'inherit' }); process.exit(0); } const input = JSON.parse(process.argv[3]); require('child_process').execFileSync('backlog', ['decision', 'create', input.title, '--plain'], { cwd: ${JSON.stringify(project.root)}, stdio: 'ignore' }); process.exit(1);`);
-  const ask = { key: 'worktree:task-616', kind: 'worktree', name: 'task-616', why: '1 ignored files would be lost (backlog/)' };
+  const ask = { key: 'worktree:task-616', kind: 'worktree', name: 'task-616', why: '1 ignored files would be lost (backlog/)', blockers: ['ignored'] };
   let clock = Date.parse('2026-12-01T00:00:00.000Z');
   const run = (cardScript) => { clock += 10 * 60 * 1000; return createJanitorRuns({ config, stateDir: project.stateDir, script: script('janitor.js', report({ result: 'ok', reason: '', asks: [ask] })), cardScript, now: () => clock }).trigger('timer'); };
   await run(titleOnly);
@@ -146,7 +146,7 @@ test('a card found again by its title gets its text when it has none', needsBack
   assert.match(String(id), /^decision-\d+$/, JSON.stringify(ledger));
   const details = readJson(path.join(project.stateDir, 'details.json'));
   assert.match(String(details[id]?.summary), /task-616/, JSON.stringify(details));
-  assert.equal(details[id].options.length, 2);
+  assert.equal(details[id].options.length, 3, 'ignored files that would be lost: look first, remove the folder, keep it');
   await run(real);
   assert.equal(fs.readdirSync(path.join(project.root, 'backlog', 'decisions')).length, 1);
 });

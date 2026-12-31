@@ -78,7 +78,7 @@ test('«Ready now»: a run\'s other task written task-12 is TASK-12', () => {
   assert.deepEqual(snapshot.running[0].also, ['TASK-12']);
 });
 
-test('the janitor: worktrees/task-5 and a gate started as task-5 are TASK-5\'s', () => {
+test('the janitor: worktrees/task-5 and a gate started as task-5 are TASK-5\'s', { skip: process.platform === 'win32' && 'asks the closing janitor, which is off on Windows' }, () => {
   const cwd = `${rules.PROJECT_ROOT}/worktrees/task-5`;
   assert.equal(rules.taskOf({ cwd, command: 'node server.js' }), 'TASK-5');
   const checks = { 'task-5': { task: 'task-5', result: 'running', startedAt: iso(60000) } };

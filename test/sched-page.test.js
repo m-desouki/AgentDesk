@@ -71,6 +71,17 @@ test('the drawer in Arabic and in English: ready in order, the fold, what waits 
   assert.match(textOf(PAGES.en.schedBodyHtml({ status: 'off', ready: [], idle: [], waiting: [] }, NOW)), /turned off/);
 });
 
+// TASK-684: «Open» was reported to show nothing while the line said DEPLOY. The builder must give that line its own row.
+test('a DEPLOY that is the only ready line is a row in the drawer, with the tasks it covers', () => {
+  const only = scheduleOf([item('DEPLOY', 'deploy', { title: '', covers: ['TASK-22'], commit: 'abc1234567' })]);
+  for (const page of Object.values(PAGES)) {
+    assert.match(textOf(page.schedRowHtml(only, NOW)), /\|DEPLOY\|1\|/);
+    const drawer = page.schedBodyHtml(only, NOW);
+    assert.equal(count(drawer, 'class="sd-pick'), 1);
+    assert.match(textOf(drawer), /\|1\|DEPLOY\|[^|]*TASK-22\|/);
+  }
+});
+
 test('every step and every hold has its own words in both languages, and its icon is in the page', () => {
   const ready = [
     ...['build', 'review', 'gate', 'merge', 'main', 'deploy'].map((failedStage, i) => item(`TASK-${i + 1}`, 'start-fix', { failedStage })),
@@ -88,6 +99,16 @@ test('every step and every hold has its own words in both languages, and its ico
   assert.match(PAGES.en.schedBodyHtml(scheduleOf(ready), NOW), /Merged tasks: TASK-20, TASK-21/);
   const icons = between('const ICON = {', '\n};');
   for (const name of usedIcons) assert.ok(new RegExp(`\\b${name}: '`).test(icons), `icon ${name}`);
+});
+
+test('a load that is not known (Windows) is a dash, never 0 and never high', () => {
+  const unknown = scheduleOf([item('TASK-1', 'start-build')], { load: { one: null, cores: 8 } });
+  for (const [language, words] of [['ar', 'غير معروف'], ['en', 'not known on this system']]) {
+    const markup = PAGES[language].schedBodyHtml(unknown, NOW);
+    assert.match(textOf(markup), /\|—\|/);
+    assert.ok(markup.includes(words), language);
+    assert.equal(markup.includes('sd-hot'), false);
+  }
 });
 
 test('a high load is a warning on the line and in the room; the list stays, and text is escaped', () => {

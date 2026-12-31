@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readHead } = require('./project-file');
+const files = require('./platform/files');
 const { realTarget, isInside } = require('./path-rules');
 
 // The folder's one true path: links followed, and on a disk that ignores letter case, the case it was made with.
@@ -15,7 +16,7 @@ const isSameFolder = (one, other) => {
 };
 // Whether the root that a server names (/api/whoami) is the root of this config, which may itself be written through a link. The server's
 // word is not followed: a link in it can lead somewhere else than when that server started, and its project would be taken for this one.
-const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].includes(path.resolve(answered));
+const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].some((own) => files.key(own) === files.key(path.resolve(answered)));
 // The same with the case the disk has, as realPath gives it: that of the nearest folder that is there, and the rest as written.
 const realPlace = (target) => {
   const place = realTarget(target);
@@ -42,8 +43,8 @@ const ownCheckouts = (listing, { repo, worktreesDir }) => {
   const holder = trees.filter((tree) => isInside(tree.real, project)).sort((a, b) => b.real.length - a.real.length)[0];
   const inside = holder ? path.relative(holder.real, project) : '';
   const home = realPath(worktreesDir);
-  const linked = trees.filter((tree) => tree !== holder && path.dirname(tree.real) === home);
-  return [{ path: repo, branch: holder ? holder.branch : '', head: holder ? holder.head : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch, head }) => ({ path: dir, branch, head, inside }))];
+  const linked = trees.filter((tree) => tree !== holder && files.key(path.dirname(tree.real)) === files.key(home));
+  return [{ path: repo, branch: holder ? holder.branch : '', head: holder ? holder.head : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch, head }) => ({ path: files.isWindows ? path.resolve(dir) : dir, branch, head, inside }))];
 };
 
 // Why `git worktree list` gave nothing: '' when the folder is simply not in a repository (a normal way to work), else 'missing' (no

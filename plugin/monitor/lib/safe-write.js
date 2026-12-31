@@ -2,9 +2,10 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { withFileLock } = require('./file-lock');
+const { withFileLock, BUSY_WAIT_MS } = require('./file-lock');
 const { shownPath } = require('./cli-command');
 const { appendStateText, checkWritable, fitsState, openStateFile, readStateJson, readStateText } = require('./state-file');
+const files = require('./platform/files');
 
 const MAX_LINE = 3800; // keep one append under ~4KB so O_APPEND stays atomic
 
@@ -27,7 +28,7 @@ const writeTextAtomic = (file, text, mode = 0o666) => {
     fs.writeSync(fd, text);
     fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
-    fs.renameSync(tmp, file);
+    files.replace(tmp, file);
   } catch (e) {
     if (fd !== undefined) try { fs.closeSync(fd); } catch {}
     try { fs.unlinkSync(tmp); } catch {}
@@ -60,14 +61,14 @@ const appendLine = (file, obj, { whole = false } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // whole: a half line left by a writer that died mid-write would swallow this one; it is ended first, so this line stays its own
   const lead = whole && !endsWithNewline(file) ? '\n' : '';
-  appendStateText(file, `${lead}${line}\n`);
+  appendStateText(file, `${lead}${line}\n`, { waitMs: BUSY_WAIT_MS });
 };
 // true for an empty or missing file, or one whose last byte is a newline
 const endsWithNewline = (file) => {
   let fd;
   try {
     let stat;
-    ({ fd, stat } = openStateFile(file));
+    ({ fd, stat } = openStateFile(file, { waitMs: BUSY_WAIT_MS }));
     const { size } = stat;
     if (!size) return true;
     const last = Buffer.alloc(1);
@@ -118,11 +119,11 @@ const reportCorrupt = (file, outcome) => {
 const readCurrent = (file, fallback, onCorrupt, anyShape) => {
   const empty = () => (typeof fallback === 'function' ? fallback() : fallback);
   let text;
-  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { value: empty(), existed: false }; throw e; }
+  try { text = readStateText(file, { waitMs: BUSY_WAIT_MS }); } catch (e) { if (e.code === 'ENOENT') return { value: empty(), existed: false }; throw e; }
   const shape = empty();
   try { const value = JSON.parse(text); if (anyShape || fitsState(value, shape)) return { value, existed: true }; } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   let previous;
-  try { previous = readStateJson(prevFile(file)); } catch { previous = undefined; }
+  try { previous = readStateJson(prevFile(file), { waitMs: BUSY_WAIT_MS }); } catch { previous = undefined; }
   if (!fitsState(previous, shape)) previous = undefined;
   const copy = reportCorrupt(file, previous !== undefined ? 'restored' : onCorrupt === 'reset' ? 'reset' : 'broken');
   if (previous !== undefined) return { value: previous, existed: false };

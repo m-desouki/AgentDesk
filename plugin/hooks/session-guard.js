@@ -129,6 +129,7 @@ const { tellReady, readyText } = require('../monitor/lib/ready-told');
 const { olderPluginNote } = require('../monitor/lib/server-version');
 const { deadPageNote } = require('../monitor/lib/page-health');
 const { compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
+const { clearOn } = require('../monitor/lib/permission-wait');
 const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf, offLanguage, offLanguageText } = require('../monitor/lib/reply-language');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
@@ -703,6 +704,8 @@ const main = async () => {
     const event = JSON.parse(readStdin() || '{}');
     eventName = String(event.hook_event_name || '');
     const handler = HANDLERS[eventName];
+    // the wait for a permission that this event ends (lib/permission-wait.js), before anything that can stop the hook
+    try { clearOn(event); } catch { /* the page drops it in time */ }
     // Only the main session, except PostToolUse: a gate or deploy a subagent starts in the background needs its job row too.
     if (!handler || (event.agent_id && eventName !== 'PostToolUse')) return;
     // the push guard's ledger (TASK-532): this prompt replaces the one before, whoever sent it. First, and apart from the config and the

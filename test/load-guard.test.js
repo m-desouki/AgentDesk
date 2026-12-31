@@ -49,47 +49,47 @@ const record = (stateDir, kind, task, owner, root) => testRuns.register(stateDir
 const drive = (guard, readings) => { let view; for (const [second, one] of readings) view = guard.tick({ one, cores: 10, at: second * 1000 }); return view; };
 const steady = (from, to, one) => { const out = []; for (let s = from; s <= to; s += 5) out.push([s, one]); return out; };
 
-test('steps: nothing before 60 s above 3n; then background priority, pause at +2 min, stop the heaviest TASK gate at +5 min; leaving undoes all', () => {
+test('steps: nothing before 20 s above 3n; then background priority, pause at +2 min, stop the heaviest TASK gate at +5 min; leaving undoes all', () => {
   const dir = tempDir();
   const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7', 20), ...gateTree(200, 201, 'TASK-8', 90)]);
   record(dir, 'gate', 'TASK-7', 100, 101);
   record(dir, 'gate', 'TASK-8', 200, 201);
   const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
 
-  let view = drive(guard, steady(0, 55, 40));
+  let view = drive(guard, steady(0, 15, 40));
   assert.equal(view.guard.active, false);
   assert.equal(view.level, 'high');
   assert.deepEqual(m.calls, []);
 
-  view = drive(guard, [[60, 40]]);
+  view = drive(guard, [[20, 40]]);
   assert.equal(view.level, 'danger');
   assert.deepEqual(view.guard.step, 1);
   assert.deepEqual(m.calls.filter((c) => c.startsWith('bg')), ['bg 101,102', 'bg 201,202']);
   assert.ok(m.calls.some((c) => c.startsWith('feed lguard.feed.step1')));
   assert.equal(m.calls.some((c) => c.startsWith('SIGSTOP')), false);
-  assert.equal(readGuard(dir, 60000 + 1000).active, true, 'agents, gates and test runs are held from step 1');
+  assert.equal(readGuard(dir, 20000 + 1000).active, true, 'agents, gates and test runs are held from step 1');
 
-  drive(guard, steady(65, 175, 40));
+  drive(guard, steady(25, 135, 40));
   assert.equal(m.calls.some((c) => c.startsWith('SIGSTOP')), false, 'no pause before 2 min');
-  drive(guard, [[180, 40]]);
+  drive(guard, [[140, 40]]);
   assert.deepEqual(m.calls.filter((c) => c.startsWith('SIGSTOP')), ['SIGSTOP 101', 'SIGSTOP 102', 'SIGSTOP 201', 'SIGSTOP 202']);
   assert.ok(testRuns.isPaused(path.join(testRuns.dirOf(dir), 'gate-101.json')));
 
-  drive(guard, steady(185, 355, 40));
+  drive(guard, steady(145, 315, 40));
   assert.equal(m.calls.some((c) => c.startsWith('SIGTERM')), false, 'no stop before 5 min');
-  drive(guard, [[360, 40]]);
+  drive(guard, [[320, 40]]);
   // TASK-8 weighed more when it was paused: it is resumed so it can end cleanly, then its verify.js gets SIGTERM
   assert.deepEqual(m.calls.filter((c) => /^SIG(TERM|CONT)/.test(c)), ['SIGCONT 201', 'SIGCONT 202', 'SIGTERM 200']);
   assert.ok(m.calls.some((c) => c === 'feed lguard.feed.step3 {"id":"TASK-8"}'));
 
   m.calls.length = 0;
-  drive(guard, steady(365, 480, 20));
-  view = drive(guard, [[485, 20]]);
+  drive(guard, steady(325, 440, 20));
+  view = drive(guard, [[445, 20]]);
   assert.equal(view.guard.active, false);
   assert.deepEqual(m.calls.filter((c) => /^(SIGCONT|fg|spawn)/.test(c)), ['SIGCONT 101', 'SIGCONT 102', 'fg 101,102', 'fg 201,202', `spawn TASK-8 ${PROJECT}-wt/TASK-8`]);
   assert.ok(m.calls.some((c) => c.startsWith('feed lguard.feed.leaveGates')));
   assert.equal(testRuns.isPaused(path.join(testRuns.dirOf(dir), 'gate-101.json')), false);
-  assert.equal(readGuard(dir, 486000).active, false);
+  assert.equal(readGuard(dir, 446000).active, false);
 });
 
 test('never touched: a MAIN gate, a run whose start time differs (reused pid), a run outside the project, the agent above a test run', () => {
@@ -247,7 +247,7 @@ test('a heavy process group of a throwaway project is paused in danger and resum
       selfPids: new Set([process.pid]),
     };
     const guard = createGuard({ stateDir, deps, pauseAfterMs: 0, stopAfterMs: 60 * 60 * 1000 });
-    for (let s = 0; s <= 60; s += 5) guard.tick({ one: 99, cores: 10, at: s * 1000 }); // enters danger at 60 s; pause after 0 ms
+    for (let s = 0; s <= 60; s += 5) guard.tick({ one: 99, cores: 10, at: s * 1000 }); // enters danger at 20 s; pause after 0 ms
     guard.tick({ one: 99, cores: 10, at: 65000 });
     const child = kids()[0];
     assert.ok(await waitUntil(() => stateOf(leader.pid).startsWith('T') && stateOf(child).startsWith('T')), `paused: ${stateOf(leader.pid)} ${stateOf(child)}`);
@@ -372,9 +372,9 @@ test('a machine sleep is no time in danger: after a wake the steps go on from wh
   view = drive(guard, [[690, 40]]);
   assert.equal(view.guard.step, 1, 'no pause and no stop on wake');
   assert.equal(m.calls.some((c) => /^SIG(STOP|TERM)/.test(c)), false);
-  view = drive(guard, steady(695, 775, 40));
-  assert.equal(view.guard.step, 1, '30 s before sleeping and 85 s after: under 2 min');
-  view = drive(guard, [[780, 40]]);
+  view = drive(guard, steady(695, 735, 40));
+  assert.equal(view.guard.step, 1, '70 s before sleeping and 45 s after: under 2 min');
+  view = drive(guard, [[740, 40]]);
   assert.equal(view.guard.step, 2, 'two minutes awake');
 });
 

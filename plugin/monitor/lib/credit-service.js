@@ -31,6 +31,7 @@
 //       fitting: number|null, unlabelled,         tasks that could start now; those that only lack the label. null: not looked yet
 //       key: { saved, since, mode, refused },     mode 'typed': the key is stored nowhere, and `waiting` has the command for the terminal
 //       waiting: { command, usd } | null,
+//       isUnsupported?,                           true where a run could not be stopped (Windows): it is off and cannot be turned on
 //       claude: true|false|null,                  is the program there; null: off, or still looking
 //       runs: [ { id, task, title, model, reserveUsd, phase, at, answers, outcome?, error?, spentUsd?, basis?, changed?, worktree?, branch?, message?,
 //                 endedAt?, files?, review?, step?, stepModel?, round?, verdict?, why?, reviewedBy?, findings?, answeredBy?, notReviewed?, isFixUnreviewed?, status?, reason?, waits? } ] }
@@ -60,7 +61,7 @@
 //                                                 Console refuses, or that cannot be read for now, does not
 //   POST /api/credit/stop    {}  ends every run and starts no other until the next yes; { run } ends that one    -> { stopping: true }
 //   Codes: 'unusable' 'no-limit' 'no-key' 'no-window' 'no-store' 'not-saved' 'refused' 'no-answer' 'bad-key' 'key-empty' 'key-subscription' 'key-admin'
-//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' (the note of the keys cannot be read) 'key-changed' (it no longer matches the key) 'busy' 'debugger' 'no-worktree' 'unknown-run' 'no-host' 'host-left' (lib/credit-client.js) 'asking' (another question is open) 'invalid' 'read-only'
+//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' (the note of the keys cannot be read) 'key-changed' (it no longer matches the key) 'busy' 'debugger' 'no-worktree' 'unknown-run' 'no-host' 'host-left' (lib/credit-client.js) 'asking' (another question is open) 'invalid' 'read-only' 'unsupported'
 //
 // WHAT PROVES THE YES
 //   1. Only a yes in our window of the system lets anything start, and lets more be spent. It names the amount, "with this key until you raise it", the four models and the project.
@@ -144,6 +145,7 @@ const { listResults } = require('./credit-results');
 const { expectedTagOf } = require('./expected-time');
 const { CREDIT_WORKTREE_NAME: WORKTREE, CREDIT_TASK } = require('./credit-folder');
 const { hasLabel, LABEL } = require('./scheduler/rules');
+const { stopRefusal } = require('./platform');
 const { isHeld } = require('./scheduler/credit-fit');
 const { IS_PLAN_LIMIT_TRUSTED, SHARES, sourcesOffered, lastStarts, countOf, isCreditNext, shareOut } = require('./scheduler/credit-share');
 const { debuggerOpen } = require('./no-debugger');
@@ -187,7 +189,7 @@ class CreditError extends Error {
 // onMove: something that beside() or parts() tells may be another now. isWithoutYes: the monitor's server, which leaves the yes and the key to
 // the credit host (lib/credit-client.js): whatever is asked, no yes is taken here.
 // extraEnv, consoleKey, typedKeyMs, lookMs, pauseOf, reach: for the tests.
-const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, onMove = () => {}, isWithoutYes = false, isReadOnly = false, env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, refusalGraceMs = REFUSAL_GRACE_MS, reach = lookAtService, now = Date.now }) => {
+const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, onMove = () => {}, isWithoutYes = false, isReadOnly = false, isUnsupported = Boolean(stopRefusal()), env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, refusalGraceMs = REFUSAL_GRACE_MS, reach = lookAtService, now = Date.now }) => {
   const runs = new Map(); // id of the build -> { shown, process, finished, ... }: a task with all its runs
   const projects = [root, repo];
   let yes = null; // { key, since, capUsd, tag }: what the owner said yes to, the key that was read with it, and the tag its runs count with
@@ -224,13 +226,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     closing = closing || claims.closeLost(stateDir, isMine).catch(failed).finally(() => { closing = null; });
     try { spend.settleLost(root, env, now(), isPaid); } catch (e) { failed(e); }
   };
-  if (!isReadOnly) settleLost();
+  if (!isReadOnly && !isUnsupported) settleLost();
   const worktreeOf = ({ id, task }) => path.join(worktreesDir, `credit-${task}-${id}`);
   const branchOf = ({ id, task }) => `credit/${String(task).toLowerCase()}-${id}`;
   const firstOf = (run) => ({ id: run.of || run.id, task: run.task });
   // their watcher ended them (lib/credit-watch.sh); what they did is still there, and may be cleaned like any other worktree. Only a folder that
   // a run can have: the record alone names it, and one with `..` in it would lead out of worktreesDir
-  const cutShort = isReadOnly ? [] : spend.readCredit(root, env).runs.filter((run) => ['server', 'lost'].includes(run.outcome) && WORKTREE.test(`credit-${firstOf(run).task}-${firstOf(run).id}`) && fs.existsSync(worktreeOf(firstOf(run))));
+  const cutShort = isReadOnly || isUnsupported ? [] : spend.readCredit(root, env).runs.filter((run) => ['server', 'lost'].includes(run.outcome) && WORKTREE.test(`credit-${firstOf(run).task}-${firstOf(run).id}`) && fs.existsSync(worktreeOf(firstOf(run))));
   for (const run of cutShort) { try { runner.unlockWorktree(repo, worktreeOf(firstOf(run))); } catch { /* it was unlocked before */ } }
 
   const isActive = ({ shown }) => shown.phase !== 'ended';
@@ -244,6 +246,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // that found no connection the next one comes within the time of a look for tasks, unless no task is left.
   const serviceNow = () => (yes && hold && (reaching || now() < hold.until + (missed ? 2 * lookMs : 0) || waitingForService().length) ? { kind: hold.kind, until: new Date(hold.until).toISOString() } : null);
   const refuseReadOnly = () => { if (isReadOnly) throw new CreditError('read-only', 403); };
+  // A run that spends must be one that can be ended, with everything it started.
+  const refuseUnsupported = () => { if (isUnsupported) throw new CreditError('unsupported', 409); };
   const only = (body, names) => { if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !names.includes(key))) throw new CreditError('invalid'); };
 
   const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -362,6 +366,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const key = await consoleKey.status();
     const workers = await readWorkers();
     const { runs: record, tried: _tried, ...sums } = spend.readCredit(root, env);
+    if (isUnsupported) sums.enabled = false; // whatever the file says
     const results = waitingRuns().length;
     const earlier = earlierRuns(record);
     const left = new Map(leftRuns().map((run) => [run.id, run]));
@@ -379,7 +384,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       tooDear: yes && found ? found.tooDear.length : 0, tooDearUsd: yes && found ? found.tooDearUsd ?? null : null,
       key: { ...key, refused, isOrgWide: refused && asked.outcome === 'org-key' }, waiting: waiting ? { command: cliCommand(`credit-key add ${waiting.id}`), usd: waiting.capUsd } : null,
       typedError,
-      claude: sums.enabled ? hasClaude() : null, runs: shown,
+      claude: sums.enabled ? hasClaude() : null, runs: shown, ...(isUnsupported ? { isUnsupported } : {}),
     };
   };
 
@@ -539,6 +544,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       if (wasOn) tellChange('set_credit', 'off');
       return state();
     }
+    refuseUnsupported();
     refuseAsking();
     const record = spend.readCredit(root, env);
     if (record.problem) throw new CreditError('unusable', 409);
@@ -573,6 +579,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     refuseReadOnly();
     only(body, ['do']);
     if (body.do !== 'add' && body.do !== 'delete') throw new CreditError('invalid');
+    refuseUnsupported();
     const answer = await oneAtATime(() => (body.do === 'add' ? consoleKey.addFromDialog() : consoleKey.remove()));
     typedError = '';
     forget();
@@ -1052,14 +1059,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   };
   let looking = null;
   const look = () => {
-    if (isReadOnly || isClosed || !yes) return null;
+    if (isReadOnly || isUnsupported || isClosed || !yes) return null;
     looking = looking || startReady().catch((e) => console.error('credit: the ready tasks could not be read', (e && e.code) || 'error')).finally(() => { looking = null; });
     return looking;
   };
   // What no run is behind any more must hold nothing: a row that keeps the coordinator off a task, a reservation, a run that a computer
   // slept through (its own timers stood still with it).
   const tidy = () => {
-    if (isReadOnly || isClosed) return;
+    if (isReadOnly || isUnsupported || isClosed) return;
     for (const run of active()) {
       if (claims.isPastLife(run.stepAt, now(), claims.lifeOf(MODELS[run.step.model].minutes))) run.process?.stop('timeout');
       if (now() - run.touchedAt < TOUCH_MS) continue;
@@ -1068,9 +1075,9 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     }
     settleLost();
   };
-  const timer = setInterval(() => { tidy(); look(); if (!isReadOnly && !isClosed) lookAtFates(); }, lookMs);
+  const timer = setInterval(() => { tidy(); look(); if (!isReadOnly && !isUnsupported && !isClosed) lookAtFates(); }, lookMs);
   timer.unref();
-  if (!isReadOnly) lookAtFates();
+  if (!isReadOnly && !isUnsupported) lookAtFates();
   const keyTimer = setInterval(() => { if (!isClosed) watchKey().then(() => (isReadOnly ? null : tellKey())).catch((e) => console.error('credit: the key could not be looked at', (e && e.code) || 'error')); }, Math.min(lookMs, KEY_LOOK_MS));
   keyTimer.unref();
   if (!isReadOnly) tellKey().catch(() => {}); // the next look says why
@@ -1119,7 +1126,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const { source, ofTen, atOnce: most } = record;
     const left = waitingRuns();
     return {
-      isOn: Boolean(yes), stop: isReadOnly || waiting ? '' : stopOf(record, { isAgreed: Boolean(yes) }), isHeld: Boolean(yes) && left.length >= MAX_RESULTS, atOnce: most, next: credit.filter(isWaiting), yours: plan, unlabelled, running,
+      isOn: Boolean(yes), stop: isReadOnly || isUnsupported || waiting ? '' : stopOf(record, { isAgreed: Boolean(yes) }), isHeld: Boolean(yes) && left.length >= MAX_RESULTS, atOnce: most, next: credit.filter(isWaiting), yours: plan, unlabelled, running,
       service: serviceNow() && { ...serviceNow(), waiting: waitingForService().map((run) => run.shown.task) },
       tooDear, wrongLabel,
       share: sides && source === 'share' ? { ofTen, credit: countOf(sides).credit, started: sides.length } : null,

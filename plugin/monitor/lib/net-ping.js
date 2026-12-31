@@ -3,6 +3,7 @@
 // The last results give: latency (ms), loss (% of the recent window) and, after FAILS_FOR_DOWN failures in a row, when the outage began.
 // No dependencies.
 const { execFile } = require('child_process');
+const { systemProgram = (name) => name } = require('./platform'); // Windows only: elsewhere the name is enough
 
 const HOST = '1.1.1.1';
 const INTERVAL_MS = 10000;
@@ -13,10 +14,11 @@ const SPAWN_FAILURES = ['ENOENT', 'EPERM', 'EACCES'];
 // a ping that runs and may not open its socket (a container without the right): no outage either
 const MAY_NOT = /operation not permitted|permission denied|missing cap_net_raw/i;
 
-// `-W` is seconds on Linux and milliseconds on macOS/BSD: the same two-second wait needs a different number.
-const pingArgs = (host, platform = process.platform) => ['-c', '1', '-W', platform === 'linux' ? '2' : '2000', host];
+// `-W` is seconds on Linux and milliseconds on macOS/BSD: the same two-second wait needs a different number. Windows has other letters.
+const pingArgs = (host, platform = process.platform) => (platform === 'win32' ? ['-n', '1', '-w', '2000', host] : ['-c', '1', '-W', platform === 'linux' ? '2' : '2000', host]);
+// Windows writes the word before the number in the language of the computer ("time=14ms", "Zeit<1ms"): only the number counts.
 const parseLatency = (text) => {
-  const found = /time[=<]\s*([\d.]+)\s*ms/i.exec(String(text || ''));
+  const found = /[=<]\s*([\d.]+)\s*ms/i.exec(String(text || ''));
   return found ? Math.max(0, Math.round(Number(found[1]))) : null;
 };
 
@@ -54,7 +56,7 @@ const createNetProbe = ({ exec = execFile, host = HOST, intervalMs = INTERVAL_MS
       const at = now();
       const finish = (result) => { child = null; running = false; if (!stopped) record({ ...result, at }); resolve(true); };
       try {
-        child = exec('ping', pingArgs(host, platform), { timeout: KILL_AFTER_MS, encoding: 'utf8', windowsHide: true, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout, stderr) => { // LC_ALL: its words are read
+        child = exec(platform === 'win32' ? systemProgram('PING.EXE') : 'ping', pingArgs(host, platform), { timeout: KILL_AFTER_MS, encoding: 'utf8', windowsHide: true, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout, stderr) => { // LC_ALL: its words are read
           if (error && (SPAWN_FAILURES.includes(error.code) || MAY_NOT.test(String(stderr || '')))) { giveUp(error); return finish({ ok: false, ms: null }); }
           const ms = error ? null : parseLatency(stdout);
           finish({ ok: !error, ms }); // exit 0 is a reply, also from a ping whose words are not known

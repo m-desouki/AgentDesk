@@ -7,8 +7,8 @@
 <link rel="icon" href="data:,">
 <style>
   /* The operations console: a health strip with its alerts on top, then dense tables (live operations, gates, deploys, changes, the day).
-     What waits on the owner and the suggestions open as panels from their icons in the header; the amber "waiting on you"
-     panel is the only loud surface, everything else is a quiet instrument panel.
+     What waits on the owner is the amber «Needs you» box at the top of the Work page, the only loud surface; the suggestions open
+     as a panel from the bulb, and everything else is a quiet instrument panel.
      Surfaces, borders and text are the Claude desktop app's own warm neutrals (near-black greys in dark, cream paper in light),
      so the page sits in the app's side pane without a seam; only the accents (amber, green, red, blue, the model hues) carry colour.
      Colours are tokens. The dark set is the default; the light set below replaces it when the browser asks for a light page
@@ -136,8 +136,6 @@
   .qa-f { display: flex; align-items: center; gap: 12px; font-size: 12.5px; }
   .qa-f > * { margin-top: 5px; }
   .qa-f .act, #waitbox .qa-f .act { min-height: 26px; padding-inline: 10px; font-size: 12.5px; margin-inline-start: auto; }
-  #inbox-btn { position: relative; }
-  .qa-dot { position: absolute; top: -3px; inset-inline-end: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--bg); }
   .more-link { background: none; box-shadow: none; padding: 0; border-radius: 3px; color: var(--blue); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .more-link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
   .more { background: transparent; box-shadow: none; color: var(--muted); min-height: 32px; padding: 0 8px; position: relative; }
@@ -194,11 +192,6 @@
   .meta .num, .meta .ibadge { color: var(--text); font-family: var(--mono); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
   .meta .lbl, .meta .par, .meta .l-short { display: none; }
   .arch[open] > summary.btn { box-shadow: 0 0 0 1px var(--blue); color: var(--text); }
-  /* The hand: amber while something waits on the owner; a softer look when only ready tasks are behind it. */
-  .meta .ibtn.hot { color: var(--amber); box-shadow: 0 0 0 1px var(--amber-line); background: linear-gradient(var(--amber-bg), var(--amber-bg)), var(--panel); }
-  .meta #inbox-badge:not(.quiet) { color: var(--amber); }
-  .ibtn.pulse { animation: ipulse 1.6s ease-out 3; }
-  @keyframes ipulse { 0% { box-shadow: 0 0 0 1px var(--amber), 0 0 0 0 color-mix(in srgb, var(--amber) 50%, transparent); } 100% { box-shadow: 0 0 0 1px var(--amber-line), 0 0 0 10px transparent; } }
   /* The lists behind the tools open as one panel under the header. */
   .arch .pop { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; position: fixed; top: calc(var(--hdr-h, 100px) + 6px); left: 50%; transform: translateX(-50%); z-index: 10; width: min(720px, calc(100vw - 16px)); max-height: calc(100vh - var(--hdr-h, 100px) - 20px); overflow: auto; background: var(--panel); box-shadow: 0 0 0 1px var(--line-2), 0 12px 32px var(--shadow); border-radius: 12px; padding: 8px 14px; color: var(--text); white-space: normal; font-size: 14px; }
   .pop h2 { font-size: 14.5px; margin: 6px 0; font-weight: 650; }
@@ -274,18 +267,59 @@
   .row[data-item]:hover { background-color: var(--hover); }
   .row[data-item]:focus-visible { outline-offset: -2px; }
 
-  /* "waiting on you": the only amber surface on the page. Calm (a plain panel) when nothing waits. */
-  /* The two panels: fixed under the header at the side of their icons, never wider or taller than the window; their content scrolls inside. */
+  /* The suggestions panel: fixed under the header at the side of its icon, never wider or taller than the window; its content scrolls inside. */
   .dock { position: fixed; z-index: 30; top: calc(var(--hdr-h, 100px) + 6px); inset-inline-end: max(8px, calc((100vw - 1480px) / 2 + 16px)); width: min(600px, calc(100vw - 16px)); max-height: calc(100vh - var(--hdr-h, 100px) - 18px); max-height: calc(100dvh - var(--hdr-h, 100px) - 18px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding: 14px; box-shadow: 0 0 0 1px var(--line-2), 0 12px 32px var(--shadow); }
-  .dock.waitzone.hot { box-shadow: 0 0 0 1px var(--amber-line), 0 12px 32px var(--shadow); }
   .meta .ibtn.on { box-shadow: 0 0 0 1px var(--blue); color: var(--text); }
-  .waitzone.hot { background: linear-gradient(var(--amber-bg), var(--amber-bg)), var(--bg); box-shadow: 0 0 0 1px var(--amber-line); }
-  .waitzone .ph { margin-bottom: 4px; }
-  .waitzone.hot .ph { color: var(--amber); }
-  .waitzone.hot .ph h2 { font-size: 16px; }
-  .waitzone:not(.hot) .ph svg { color: var(--muted); }
+  /* «Needs you» (TASK-685): the only amber surface on the page, at the top of the Work page, there only while something asks the owner.
+     A header (hand, title, count, the order), the groups as thin bars, one line per item (type, title, a short line, age, its main button,
+     the chevron), the item opened in place under its line, the first 5 then «All», and the folds of what waits on nobody but later. */
+  .view[data-view="now"] > .needs { grid-column: 1 / -1; }
+  .needs { padding: 12px 14px 8px; background: linear-gradient(var(--amber-bg), var(--amber-bg)), var(--panel); box-shadow: 0 0 0 1px var(--amber-line); }
+  .needs[hidden] { display: none; }
+  .ny-h { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+  .ny-h h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 16px; color: var(--amber); }
+  .ny-h h2 svg { width: 18px; height: 18px; }
+  .ny-order { color: var(--muted); font-size: 12.5px; }
+  .ny-gh { display: flex; align-items: center; gap: 6px; margin: 6px -14px 0; padding: 4px 14px; background: color-mix(in srgb, var(--sunk) 70%, transparent); font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .ny-gh .num { font-weight: 500; }
+  .ny-gh[data-group="stop"] { color: var(--orange); } .ny-gh[data-group="reply"] { color: var(--amber); }
+  .ny-it + .ny-it { border-top: 1px solid var(--line); }
+  .ny-ln { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 2px; cursor: pointer; border-radius: 6px; }
+  .ny-ln:hover { background: var(--hover); }
+  .ny-ln > .rtag { min-width: 44px; justify-content: center; }
+  .ny-tt { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 10px; overflow: hidden; }
+  .ny-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 600; }
+  .ny-s { flex: 1 1 0; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+  .ny-age { flex: none; min-width: 34px; color: var(--muted); font-size: 12px; text-align: end; }
+  .ny-main { flex: none; display: flex; justify-content: flex-end; width: 168px; }
+  .ny-main .act { width: 100%; min-height: 30px; justify-content: center; }
+  .ny-chev { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
+  .ny-chev:hover:not(:disabled) { background: var(--sunk); color: var(--text); }
+  .ny-chev svg { width: 14px; height: 14px; transition: transform .15s ease-out; }
+  .ny-it.open .ny-chev svg { transform: rotate(180deg); }
+  .ny-d { padding: 0 2px 10px; }
+  .ny-d > .row { margin-top: 0; }
+  #waitbox .ny-d > .row > .grow { flex-basis: 100%; } /* opened in place: the card's buttons on one row under its text, in their order */
+  #waitbox .ny-d .pickbar { flex: 0 1 auto; } /* a tick card: Send, All and the no's run on with Defer, not on a line of their own */
+  .cnt.new { padding: 1px 8px; border-radius: 999px; background: var(--blue-bg); color: var(--blue); font-family: inherit; font-size: 12px; font-weight: 600; }
+  .ny-ad { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-radius: 10px; background: var(--panel); box-shadow: var(--card); font-size: 13.5px; line-height: 1.55; }
+  .ny-ad p { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+  .ny-ad .alsince { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .ny-ad .alsince svg { width: 13px; height: 13px; }
+  .ny-ad .acts { display: flex; gap: 6px; margin-inline-start: auto; }
+  .ny-all { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 32px; margin-top: 2px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; color: var(--blue); font-size: 13px; }
+  .ny-all:hover:not(:disabled) { background: var(--hover); }
+  .ny-all svg { width: 14px; height: 14px; }
+  .ny-all[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .ny-foot { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px 16px; margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .ny-folds { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 16px; min-width: 0; }
+  .ny-folds > div:empty { display: none; }
+  .ny-folds .sugg { margin-top: 0; }
+  .ny-folds .sugg[open] { flex-basis: 100%; }
+  .ny-hint { flex: none; align-self: center; color: var(--muted); font-size: 12px; }
+  .ny-hint:empty { display: none; }
+  /* an item opened in place: the same card as before, the same buttons */
   #waitbox .row { flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; padding: 9px 12px; border-top: 0; border-radius: 10px; background: var(--panel); box-shadow: var(--card); }
-  .waitzone:not(.hot) #waitbox .row { background: var(--raise); }
   #waitbox .row[data-item]:hover { background-color: var(--raise); }
   #waitbox .row > .dot { display: none; }
   #waitbox .row > .rtag { margin-top: 2px; }
@@ -300,9 +334,10 @@
   #waitbox .later-row { flex-wrap: nowrap; align-items: center; gap: 8px; margin-top: 0; padding: 5px 2px; border-radius: 6px; background: transparent; box-shadow: none; border-top: 1px solid var(--line); }
   #waitbox .later-row .title { font-size: 13.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #waitbox .later-row .rtag { margin-top: 0; }
-  @media (prefers-color-scheme: light) { #waitbox .later-row .rtag:is(.t-dec, .t-step) { background: var(--amber-soft); } } /* the panel itself is the usual amber tint */
+  @media (prefers-color-scheme: light) { #waitbox .later-row .rtag:is(.t-dec, .t-step), .ny-ln > .rtag:is(.t-dec, .t-step) { background: var(--amber-soft); } } /* the box itself is the usual amber tint */
   #waitbox .later-row .act { min-height: 28px; padding-inline: 6px; background: transparent; box-shadow: none; color: var(--blue); font-size: 13px; }
   #waitbox .later-row .act:hover:not(:disabled) { background: var(--sunk); }
+  .rtag.t-alert { background: var(--red-bg); color: var(--red); } .rtag.t-free { background: var(--sunk); color: var(--muted); }
   .rec-note { display: flex; gap: 4px; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
   .rec-note b { flex: none; } .rec-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rec-note b { color: var(--amber); font-weight: 600; }
@@ -598,7 +633,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .drawer, .backdrop, .row[data-item], button, summary.btn { transition: none; }
-    .dot.run, .ibtn.pulse, .flash { animation: none; }
+    .dot.run, .flash { animation: none; }
   }
 
   /* ---------- The operations console: dense rows, thin panel headers, one health strip. Colours are the tokens above. ---------- */
@@ -623,23 +658,24 @@
   .meta { gap: 2px; }
   .meta > .arch > summary.btn, .meta > .ibtn { height: 26px; min-width: 28px; padding: 0 7px; border-radius: 6px; background: transparent; box-shadow: none; font-size: 12px; }
   .meta .num, .meta .ibadge { font-size: 12px; }
-  /* The one alert strip under the header (TASK-665): three counts (critical red, needs you amber, info grey), the most important alert and
+  /* The one alert strip under the header (TASK-665): two counts (critical red, info grey; TASK-685), the most important alert and
      «All (N)»; opened, every row under its level, each level folding on its own. */
   .astrip { flex: none; margin-bottom: var(--gap); overflow: hidden; border-radius: var(--r); background: var(--panel); box-shadow: var(--card); }
   .as-bar { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; }
   .as-counts { flex: none; display: flex; align-items: center; gap: 6px; }
   .as-n { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border: 0; border-radius: 13px; box-shadow: none; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
   .as-n i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .as-n.bad { background: var(--red-bg); color: var(--red); } .as-n.warn { background: var(--amber-bg); color: var(--amber); } .as-n.info { background: var(--sunk); color: var(--text); } .as-n.info i { background: var(--muted); }
+  .as-n.bad { background: var(--red-bg); color: var(--red); } .as-n.info { background: var(--sunk); color: var(--text); } .as-n.info i { background: var(--muted); }
   .as-n.zero { opacity: .55; }
   .as-n:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
   .as-sep { flex: none; width: 1px; height: 18px; background: var(--line-2); }
   .as-live { flex: 1 1 auto; min-width: 0; display: flex; }
-  .as-top { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: var(--green); font-size: 12.5px; font-weight: 600; }
+  /* the alert's words, closed and open: a size under the page's text and no bold (the owner, 2026-12-31); the colour says the level */
+  .as-top { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: var(--green); font-size: 12px; font-weight: 400; }
   .as-top:hover:not(:disabled) { background: none; text-decoration: underline; }
   .as-top > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .as-top svg { flex: none; width: 14px; height: 14px; }
-  .as-top.bad { color: var(--red); } .as-top.warn { color: var(--amber); } .as-top.lost { color: var(--muted); }
+  .as-top.bad { color: var(--red); } .as-top.lost { color: var(--muted); } .as-top.needs { color: var(--amber); }
   .as-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .as-toggle:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .as-toggle svg, .as-gh svg { width: 14px; height: 14px; transition: transform .15s ease-out; }
@@ -652,15 +688,12 @@
   .as-gh .lv { color: var(--muted); } .as-gh .num { color: var(--muted); font-weight: 500; }
   .as-gh svg { margin-inline-start: auto; color: var(--muted); }
   .as-grp[data-level="bad"] .as-gh i { background: var(--red); } .as-grp[data-level="bad"] .as-gh .lv { color: var(--red); }
-  .as-grp[data-level="warn"] .as-gh i { background: var(--amber); } .as-grp[data-level="warn"] .as-gh .lv { color: var(--amber); }
   .as-note { margin: 0; padding: 6px 12px 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
   /* the rows: a bar of the level's colour at the start; only a critical row is tinted; the text stays the text colour */
   .astrip .al, .astrip .rl, .astrip .sg { border-inline-start: 3px solid transparent; }
   .astrip .al.bad { --ab: var(--red-bg); border-inline-start-color: var(--red); }
-  .astrip .al.warn, .astrip .al.sum { --ab: transparent; border-inline-start-color: var(--amber); }
   .astrip .al.info { --ab: transparent; }
-  #astrip .al.bad, #astrip .al.warn, #astrip .al.info, #astrip .al.sum { color: var(--text); }
-  #astrip .al.sum > svg { color: var(--amber); }
+  #astrip .al.bad, #astrip .al.info { color: var(--text); }
   .astrip .al .go, .astrip .rl-show, .astrip .sg-go { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 7px; color: var(--text); font-size: 12px; text-decoration: none; white-space: nowrap; }
   .astrip .al .go { margin-inline-start: 4px; }
 
@@ -731,7 +764,7 @@
   /* The load card's tick: solid, with a ring in the card's own colour, so that it stands out on the coloured bar. */
   .hc .ox-meter u { width: 2px; top: -3px; bottom: -3px; opacity: 1; box-shadow: 0 0 0 1.5px var(--panel); }
   .hc:hover:not(:disabled) .ox-meter u { box-shadow: 0 0 0 1.5px var(--raise); }
-  .alerts .al { --ab: transparent; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 10px; border-radius: 0; border-top: 1px solid var(--line); background: var(--ab); box-shadow: none; font-size: 12.5px; text-align: start; opacity: 1; }
+  .alerts .al { --ab: transparent; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 10px; border-radius: 0; border-top: 1px solid var(--line); background: var(--ab); box-shadow: none; font-size: 12px; font-weight: 400; text-align: start; opacity: 1; }
   .alerts .al:hover:not(:disabled) { background: var(--ab); }
   .alerts .al:active:not(:disabled) { transform: none; }
   .al.warn { --ab: var(--amber-bg); } .al.bad { --ab: var(--red-bg); } .al.info { --ab: var(--sunk); }
@@ -829,16 +862,32 @@
   #toast[data-tone="ok"] { background: linear-gradient(var(--green-bg), var(--green-bg)), var(--panel); color: var(--green); border-color: var(--green); }
   #toast[data-tone="info"] { background: var(--raise); color: var(--text); border-color: var(--line-2); }
   #report-form[hidden], .rp-foot[hidden] { display: none; }
+  .rp-btns { display: flex; gap: 8px; }
+  .rp-btns > .rp-go { flex: 1 1 0; min-width: 0; }
+  button.rp-go { padding: 0 12px; border: 0; box-shadow: none; font: inherit; font-size: 15px; font-weight: 650; }
+  button.rp-go:hover:not(:disabled) { background: color-mix(in srgb, var(--amber-solid) 88%, var(--text)); }
+  button.rp-go:disabled { opacity: .6; cursor: progress; }
+  .rp-go.rp-alt, button.rp-go.rp-alt { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); font-weight: 600; }
+  .rp-go.rp-alt:hover, button.rp-go.rp-alt:hover:not(:disabled) { background: var(--raise); }
+  .rp-now h4 { margin: 14px 0 4px; font-size: 16px; }
+  .rp-to { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .rp-issue { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--sunk); }
+  .rp-issue .rp-k { color: var(--muted); font-size: 12px; }
+  .rp-issue b { margin-bottom: 8px; font: 600 13px/1.6 var(--mono); unicode-bidi: plaintext; text-align: start; }
+  .rp-issue pre { margin: 0; color: var(--text); font-family: inherit; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: start; }
+  .rp-issue mark { padding: 0 2px; border-radius: 3px; background: var(--amber-bg); color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber-line); }
+  .rp-refused { margin: 0; padding: 8px 12px; border: 1px solid var(--red); border-radius: 8px; background: var(--red-bg); color: var(--text); font-size: 13px; line-height: 1.6; text-align: start; }
+  .rp-refused[hidden], .rp-now[hidden] { display: none; }
+  .rp-step-ico.rp-ok { border-color: var(--green); background: var(--green-bg); color: var(--green); }
   .stall { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .stall svg { width: 14px; height: 14px; }
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
   .ox-wo { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; color: var(--blue); box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .ox-wo svg { width: 13px; height: 13px; }
-  .ox-wo.cr-sub { gap: 3px; padding: 0 6px; font-size: 11px; font-weight: 600; color: var(--amber); }
-  .ox-wo.cr-sub svg { width: 11px; height: 11px; }
   .cr-mark { display: inline-flex; direction: ltr; align-items: center; gap: 3px; height: 18px; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--amber-bg); color: var(--amber); font-size: 11px; font-weight: 600; vertical-align: middle; }
   [dir="rtl"] .cr-mark { margin: 0 0 0 6px; }
   .cr-mark svg { width: 11px; height: 11px; }
+  .cr-mark.cr-sub { direction: inherit; }
   .ox-also .n { display: none; }
   @media (min-width: 561px) and (max-width: 1179px) { .ox-also .l { display: none; } .ox-also .n { display: inline; } }
   .ox-tr.stalled-bad { box-shadow: inset 0 0 0 1px var(--red); border-radius: var(--r); }
@@ -938,6 +987,7 @@
   .rem-2 { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .rem-2 > span { flex: none; } .rem-2 > .rem-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* too long: "…", the whole text in its tooltip */
   .rem-2 .sep { flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--faint); }
+  .rem-2 > .rem-state { font-weight: 600; color: var(--text); } .rem-2 > .rem-state.k-agent { color: var(--blue); } /* what a waiting row waits for */
   .rem-by { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 9px 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600; line-height: 22px; white-space: nowrap; }
   .rem-by svg { width: 13px; height: 13px; }
   .rem-by.owner { background: var(--amber-solid); color: var(--on-amber-solid); }
@@ -1101,6 +1151,8 @@
     body { display: flex; flex-direction: column; overflow: hidden; }
     .page { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; padding-block: 8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
     .view[data-view="now"] { flex: 1 1 auto; min-height: 0; grid-template-rows: auto minmax(0, 1fr); align-items: stretch; }
+    /* the «Needs you» box above the health cells: its own row, and the columns keep room enough to read (the page scrolls past it) */
+    .view[data-view="now"]:has(> .needs:not([hidden])) { grid-template-rows: auto auto minmax(360px, 1fr); }
     .view[data-view="now"] .col { display: flex; flex-direction: column; min-height: 0; align-content: normal; }
     .view[data-view="now"] .col > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
     .view[data-view="now"] .col > .panel > .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
@@ -1256,8 +1308,6 @@
   @media (prefers-color-scheme: light) { .rem-ic.k-owner { background: var(--amber-soft); } } /* its row has the usual amber tint */
   .rem-ic.k-warn { background: var(--amber-bg); color: var(--amber); }
   .rem-ic.k-defer { background: var(--sunk); color: var(--muted); }
-  .rem-ic.is-bug svg { width: 17px; height: 17px; }
-  .rem-ic.is-bug.k-idle, .rem-ic.is-bug.k-defer { color: var(--text); } /* grey says nothing: the bug is drawn to be seen */
   .rem-note { flex: 1; color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.stale-sched .gcounts, body.stale-sched .ox-dur { opacity: .5; filter: grayscale(1); }
   .stalebar { display: flex; align-items: center; gap: 8px; margin: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); font-size: 13px; line-height: 1.5; }
@@ -1286,7 +1336,7 @@
     .ox-th, .ox-tr .lane, .ox .lane, .ox-badge, .sd-sec > h4 .cnt { font-size: 11px; }
     .cr-older { min-height: 40px; font-size: 13px; }
     .ox-gates .ox-under { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-    .waitzone .sub { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; overflow: visible !important; max-height: none !important; }
+    .needs .sub { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; overflow: visible !important; max-height: none !important; }
     .rem-list .row.rem-r { min-height: 52px; }
     .rem-t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     /* two clamped lines in the other language: room for the "…", taken from the gap beside them */
@@ -1534,7 +1584,7 @@
     <details class="arch" id="all-tasks-box"><summary class="btn" data-i18n-title="alltasks" data-i18n-aria-label="alltasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg><span class="num" id="all-tasks-count">0</span></summary><div class="pop" id="all-tasks"></div></details>
     <details class="arch" id="archive-box"><summary class="btn" data-i18n-title="archive" data-i18n-aria-label="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></summary><div class="pop" id="archive"></div></details>
     <details class="arch" id="search-box"><summary class="btn" data-i18n-title="search" data-i18n-aria-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></summary><div class="pop search-pop"><input type="search" id="search-input" class="search-input" autocomplete="off" spellcheck="false" dir="auto" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder"><div id="search-results"></div></div></details>
-    <button id="ideas-btn" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ideas-sec" data-i18n-title="ideas" data-i18n-aria-label="ideas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span class="ibadge ideas" id="ideas-badge">0</span></button><button id="inbox-btn" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="inbox-sec" data-i18n-title="inbox" data-i18n-aria-label="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span class="ibadge" id="inbox-badge">0</span></button>
+    <button id="ideas-btn" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ideas-sec" data-i18n-title="ideas" data-i18n-aria-label="ideas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span class="ibadge ideas" id="ideas-badge">0</span></button>
     <!-- At the end of the row, as one compact group: the where chip, the gear with its menu of settings and, last (far left in Arabic), the language switch. -->
     <span class="hsep" aria-hidden="true"></span><span class="lgroup"><span class="spill where" id="sp-where" role="img" data-where="idle"><span class="wseg w-local"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="w-local-path" d="M8.286 7.008c-3.216 0 -4.286 3.23 -4.286 5.92c0 3.229 2.143 8.072 4.286 8.072c1.165 -.05 1.799 -.538 3.214 -.538c1.406 0 1.607 .538 3.214 .538s4.286 -3.229 4.286 -5.381c-.03 -.011 -2.649 -.434 -2.679 -3.23c-.02 -2.335 2.589 -3.179 2.679 -3.228c-1.096 -1.606 -3.162 -2.113 -3.75 -2.153c-1.535 -.12 -3.032 1.077 -3.75 1.077c-.729 0 -2.036 -1.077 -3.214 -1.077z M12 4a2 2 0 0 0 2 -2a2 2 0 0 0 -2 2"/></svg></span><span class="wseg w-model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="wnet off" id="w-net"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="arc" d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg></span></span><span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-main"><div id="gear-project"><h3 data-i18n="gear.work"></h3><div class="gm-box"><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub" hidden></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><p class="gm-s" id="set-parallel-sub" hidden></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-parallel" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-agents-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-step" role="group" aria-labelledby="set-agents-label" dir="ltr"><button type="button" id="set-agents-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="set-agents" role="spinbutton" tabindex="0" aria-labelledby="set-agents-label" aria-describedby="set-agents-sub"></span><button type="button" id="set-agents-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="set-agents-sub" hidden></p><div class="gm-fail" id="fail-agents" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-push-guard-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-push-guard" data-i18n="gear.pushGuard"></label><button type="button" class="sw" id="set-push-guard" role="switch" aria-checked="false" aria-describedby="set-push-guard-sub set-push-guard-held"></button></div><p class="gm-s" id="set-push-guard-sub" hidden></p><p class="gm-s" id="set-push-guard-held" data-i18n="gear.pushGuardHeld" hidden></p><div class="gm-fail" id="fail-push-guard" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div></div></div><div id="gear-spend" hidden><h3 data-i18n="gear.spend"></h3><div class="gm-box"><button type="button" class="gm-row gm-go" id="credit-open" aria-controls="gear-credit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><span class="gm-b gm-h"><span class="gm-t" data-i18n="gear.credit"></span><span class="gm-s" id="credit-line"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><h3 data-i18n="gear.browser"></h3><div class="gm-box"><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub" hidden></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub" hidden></p></div></div></div><div class="gm-foot"><button type="button" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer" data-i18n-title="gear.reportSub"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="bug-body" d="M8 9h8a1.5 1.5 0 0 1 1.5 1.5V14a5.5 5.5 0 0 1-11 0v-3.5A1.5 1.5 0 0 1 8 9z"/><path d="M9 6.2a3 3 0 0 1 6 0"/><path d="m7.2 2.2 1.9 1.9M16.8 2.2l-1.9 1.9"/><path d="M6.5 13.5H2M22 13.5h-4.5M6.7 10 3.2 7.5M17.3 10l3.5-2.5M7.6 17.5 4 20.5M16.4 17.5l3.6 3"/></svg><span data-i18n="gear.report"></span></button><button type="button" id="help-open" aria-haspopup="dialog" aria-controls="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><span data-i18n="help.open"></span></button><span id="gear-version" hidden><span data-i18n="gear.version"></span> <bdi dir="ltr"></bdi></span></div></div><div id="gear-credit" hidden><div class="gm-top"><button type="button" class="gm-back" id="credit-back" data-i18n-aria-label="credit.back"><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><b data-i18n="credit.title"></b></div><div class="gm-row" id="credit-switch-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="credit-switch" data-i18n="credit.switch"></label><button type="button" class="sw" id="credit-switch" role="switch" aria-checked="false" aria-describedby="credit-switch-sub"></button></div><div class="cr-ask"><p class="gm-s" id="credit-switch-sub"></p><button type="button" id="credit-keep-off" data-i18n="credit.keepOff" hidden></button></div><div id="credit-command"></div><p class="gm-s gm-warn" id="credit-no-claude" data-i18n="credit.noClaude" hidden></p></div></div><div class="gm-row" id="credit-key-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" data-i18n="credit.key"></span><button type="button" class="act" id="credit-add"></button><button type="button" class="act no" id="credit-delete" data-i18n="credit.keyDelete"></button></div><p class="gm-s" id="credit-key-sub"></p><p class="gm-s" id="credit-only" data-i18n="credit.keyOnly"></p><div id="credit-howto"><button type="button" id="credit-help" aria-expanded="false" aria-controls="credit-steps"><span data-i18n="credit.help"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="credit-steps" hidden></div></div></div></div><div class="gm-row" id="credit-cap-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-cap-label" data-i18n="credit.cap"></span><button type="button" class="act" id="credit-cap-save" data-i18n="credit.capSave" hidden></button><span class="gm-usd" dir="ltr"><span aria-hidden="true">$</span><input type="text" id="credit-cap-field" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" data-i18n-aria-label="credit.capField" aria-describedby="credit-cap-problem"></span></div><p class="gm-s gm-bad" id="credit-cap-problem" role="status"></p><input type="range" class="gm-range" id="credit-cap-slider" min="0" max="100" step="5" aria-labelledby="credit-cap-label"><div class="gm-ticks" aria-hidden="true"><span>0</span><span>50</span><span>100</span></div><div id="credit-sums"><div class="gm-meter" id="credit-meter"><i></i></div><div class="gm-spent"><span id="credit-spent"></span><span id="credit-left"></span></div><p class="gm-s gm-warn" id="credit-full" hidden></p><p class="gm-s" id="credit-estimate" data-i18n="credit.estimate"></p></div></div></div><div class="gm-row" id="credit-at-once-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-at-once-label" data-i18n="credit.atOnce"></span><span class="gm-step" role="group" aria-labelledby="credit-at-once-label" dir="ltr"><button type="button" id="credit-at-once-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="credit-at-once" role="spinbutton" tabindex="0" aria-labelledby="credit-at-once-label" aria-describedby="credit-at-once-sub"></span><button type="button" id="credit-at-once-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="credit-at-once-sub"></p></div></div><div class="gm-row" id="credit-source-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg><div class="gm-b"><span class="gm-t" id="credit-source-label" data-i18n="credit.source"></span><span class="gm-seg" role="group" aria-labelledby="credit-source-label"><button type="button" data-credit-source="plan" data-i18n="credit.sourcePlan" hidden aria-pressed="false"></button><button type="button" data-credit-source="share" data-i18n="credit.sourceShare" aria-pressed="false"></button><button type="button" data-credit-source="credit" data-i18n="credit.sourceCredit" aria-pressed="false"></button></span><div id="credit-share"><div class="gm-n" id="credit-share-label" data-i18n="credit.ofTen"></div><span class="gm-seg" role="group" aria-labelledby="credit-share-label"><button type="button" data-credit-share="1" aria-pressed="false">1</button><button type="button" data-credit-share="3" aria-pressed="false">3</button><button type="button" data-credit-share="5" aria-pressed="false">5</button><button type="button" data-credit-share="7" aria-pressed="false">7</button><button type="button" data-credit-share="9" aria-pressed="false">9</button></span><div class="cr-two" id="credit-sides" aria-hidden="true"><i></i><i></i></div><div class="gm-spent"><span id="credit-side-plan"></span><span id="credit-side-credit"></span></div></div><p class="gm-s" id="credit-source-sub"></p></div></div><p class="gm-note" id="credit-note" role="status" hidden></p></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span></span>
   </div>
@@ -1542,10 +1592,14 @@
 <div class="stalebar" id="stalebar" role="status" hidden></div>
 
 <main class="page">
-  <!-- Every alert of the page in one strip (TASK-665): three counts, the most important alert and «All (N)»; opened, every row under its level. -->
-  <section class="astrip" id="astrip" tabindex="-1" data-i18n-aria-label="strip.aria"><div class="as-bar"><span class="as-counts" id="as-counts"></span><span class="as-sep" aria-hidden="true"></span><span class="as-live" role="status"><button type="button" class="as-top ok" id="as-top" aria-controls="alerts"></button></span><button type="button" class="as-toggle" id="as-toggle" aria-expanded="false" aria-controls="alerts" hidden></button></div><div class="as-body alerts" id="alerts" hidden><div class="as-grp" data-level="bad" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-bad"></button><div class="as-rows" id="as-rows-bad"><div id="alerts-bad"></div></div></div><div class="as-grp" data-level="warn" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-warn"></button><div class="as-rows" id="as-rows-warn"><div id="alerts-warn"></div></div></div><div class="as-grp" data-level="info" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-info"></button><div class="as-rows" id="as-rows-info"><div id="alerts-info"></div><div id="roleline" hidden></div><div id="sched" hidden></div><div id="phase0line" hidden></div></div></div><p class="as-note" data-i18n="strip.note"></p></div></section>
+  <!-- Every alert of the page in one strip (TASK-665): two counts (critical, info: what asks the owner is in the «Needs you» box, TASK-685), the most important alert and «All (N)»; opened, every row under its level. -->
+  <section class="astrip" id="astrip" tabindex="-1" data-i18n-aria-label="strip.aria"><div class="as-bar"><span class="as-counts" id="as-counts"></span><span class="as-sep" aria-hidden="true"></span><span class="as-live" role="status"><button type="button" class="as-top ok" id="as-top" aria-controls="alerts"></button></span><button type="button" class="as-toggle" id="as-toggle" aria-expanded="false" aria-controls="alerts" hidden></button></div><div class="as-body alerts" id="alerts" hidden><div class="as-grp" data-level="bad" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-bad"></button><div class="as-rows" id="as-rows-bad"><div id="alerts-bad"></div></div></div><div class="as-grp" data-level="info" hidden><button type="button" class="as-gh" aria-expanded="true" aria-controls="as-rows-info"></button><div class="as-rows" id="as-rows-info"><div id="alerts-info"></div><div id="roleline" hidden></div><div id="sched" hidden></div><div id="phase0line" hidden></div></div></div><p class="as-note" data-i18n="strip.note"></p></div></section>
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
+    <!-- «Needs you» (TASK-685, decision-445): everything that asks the owner, in one box at the top of the Work page. Three groups (the work
+         stops now, waits on your answer, when you are free), oldest first in each; one line per item with its main button, opened in place.
+         The first 5, then «All». Hidden when nothing asks. -->
+    <section class="panel needs" id="waitbox" tabindex="-1" hidden aria-labelledby="needs-title"><div class="ny-h"><h2 id="needs-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span data-i18n="needs.title"></span></h2><span class="cnt hot" id="dec-cnt">0</span><span class="cnt new" id="dec-new" hidden></span><span class="ny-order" data-i18n="needs.order"></span></div><div class="ny-list" id="decisions"></div><button type="button" class="ny-all" id="needs-all" aria-expanded="false" aria-controls="decisions" hidden></button><div class="ny-foot"><div class="ny-folds"><div id="later"></div><div id="working"></div><details class="sugg" id="todo-fold" hidden><summary><span data-i18n="todo.fold"></span><span class="num" id="todo-cnt"></span></summary><div id="todo"></div></details></div><span class="ny-hint" data-i18n="needs.hint"></span></div></section>
     <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
@@ -1572,8 +1626,7 @@
     </div>
   </div>
 </main>
-<!-- The "waiting on you" and suggestions panels open only from their icons in the header. -->
-<section class="panel waitzone dock" id="inbox-sec" role="dialog" tabindex="-1" hidden data-i18n-aria-label="inbox"><div class="ph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><h2 data-i18n="wait.zone"></h2><span class="cnt" id="dec-cnt">0</span></div><div class="list" id="waitbox"><div id="decisions"></div><div id="steps-sec" hidden><div id="steps"></div></div><details class="sugg" id="todo-fold" hidden><summary><span data-i18n="todo.fold"></span><span class="num" id="todo-cnt"></span></summary><div id="todo"></div></details><div id="working"></div><div id="later"></div></div></section>
+<!-- The suggestions panel opens only from its icon in the header. -->
 <section class="panel dock" id="ideas-sec" role="dialog" tabindex="-1" data-i18n-aria-label="ideas" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span data-i18n="ideas"></span></h2><span class="cnt" id="ideas-cnt">0</span><small class="tail" data-i18n="ideas.hint"></small></div><div class="list" id="ideas"></div></section>
 
 <div id="tip" role="tooltip" hidden></div>
@@ -1627,9 +1680,25 @@
     <p class="rp-newer" id="report-newer" hidden></p>
   </div>
   <div class="rp-foot" id="report-foot">
-    <a class="rp-go" id="report-send" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span data-i18n="report.send"></span></a>
+    <div class="rp-btns"><button type="button" class="rp-go" id="report-send-now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg><span data-i18n="report.sendNow"></span></button><a class="rp-go rp-alt" id="report-send" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span data-i18n="report.send"></span></a></div>
     <p class="rp-where" data-i18n="report.where"></p>
     <button type="button" class="rp-link" id="report-no-account" data-i18n="report.noAccount"></button>
+  </div>
+  <div class="drawer-body rp-now" id="report-now" hidden>
+    <h4 id="report-now-title" data-i18n="report.now.title" tabindex="-1"></h4>
+    <p class="rp-to" id="report-now-to"></p>
+    <div class="rp-issue"><span class="rp-k" data-i18n="report.now.issueTitle"></span><b id="report-issue-title" dir="auto"></b><span class="rp-k" data-i18n="report.now.issueBody"></span><pre id="report-issue-body" dir="auto"></pre></div>
+  </div>
+  <div class="rp-foot" id="report-now-foot" hidden>
+    <p class="rp-refused" id="report-refused" role="alert" hidden></p>
+    <div class="rp-btns"><button type="button" class="rp-go" id="report-now-go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg><span id="report-now-go-label"></span></button><button type="button" class="rp-go rp-alt" id="report-now-back" data-i18n="report.now.back"></button></div>
+    <button type="button" class="rp-link" id="report-now-github" data-i18n="report.now.useGithub" hidden></button>
+  </div>
+  <div class="drawer-body rp-step" id="report-done" hidden>
+    <span class="rp-step-ico rp-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+    <h4 id="report-done-title" data-i18n="report.done.title" tabindex="-1"></h4>
+    <p data-i18n="report.done.body"></p>
+    <a class="rp-link" id="report-done-open" target="_blank" rel="noopener noreferrer" data-i18n="report.done.open"></a>
   </div>
   <div class="drawer-body rp-step" id="report-step" hidden>
     <span class="rp-step-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span>
@@ -1679,6 +1748,16 @@ const placeOfError = (error, origin, event = {}) => {
   }
   return !error?.stack && String(event.filename || '').startsWith(`${origin}/`) && Number.isInteger(event.lineno) ? `anonymous ${event.lineno}:${Number(event.colno) || 0}` : 'other';
 };
+// (TASK-692) An error of this page's own code (not an extension's: place 'other') also raises the report alert. It is kept in this tab's
+// sessionStorage, so a reload, which an error often makes the owner do, keeps it; the newest PAGE_ERRORS_MAX, as { kind, place, count, at }.
+const PAGE_PROBLEMS_KEY = 'monitor-page-problems';
+const storedPageProblems = () => { try { const saved = JSON.parse(sessionStorage.getItem(PAGE_PROBLEMS_KEY) || '[]'); return Array.isArray(saved) ? saved.filter((one) => one && typeof one.kind === 'string' && typeof one.place === 'string' && Number.isFinite(one.at)) : []; } catch { return []; } };
+const keepPageProblem = (problem) => {
+  try {
+    const kept = storedPageProblems().filter((one) => !(one.kind === problem.kind && one.place === problem.place));
+    sessionStorage.setItem(PAGE_PROBLEMS_KEY, JSON.stringify([problem, ...kept].slice(0, PAGE_ERRORS_MAX)));
+  } catch {}
+};
 const notePageError = (error, event) => {
   try {
     const kind = PAGE_ERROR_KINDS.includes(error?.name) ? error.name : 'other';
@@ -1687,6 +1766,7 @@ const notePageError = (error, event) => {
     const count = at < 0 ? 1 : pageErrors.splice(at, 1)[0].count + 1;
     pageErrors.unshift({ kind, place, count, at: Date.now() });
     pageErrors.length = Math.min(pageErrors.length, PAGE_ERRORS_MAX);
+    if (place !== 'other') keepPageProblem({ kind, place, count, at: Date.now() });
   } catch {} // noting an error must never be one
 };
 window.addEventListener('error', (e) => notePageError(e.error, e));
@@ -1763,6 +1843,7 @@ const ICON = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   chev: '<path d="m15 18-6-6 6-6"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
+  sparkle: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4.3 4.3M14.1 14.1l4.3 4.3M18.4 5.6l-4.3 4.3M9.9 14.1l-4.3 4.3"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
@@ -1903,6 +1984,7 @@ const stepIn = (numbers, value, by) => (by > 0 ? numbers.find((n) => n > value) 
 const isCreditFull = (credit) => credit.leftUsd + (credit.reservedUsd || 0) < credit.minReserveUsd;
 const creditLine = (credit) => {
   if (!credit) return '';
+  if (credit.isUnsupported) return 'unsupported';
   if (credit.problem) return 'broken';
   if (credit.runs.some((run) => run.phase !== 'ended')) return 'running';
   if (!credit.enabled) return credit.key.saved ? 'offKey' : 'off';
@@ -2231,7 +2313,7 @@ const isBusy = (target) => {
 };
 
 // "waiting on you" is only what waits on a click from the OWNER. The moment the owner clicks, their part of the card is done: it leaves the
-// waiting list and the hand badge, and is listed under "waiting for the coordinator" while the coordinator has not closed the request.
+// waiting list and the tab title's count, and is listed under "waiting for the coordinator" while the coordinator has not closed the request.
 //   decide / user_done / delegate_step / skip_step: settled for good (a later done or rejected from the coordinator never brings the card back;
 //   but a delegate_step the coordinator rejected is the owner's step again)
 //   start_task / cancel_task / suggestion_to_decision: settled while the request is open (pending or picked) and fresh; an idea sent to
@@ -2367,7 +2449,7 @@ document.addEventListener('input', (e) => {
 /* decision-notes:begin */
 // The note field of a decision card. What the owner types goes to the coordinator: an option click sends it along
 // (the decide request carries it as "comment"), the send button (or Enter; Shift+Enter is a new line, and on a touch screen Enter
-// is always a new line) sends it alone as a "note" request: the card stays open, nothing is settled, the hand count stays.
+// is always a new line) sends it alone as a "note" request: the card stays open, nothing is settled, the count stays.
 // Drafts survive the re-render, like the answers to questions. The text is the owner's own: always escaped when drawn.
 const NOTE_MAX = 2000; // the server's limit
 const noteDrafts = new Map();
@@ -2408,7 +2490,7 @@ const answerBlock = (target, inDrawer = false) => {
   if (!n.answer) return `<div class="qa">${question}<div class="qa-wait">${ico('clock')}<span>${tx('answer.waiting')}</span></div></div>`;
   const isNew = isAnswerNew(n), isOpen = openAnswers.has(n.stamp);
   const more = inDrawer ? '' : `<button type="button" class="more-link" data-answer-more="${esc(n.stamp)}" aria-expanded="${isOpen}"${isOpen ? '' : ' hidden'}>${isOpen ? tx('answer.less') : tx('answer.more')}</button>`;
-  const read = isNew ? `<button type="button" class="act"${n.closed ? '' : ' data-close-list'} data-read-answer="${esc(n.stamp)}" data-target="${esc(target)}">${n.closed ? tx('answer.hide') : tx('since.read')}</button>` : '';
+  const read = isNew ? `<button type="button" class="act" data-read-answer="${esc(n.stamp)}" data-target="${esc(target)}">${n.closed ? tx('answer.hide') : tx('since.read')}</button>` : '';
   // in a card the sentence is its second line (closedRow); the details have no such line
   const closed = inDrawer && n.closed ? `<div class="qa-closed">${esc(closedText(n.closed))}</div>` : '';
   return `<div class="qa${isNew ? ' new' : ''}">${closed}${question}<div class="qa-a"><div class="qa-h">${ico('cornerUpLeft')}<span>${tx('answer.by')}</span>${isNew ? `<span class="pill">${tx('answer.new')}</span>` : ''}${agoC(n.answeredAt)}</div>`
@@ -2508,8 +2590,7 @@ document.addEventListener('input', (e) => {
 // "Full answer" only where the text is really cut; measured, so not while the panel is closed.
 const fitAnswers = () => document.querySelectorAll('.qa-t.cut').forEach((el) => { if (el.clientHeight) el.parentElement.querySelector('[data-answer-more]').hidden = el.scrollHeight <= el.clientHeight + 1; });
 // "Read": a click like the others for the server (token, origin), but it asks nothing of the coordinator. It shows at once and is taken back when it fails.
-// From the inbox list, a "Read" that arrived also closes the list, as an option click does.
-const readAnswer = async (target, fp, inList) => {
+const readAnswer = async (target, fp) => {
   const redraw = redrawAfterClick;
   readNow.set(target, fp);
   openAnswers.delete(fp);
@@ -2520,16 +2601,17 @@ const readAnswer = async (target, fp, inList) => {
     if (!res.ok) error = errText((await res.json().catch(() => ({}))).error, res.status);
   } catch { error = tx('send.noServer'); }
   if (error) { if (readNow.get(target) === fp) readNow.delete(target); showToast(tx('send.fail', { error })); redraw(); }
-  else if (inList && dockOpen === 'inbox') {
-    const here = document.activeElement === document.body || $('inbox-sec').contains(document.activeElement);
-    setDock(null);
-    if (here) $('inbox-btn').focus();
-  }
   tick(true);
 };
 document.addEventListener('click', (e) => {
   const read = e.target.closest('[data-read-answer]');
-  if (read) { readAnswer(read.dataset.target, read.dataset.readAnswer, read.matches('#inbox-sec [data-close-list]')); return; }
+  if (read) {
+    // the button goes away with the redraw: the keyboard stays on its line of the box, or on the box when the line went too
+    const line = read.closest('#waitbox .ny-it')?.dataset.ny, had = document.activeElement === read;
+    readAnswer(read.dataset.target, read.dataset.readAnswer);
+    if (had && line !== undefined && !$('waitbox').contains(document.activeElement)) ([...$('decisions').querySelectorAll('.ny-it')].find((it) => it.dataset.ny === line)?.querySelector('.ny-chev') || $('waitbox')).focus({ preventScroll: true });
+    return;
+  }
   const more = e.target.closest('[data-answer-more]');
   if (!more) return;
   const isOpen = !openAnswers.has(more.dataset.answerMore);
@@ -2655,7 +2737,7 @@ const postAction = async (body) => {
   } finally { clearTimeout(timer); }
 };
 // A note sent alone: a "note" request. The card stays open and keeps its buttons; the note shows on it, waiting for its answer.
-// Sent from the inbox panel, a note that arrived closes the panel just like an option click does (setDock(null)); a failed one leaves it open with its text.
+// Sent from a panel (a dock), a note that arrived closes the panel just like an option click does (setDock(null)); a failed one leaves it open with its text.
 const sendNote = async (target, inDock = false) => {
   const comment = String(noteDrafts.get(target) || '').trim();
   if (!comment || noteSending.has(target)) return;
@@ -2784,13 +2866,6 @@ const taskRow = (t, color, action = '', extra = '') => {
   </div>`;
 };
 
-/* hold-order:begin */
-// The rows (markup) in the order their items are on screen (`shown`); the ones not on screen follow, in their own order.
-const holdOrder = (rows, shown) => {
-  const at = (row) => { const i = shown.indexOf(/ data-item="([^"]*)"/.exec(row)?.[1]); return i < 0 ? shown.length : i; };
-  return [...rows].sort((a, b) => at(a) - at(b));
-};
-/* hold-order:end */
 const list = (items, render, emptyText) => items.length ? items.map(render).join('') : `<div class="empty">${emptyText}</div>`;
 
 let previous = null;
@@ -3215,7 +3290,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drawerId) { e.preventDefault(); closeDrawer(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.row[data-item]')) { e.preventDefault(); openItemRow(e.target); }
 });
-// Opening an item from the "waiting on you" or suggestions panel closes that panel first, so the details open with nothing in the way.
+// Opening an item from the suggestions panel closes that panel first, so the details open with nothing in the way.
 const openItemRow = (row) => {
   if (row.closest('.dock')) setDock(null);
   openDrawer(row.dataset.item);
@@ -3683,7 +3758,7 @@ const renderState = (s) => {
     <span class="dot" style="background:${w.handedBack ? 'var(--gray)' : w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
     <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(roleName(w))}" role="img" aria-label="${esc(roleName(w))}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
     <div class="grow">
-      <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
+      <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${w.permission ? permissionChip(w.permission) : ''}${workerProgress(w)}</div>
       <div class="sub"><span class="lastact" title="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}" role="img" aria-label="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}">${ico('clock')}${agoC(w.lastActivity)}</span>${w.changed ? ` · ${txn('worker.changed', w.changed)}` : ''}${w.note && (w.task || w.taskId) ? ` · ${bdi(esc(w.note))}` : ''} · ${agentName(w)}${w.worktrees?.length ? ` · <span class="eic muted">${ico('branch')}</span><span class="en">${esc(w.worktrees.join(', '))}</span>` : ''}${noResultNote(w)}</div>
     </div>
     ${agentStatusTag(w)}
@@ -3737,7 +3812,7 @@ const renderState = (s) => {
   renderUsage();
   renderProject(s);
 
-  // Inbox: everything waiting on the user — tasks to triage, then decisions, then manual steps.
+  // «Needs you»: every card that waits on the owner, each one a line of the box with its full card opened in place under it.
   const triageRow = (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc('inbox:triage:' + t.id)}">
     <span class="dot" style="background:var(--blue)"></span>
     <div class="grow"><div class="title">${tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: ownText(t.title) })}</div><div class="sub">${tx('triage.sub')} · ${agoI(t.updated_date || t.created_date)}${openStart(t.id) ? '' : t.deferred ? ` · ${tx('deferred.f')}` : reqStatus(t.id)}</div>${openStart(t.id) ? waitLine(openStart(t.id)) : ''}</div>
@@ -3756,7 +3831,6 @@ const renderState = (s) => {
     ${answerBlock(d.id)}
   </div>`;
   const isAnswered = (d) => newAnswers.has(d.id);
-  const answeredRows = newestDecisionsFirst(s.decisions.filter(isAnswered)).map((d) => (openDecisions.includes(d) || deferredDecisions.includes(d) ? decisionRow(d) : closedRow(d)));
   // quiet tags on a manual step: its task is finished (a hint for the coordinator: merge, deploy and the live check can still need the owner), or it has been open for 7 days (the coordinator should sweep it); both are hints, the card still shows and counts
   const STEP_OLD_MS = 7 * 24 * 3600 * 1000;
   const stepTags = (u) => `${u.taskDone ? ` · <span class="req stale">${tx('ua.taskDone')}</span>` : ''}${Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_MS ? ` · <span class="req stale">${tx('ua.old')}</span>` : ''}`;
@@ -3770,12 +3844,12 @@ const renderState = (s) => {
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
     <div class="acts">${u.isQuestion ? '' : actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${stepButtons(u)}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
-  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...askingDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow), ...openDecisions.filter((d) => d.withCoordinator && !isAnswered(d)).map(decisionRow)];
   const waitingCard = (kind) => (card) => ({ id: card.id, title: String(card.title || card.id), kind, at: card.date || card.created_date || card.createdAt || card.updated_date || '' });
   waitingNow = [...toTriage.map(waitingCard('task')), ...askingDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
   if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderBrowserSettings(); }
 
-  // Manual steps: compact rows (title + one-line detail; click for the full text), grouped by a shared «Prefix:».
+  // A manual step opened in place: its full text, the command to copy, the pictures, and every button.
+  // Steps that share a «Prefix:» (two or more) are one line of the box, opened to each step under its short title.
   const STEP_PREFIX = /^([^:：]{2,24}?)\s*[:：]\s+(.+)$/;
   const stepRow = (u, shortTitle) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
@@ -3786,27 +3860,52 @@ const renderState = (s) => {
       ${phraseBox(u)}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : delegateButton(u)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
-  const laterStepRow = (u) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
-    <span class="dot" style="background:var(--amber)"></span>
-    <div class="grow"><div class="title">${ownText(u.title)}</div>
-      <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)} · ${tx('deferred.f')}</div></div>
-    <div class="acts">${actButton(tx('btn.restore'), 'undefer_user_action', u.id)}</div>
-  </div>`;
-  const groups = new Map();
-  for (const u of steps) {
-    const m = u.title.match(STEP_PREFIX);
-    const key = m ? m[1].trim() : '';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(u);
-  }
-  const stepsHtml = [...groups.entries()].map(([key, items]) => {
-    if (!key || items.length < 2) return items.map((u) => stepRow(u)).join('');
-    const gid = `steps:${key}`;
-    const busy = items.filter((u) => isBusy(u.id)).length;
-    return `<details class="grp" data-grp="${esc(gid)}"${grpOpen(gid) ? ' open' : ''}><summary>${ownText(key)} (${txn('steps.count', items.length)})${busy ? `<span class="sub">${tx('steps.busy', { n: busy })}</span>` : ''}</summary>${items.map((u) => stepRow(u, u.title.match(STEP_PREFIX)[2])).join('')}</details>`;
-  }).join('');
-  $('steps-sec').hidden = !steps.length && !deferredUserActions.length;
-  setHtml('steps', stepsHtml);
+  // The cards, in the box's groups (pane-logic: orderNeeds puts them in order):
+  //   stop: a typed question (the one who asked waits for the answer);
+  //   reply: decisions (the janitor's too), tasks that need a decision, manual steps, a test run that outlived its starter's agent;
+  //   free: a step whose task is finished or that is a week old (a hint for the coordinator: it may only need sweeping).
+  // A card the coordinator holds now (with the coordinator) waits on nobody here: it is listed in «Answered, with the coordinator».
+  const cardAt = (card) => card.date || card.created_date || card.createdAt || card.updated_date || '';
+  const choiceLabel = (d) => tx('needs.btn.choose', { n: (d.options || []).length >= 2 ? d.options.length : 2 }); // two options or more, else Approve and Reject
+  const decisionSub = (d) => `<span class="en">${esc(d.id)}</span>${d.summary ? ` · ${bdi(esc(d.summary))}` : ''}`;
+  const decisionItem = (d) => {
+    const answered = isAnswered(d), open = openDecisions.includes(d) || deferredDecisions.includes(d);
+    return { key: `decision:${d.id}`, id: d.id, group: 'reply', unread: answered, at: cardAt(d), tag: [tx('chip.decision'), 't-dec'], title: ownText(d.title), sub: decisionSub(d),
+      main: openLine(answered ? tx('needs.btn.read') : choiceLabel(d)), detail: answered && !open ? closedRow(d) : decisionRow(d) };
+  };
+  const STEP_OLD_FOR_BOX_MS = 7 * 24 * 3600 * 1000;
+  const stepGroup = (u) => (u.taskDone || Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_FOR_BOX_MS ? 'free' : 'reply');
+  const stepItem = (u) => ({ key: `user:${u.id}`, id: u.id, group: stepGroup(u), at: u.createdAt || '', tag: [tx('chip.step'), 't-step'], title: ownText(u.title), sub: u.detail ? bdi(esc(u.detail)) : '',
+    main: actButton(tx('btn.done'), 'user_done', u.id, null, 'ok'), detail: stepRow(u) });
+  const stepItems = (list) => {
+    const groups = new Map();
+    for (const u of list) { const key = u.title.match(STEP_PREFIX)?.[1].trim() || ''; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(u); }
+    return [...groups.entries()].flatMap(([key, items]) => {
+      if (!key || items.length < 2) return items.map(stepItem);
+      const busy = items.filter((u) => isBusy(u.id)).length;
+      const at = items.map((u) => u.createdAt || '').filter(Boolean).sort()[0] || '';
+      return [{ key: `steps:${key}`, id: '', group: items.some((u) => stepGroup(u) === 'reply') ? 'reply' : 'free', at, tag: [tx('chip.step'), 't-step'], title: ownText(key),
+        sub: esc(`${txn('steps.count', items.length)}${busy ? ` ${tx('steps.busy', { n: busy })}` : ''}`), main: openLine(tx('needs.btn.open')),
+        detail: items.map((u) => stepRow(u, u.title.match(STEP_PREFIX)[2])).join('') }];
+    });
+  };
+  const questionItem = (u) => ({ key: `user:${u.id}`, id: u.id, group: 'stop', at: u.createdAt || '', tag: [tx('chip.question'), 't-step'], title: ownText(u.title), sub: u.detail ? bdi(esc(u.detail)) : esc(tx('needs.questionSub')),
+    main: openLine(tx('needs.btn.answer'), 'answer'), detail: userRow(u) });
+  const triageItem = (t) => ({ key: `task:${t.id}`, id: t.id, group: 'reply', at: t.updated_date || t.created_date || '', tag: [tx('chip.task'), 't-task'], title: tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: ownText(t.title) }), sub: esc(tx('triage.sub')),
+    main: openStart(t.id) ? openLine(tx('needs.btn.open')) : actButton(tx('btn.start'), 'start_task', t.id, null, 'ok'), detail: triageRow(t) });
+  // A test run that outlived the agent that started it (decision-443; the janitor asks about it after an hour, TASK-681). «Stop it»
+  // is a request to the coordinator (stop_test): the server never stops a process from the page. state.orphanTests is not sent yet;
+  // this line shows once the server sends it: [{ pid, startedAt, folder, task }].
+  // «Stop it» clicked: the run waits for the coordinator, in «Waiting for the coordinator», like an answered card
+  const stopAsked = (pid) => { const r = requestsByTarget.get(pid); return !!r && r.type === 'stop_test' && openFreshRequest(r, freshness.now, freshness.staleAfterMs); };
+  const orphanItem = (r) => {
+    const pid = String(r.pid);
+    const sub = [tx('needs.orphan.pid', { pid }), r.folder ? tx('needs.orphan.folder', { folder: r.folder }) : '', r.task ? tx('needs.orphan.owner', { id: r.task }) : ''].filter(Boolean);
+    return { key: `test:${pid}`, id: pid, group: 'reply', at: r.startedAt || '', tag: [tx('needs.tag.test'), 't-alert'], title: esc(tx('needs.orphan.title', { time: ago(r.startedAt) })), sub: bdi(esc(sub.join(' · '))),
+      main: actButton(tx('needs.btn.stopTest'), 'stop_test', pid, null, 'ok'),
+      detail: `<div class="ny-ad"><p>${esc(tx('needs.orphan.detail'))}</p><p${lineDir(sub.join(' · '))}>${esc(sub.join(' · '))}</p>${reqStatus(pid)}<span class="acts">${actButton(tx('needs.btn.stopTest'), 'stop_test', pid, null, 'ok')}</span></div>` };
+  };
+  needCards = [...s.decisions.filter(isAnswered).map(decisionItem), ...askingDecisions.filter((d) => !isAnswered(d)).map(decisionItem), ...toTriage.map(triageItem), ...questions.map(questionItem), ...stepItems(steps), ...(s.orphanTests || []).filter((r) => !stopAsked(String(r.pid))).map(orphanItem)];
   const suggestionRow = (sg) => `<div class="row" data-item="${esc(sg.id)}" tabindex="0" data-key="${esc('inbox:sugg:' + sg.id)}">
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title">${ownText(sg.title)}</div>
@@ -3822,26 +3921,26 @@ const renderState = (s) => {
   // "in progress": the owner already answered these and the coordinator picked the answer up. Shown apart, collapsed, never counted as
   // waiting. Each row keeps its request line (and the "old, check it" tag when it was picked long ago).
   // "waiting for the coordinator": the owner's clicks that arrived and that the coordinator has not closed yet. Built from the requests
-  // (a decision the server already closed is not in the lists), never counted in the hand icon.
+  // (a decision the server already closed is not in the lists), never counted in the tab title.
   const cardOf = (id) => s.decisions.find((d) => d.id === id) || allUserActions.find((u) => u.id === id) || s.tasks.find((t) => t.id === id) || allSuggestions.find((x) => x.id === id) || null;
   const idea = [tx('chip.suggestion'), ''];
-  const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'], accept_suggestion: idea, suggestion_to_decision: idea, dismiss_suggestion: idea, defer_suggestion: idea, undefer_suggestion: idea };
+  const coordKinds = { stop_test: [tx('needs.tag.test'), 't-alert'], decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'], accept_suggestion: idea, suggestion_to_decision: idea, dismiss_suggestion: idea, defer_suggestion: idea, undefer_suggestion: idea };
   const coordRow = (r) => {
     const card = cardOf(r.target);
     const [label, cls] = (card || r).isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
-    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${ownText(card?.title || r.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
+    const title = r.type === 'stop_test' ? esc(tx('needs.orphan.pid', { pid: r.target })) : ownText(card?.title || r.title || r.target);
+    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${title}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
   };
   const coordRequests = [...requestsByTarget.values()].filter((r) => coordKinds[r.type] && openFreshRequest(r, freshness.now, freshness.staleAfterMs));
-  const workingRows = coordRequests.filter((r) => !r.writing).map(coordRow);
+  const workingRows = [...coordRequests.filter((r) => !r.writing).map(coordRow), ...openDecisions.filter((d) => d.withCoordinator && !isAnswered(d)).map(decisionRow)];
   setHtml('working', workingRows.length ? `<details class="sugg" id="wait-working"${waitWorkingOpen ? ' open' : ''}><summary>${tx('working.title', { n: workingRows.length })} <span class="sub">${tx('working.hint')}</span></summary>${workingRows.join('')}</details>` : '');
   setHtml('later', laterRows.length ? `<details class="sugg" id="wait-later"${waitLaterOpen ? ' open' : ''}><summary>${tx('later.title', { n: laterRows.length })}</summary>${laterRows.join('')}</details>` : '');
-  // While the pointer is over the cards none of them moves under it: they keep their order, and a new one comes last.
-  const cardsInPlace = $('decisions').matches(':hover') ? holdOrder(inbox, [...$('decisions').children].map((el) => el.dataset.item)) : inbox;
-  setHtml('decisions', cardsInPlace.length ? cardsInPlace.join('') : `<div class="empty">${tx('inbox.empty')}</div>`);
+  needFolds = workingRows.length + laterRows.length + todo.length; // the ready tasks' fold alone keeps the box
+  paintNeeds();
   loadRecommendations(openDecisions);
   markRecommended();
 
-  // An error while drawing one of these zones must not stop the hand count, the tab title and the alerts, which come after them.
+  // An error while drawing one of these zones must not stop the box, the tab title and the alerts, which come after them.
   for (const [zone, draw] of [['machine', () => renderMachine(s.machine)], ['feed', () => renderFeed(s.feed || [])], ['now', () => renderNow(s)]]) {
     try { draw(); } catch (error) { console.error(`monitor: drawing "${zone}" failed`, error); }
   }
@@ -3850,12 +3949,11 @@ const renderState = (s) => {
   // Full text on hover wherever the two-line clamp cuts a secondary line (titles wrap and are never cut).
   document.querySelectorAll('.sub').forEach((el) => { if (!el.closest('#waitbox, #all-tasks, #tests')) el.title = el.textContent.trim(); });
 
-  // Flash on meaningful changes (task status, new decision, worker start/stop); pulse the hand when a new card waits on the owner
-  // (also on the first look, when something already waits). The sound is for a new waiting card only here (a failed gate: checkNotifications).
+  // Flash on meaningful changes (task status, new decision, worker start/stop). The sound is for a new waiting card only here (a failed
+  // gate: checkNotifications).
   const keys = new Set([...document.querySelectorAll('[data-key]')].map((el) => el.dataset.key));
   const waitingIds = waitingNow.map((card) => card.id);
   const freshWaiting = freshWaitingIds(prevWaitingIds, waitingIds, requestsByTarget, Date.now());
-  if (freshWaiting.length || (!prevWaitingIds && waitingIds.length)) pulseHand();
   if (previous) {
     document.querySelectorAll('[data-key]').forEach((el) => { if (!previous.has(el.dataset.key)) el.classList.add('flash'); });
     if (worthSound(freshWaiting, [])) soundOnce(beep, soundDefer);
@@ -4004,15 +4102,17 @@ const creditFailure = (run) => {
   const isWaiting = run.review === 'waits' && CUT_SHORT.includes(run.outcome);
   return { kind: 'run', level: why ? 'bad' : runLevel(run.outcome), outcome: run.outcome, why, isWaiting, status: run.status || 0, error: run.error || '' };
 };
-// The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
+// The alerts, worst first. A card waiting on the owner is not one of them: it is a line of the «Needs you» box.
 // The kinds of the server's health list (lib/health.js KINDS), and those drawn as one line for all their tasks, with where that line leads.
 const HEALTH_KINDS = ['codeGone', 'watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
 const HEALTH_LISTS = { undelivered: 'now-sec', ready: 'remaining-sec' };
 const earliest = (a, b) => (!a ? b || '' : !b ? a : Date.parse(b) < Date.parse(a) ? b : a);
 // since: when the problem began, where the data says it (a failed row, a gate's end, the server's health list); the strip shows it.
-const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', creditLostAt = '', keyAccepted = false, hidden = [], health = [] }) => {
+const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', creditLostAt = '', keyAccepted = false, hidden = [], health = [], permissionWaits = [] }) => {
   const alerts = [];
   if (lost) alerts.push({ level: 'bad', kind: 'lost' });
+  // Claude Code waits for the user's permission: only the user can answer, and not here (lib/permission-wait.js)
+  for (const wait of permissionWaits) alerts.push({ level: 'warn', kind: 'permission', id: wait.id, agent: Boolean(wait.agent), tool: wait.tool || '', since: wait.at || '' });
   // a state file of the server that does not parse (state.stateWarnings): shown from its last good copy, or empty when there is none
   for (const warning of stateWarnings) {
     if (!warning.kind || warning.kind === 'stateFile') alerts.push({ level: warning.from === 'none' ? 'bad' : 'warn', kind: 'stateFile', id: warning.name, name: warning.name, from: warning.from });
@@ -4020,7 +4120,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     else alerts.push({ ...warning, level: warning.kind === 'git' ? 'warn' : 'bad', id: `${warning.kind}:${warning.name}` });
   }
   // errors of AgentDesk itself (state.problems): one line for the newest, whatever their number
-  if (problems.length) alerts.push({ level: 'warn', kind: 'problem', id: problems[0].key, source: problems[0].source, at: problems[0].at, since: problems[0].at });
+  if (problems.length) alerts.push({ level: 'warn', kind: 'problem', id: problems[0].key, source: problems[0].source, origin: problems[0].origin || 'hook', at: problems[0].at, since: problems[0].at });
   const failedRows = rows.filter((row) => row.state === 'fail');
   // One banner per failure: tasks that failed in the same gate (several merges in one MAIN run) share it, nothing said twice.
   // A mark names one failure: hiding it does not hide the next one of the same task.
@@ -4066,8 +4166,14 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     const mark = `side:${agent.id}:${agent.endedAt || ''}`;
     if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec', since: agent.endedAt || '' });
   }
-  // the load level is the server's (lib/load-level.js, from the core count, with the danger state's time rule): high amber, danger red
-  if (machine.level === 'high' || machine.level === 'danger') alerts.push({ level: machine.level === 'danger' ? 'bad' : 'warn', kind: 'load', load: Number(machine.one) || 0 });
+  // the load level is the server's (lib/load-level.js, from the core count, with the danger state's time rule): high amber, danger red.
+  // A reading above the danger line is red at once. guard.active says the load guard acts; with no guard (turned off, or a server that
+  // only reads) the server says danger from one reading, so nothing about 20 s or the guard is promised then (TASK-697).
+  if (machine.level === 'high' || machine.level === 'danger') {
+    const line = machine.limits?.danger;
+    const say = machine.level === 'danger' ? (machine.guard?.active ? 'acting' : 'over') : Number(machine.one) > line ? 'soon' : '';
+    alerts.push({ level: say ? 'bad' : 'warn', kind: 'load', load: Number(machine.one) || 0, ...(say ? { say, line } : {}) });
+  }
   const isSaidByKey = KEY_REFUSALS.includes(creditStop) && isKeyRefusalSaid; // the alert of the tasks it stopped says it
   if (creditStop && creditStop !== 'owner' && !isSaidByKey) alerts.push({ level: 'warn', kind: 'creditStopped', why: creditStop, go: 'credit' }); // the owner knows about the own stop
   // A stop took the owner's yes (never an end that the owner chose): said until × or the owner acts on it.
@@ -4188,6 +4294,20 @@ const stallBadge = (stall) => {
   const tip = tx('stall.tip', { quiet: stall.quietMin, limit: stall.limitMin });
   return `<span class="stall ${stall.level}" title="${esc(`${label} · ${tip}`)}">${ico(stall.level === 'bad' ? 'alert' : 'timer')}${esc(label)}</span>`;
 };
+// Claude Code asks the user before it goes on. A question or a plan to approve waits for an answer, any other tool for a permission.
+const asksAnswer = (tool) => tool === 'AskUserQuestion' || tool === 'ExitPlanMode';
+// an MCP tool: its own name, without the server's; a question or a plan says it already
+const toolName = (tool) => (asksAnswer(tool) ? '' : String(tool || '').split('__').pop());
+const permissionChip = (wait) => {
+  if (!wait) return '';
+  const label = asksAnswer(wait.tool) ? tx('perm.answer') : tx('perm.wait');
+  const tip = tx('perm.tip', { ago: ago(wait.at) });
+  const name = toolName(wait.tool);
+  // one span for the words, so that they wrap as a sentence in a narrow cell and not as three columns
+  return `<span class="stall warn perm" title="${esc([label, name, tip].filter(Boolean).join(' · '))}">${ico('hand')}<span>${esc(label)}${name ? ` · <span class="en">${esc(name)}</span>` : ''} · ${agoC(wait.at)}</span></span>`;
+};
+// A task's row has one agent's name, and another of its agents can be the one that waits.
+const waitOfRow = (row) => row.agent?.permission || (lastState?.workers || []).find((w) => w.permission && String(w.taskId || '').toUpperCase() === row.id)?.permission;
 const stallClass = (agent) => (agent?.stall ? ` stalled-${agent.stall.level}` : '');
 const num = (value, cls = '') => `<span class="num${cls ? ` ${cls}` : ''}">${value}</span>`;
 const DASH = '<span class="ox-dash">—</span>';
@@ -4268,7 +4388,7 @@ const alsoRow = (r, a) => {
   const said = (a.note || '').replace(new RegExp(`^${r.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" role="button" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${a.handedBack ? stIcon('back', HANDED_BACK) : stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
-    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${subMark(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
+    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${subMark(a)}${permissionChip(a.permission)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, a.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(a.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -4280,7 +4400,7 @@ const waitingOnChip = (r) => (rowStatusKind(r) === 'dep' ? `<span class="ox-wo" 
 // A run on the owner's Console credit (lib/credit-claims.js), said on its row: it is not an agent of the plan.
 const creditMark = (a, words = tx('credit.mark')) => (a?.credit ? `<span class="cr-mark" role="img" title="${esc(words)}" aria-label="${esc(words)}">${ico('key')}API</span>` : '');
 // An agent started on the subscription past Console credit first, with its [sub: reason] (TASK-659): the owner sees each bypass and why.
-const subMark = (a) => (a?.creditReason && !a.credit ? `<span class="ox-wo cr-sub" role="img" title="${esc(tx('credit.subMark', { reason: a.creditReason }))}" aria-label="${esc(tx('credit.subMark', { reason: a.creditReason }))}">${ico('key')}sub</span>` : '');
+const subMark = (a) => (a?.creditReason && !a.credit ? `<span class="cr-mark cr-sub" role="img" title="${esc(tx('credit.subMark', { reason: a.creditReason }))}" aria-label="${esc(tx('credit.subMark', { reason: a.creditReason }))}">${ico('sparkle')}${ico('user')}</span>` : '');
 // The work of a run on Console credit that has ended (row.credit, from the server; the older ones from /api/credit): that it ended, and
 // whether it still waits for the coordinator's review. The green check is for work that is merged, and for work that waits with nothing the
 // second model wants changed; what that model said is an opinion and approves nothing. A folder that is gone proves no review. Once the backlog
@@ -4383,7 +4503,7 @@ const opsRow = (r) => {
   const states = stageStates(r, labels.length).map((state) => (isBack && state === 'run' ? 'back' : state));
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" role="button" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(isBack ? 'back' : st, isBack ? HANDED_BACK : isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' ? subMark(a) : ''}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' ? subMark(a) : ''}${permissionChip(waitOfRow(r))}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${isBack ? HANDED_BACK : pipeWhat(r)}${!isBack && p.step ? ` · ${p.step}` : ''}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(states, cap)}<span class="sl ${r.state}"${bdiDir(isBack ? HANDED_BACK : doing)}>${isBack ? bdi(esc(HANDED_BACK)) : `<span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}`}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -4428,7 +4548,7 @@ const looseRow = (a) => {
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
   return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
     ${stIcon(icon, isBack ? HANDED_BACK : phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
-    <span class="ox-t ids">${NO_ID}${phase === 'run' ? stallBadge(a.stall) : ''}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}</span>
+    <span class="ox-t ids">${NO_ID}${a.permission ? permissionChip(a.permission) : ''}${phase === 'run' ? stallBadge(a.stall) : ''}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}</span>
     <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(isBack ? HANDED_BACK : p.step || what)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${time}</span>
   </div>`;
@@ -4456,7 +4576,7 @@ const agentRow = (w) => {
   const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0" role="button"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${taskSign(isHeldRun(w) ? 'wait' : w.handedBack ? 'back' : 'run', isHeldRun(w) ? verb : w.handedBack ? HANDED_BACK : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${subMark(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.task?.title || w.note || verb)}>${esc(w.task?.title || w.note || verb)}</bdi></span>
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${subMark(w)}${permissionChip(w.permission)}${stallBadge(w.stall)}<bdi${bdiDir(w.task?.title || w.note || verb)}>${esc(w.task?.title || w.note || verb)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, w.handedBack ? 'ended' : 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(w.handedBack ? HANDED_BACK : p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -4569,15 +4689,31 @@ const renderShipped = (s) => {
     + (s.today ? (ids.length ? `<div class="ox-kv line"><span class="k">${tx('today.deployed')}</span>${num(ids.length)}${ids.map((id) => `<button type="button" class="feed-ref en" data-ref="${esc(id)}" title="${esc(titleOf(id))}">${esc(id)}</button>`).join('')}</div>` : s.today.deploys ? '' : `<div class="empty line">${noDeployText(s)}</div>`) : ''));
 };
 
-// ---- A report about AgentDesk itself. The monitor sends nothing: the owner reads what will go, then a link opens the project's
-// GitHub form with everything filled in, and the owner presses Create there. The errors come from the server already cleaned (state.problems).
+// ---- A report about AgentDesk itself. Nothing is sent without the owner's click: the owner reads what will go, then either a link opens
+// the project's GitHub form with everything filled in and the owner presses Create there, or «Send now» shows the exact text and its own
+// button has the server send it with the owner's gh (lib/report-send.js). The errors come from the server already cleaned (state.problems),
+// and the page's own from keepPageProblem (kind and place only).
 /* report:begin */
 const REPORT_NEW_ISSUE = 'https://github.com/m-desouki/AgentDesk/issues/new';
 const REPORT_URL_MAX = 6000; // GitHub refuses a longer address; an Arabic letter takes six characters in it
 const REPORT_TITLE_MAX = 80;
 const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored, or reported, stays quiet this long
-// The parts the hooks are named by in the log, in the words of a report (English: the form is one page for everyone).
-const problemText = (problem) => [`Hook: ${problem.source}${problem.event ? ` (${problem.event})` : ''}`, `Error: ${problem.message}`, `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in the last 24 hours`].join('\n');
+// The part that failed, in the words of a report (English: the form is one page for everyone): a hook by its name in the log, the
+// server by the label of its log line (lib/server-errors.js), the page as `page`. origin: 'hook' (also when it is missing), 'server', 'page'.
+const problemText = (problem) => [
+  problem.origin === 'server' || problem.origin === 'page' ? `Part: ${problem.origin === 'page' ? 'page' : `monitor server, ${problem.source}`}` : `Hook: ${problem.source}${problem.event ? ` (${problem.event})` : ''}`,
+  `Error: ${problem.message}`,
+  problem.origin === 'page' ? `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in this page` : `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in the last 24 hours`,
+].join('\n');
+// A page error kept by keepPageProblem, as a problem of the report: kind, function and line:col, never its message.
+const pageProblemOf = ({ kind, place, count, at }) => ({ key: `page:${kind}:${place}`, origin: 'page', source: 'page', event: '', message: `${kind} in ${place}`, count: Number.isInteger(count) && count > 0 ? count : 1, at: new Date(at).toISOString() });
+// Errors that have an alert of their own are not named twice: a janitor run that failed while the health list says so (janitorFailed),
+// a state file that does not parse while the stateFile alert shows it.
+const withoutOwnAlerts = (problems, { health = [], stateWarnings = [] } = {}) => (problems || []).filter((problem) => !(
+  (problem.source === 'janitor run failed' && health.some((item) => item.kind === 'janitorFailed'))
+  || (problem.source === 'state file' && stateWarnings.some((warning) => !warning.kind || warning.kind === 'stateFile'))));
+// The server's errors and this page's, the newest first.
+const allProblems = (serverProblems, pageProblems) => [...(serverProblems || []), ...(pageProblems || []).map(pageProblemOf)].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 const cutText = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text; };
 // The marks lib/problem-report.js and lib/redact.js write in place of what they hide, and the kind of thing each one hides.
 const REPORT_MARKS = /<(project|state|plugin|path|user|name|host|url|email|ip|text)>|\*\*\*/g;
@@ -4630,7 +4766,7 @@ const maskTyped = (text) => MASK_BARE.reduce((out, pattern) => out.replace(patte
   .replace(MASK_USER_PASSWORD, '$1$2$3:***$2')
   .replace(MASK_URL_PASSWORD, '$1:***@')
   .replace(MASK_AUTH_HEADER, '$1***')
-  .replace(MASK_BEARER, (match, scheme, value) => (maskLooksSecret(value) ? `${scheme} ***` : match))
+  .replace(MASK_BEARER, (match, scheme, value) => (/^[A-Za-z][a-z]+$/.test(value) ? match : `${scheme} ***`)) // a plain word stays, as in lib/redact.js prose
   .replace(MASK_AR_PASSWORD, '$1***')
   .replace(MASK_COOKIE, '$1***')
   .replace(MASK_JSON, (match, quote, name, separator, value) => (value.replace(/^["']|["']$/g, '') === '***' ? match : `${quote}${name}${quote}${separator}${/^["']/.test(value) ? `${value[0]}***${value[0]}` : '***'}`))
@@ -4663,7 +4799,11 @@ const shortAbout = (about) => `AgentDesk ${about.version || '?'} · ${String(abo
 // .github/ISSUE_TEMPLATE: monitor_report.yml for a problem, feature_request.yml for a suggestion.
 //   -> { missing: the first empty field that must be filled, what and details: the two boxes of the form, text: the whole report for the
 //        clipboard, url, trimmed: the diagnostics lost lines to fit in the address, long: even without them it does not fit, so the form
-//        opens with the title only }
+//        opens with the title only, issue: { title, body, long } for «Send now», long: it does not fit in a request even without diagnostics }
+// The bytes a «Send now» request takes (UTF-8 of its JSON); the server takes 32 KiB in a request.
+const REPORT_SEND_MAX = 30000;
+const SENT_FROM = '_Sent from the AgentDesk monitor._';
+const sendSize = (issue) => { let n = 0; for (const ch of JSON.stringify({ title: issue.title, body: issue.body })) { const code = ch.codePointAt(0); n += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4; } return n; };
 const buildReport = (values, about, problem = null, diagnostics = '') => {
   const clean = (text) => { const s = String(text || ''); return (s.toWellFormed ? s.toWellFormed() : s).trim(); }; // older browsers lack toWellFormed
   const address = (params) => `${REPORT_NEW_ISSUE}?${Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`;
@@ -4673,7 +4813,8 @@ const buildReport = (values, about, problem = null, diagnostics = '') => {
     const full = address(fields);
     const long = full.length > REPORT_URL_MAX;
     const details = `AgentDesk ${about.version || '?'}`;
-    return { idea: true, missing: !idea ? 'idea' : !why ? 'why' : '', what: [idea, why].filter(Boolean).join('\n\n'), details, text: [idea, why, details].filter(Boolean).join('\n\n'), trimmed: false, long, url: long ? address({ template: fields.template, version: fields.version }) : full };
+    const issue = { title: fields.title, body: ['### What are you trying to do, and what gets in the way?', '', why, '', '### What would you like to see?', '', idea, '', '### AgentDesk version', '', fields.version || '?', '', SENT_FROM].join('\n') };
+    return { idea: true, missing: !idea ? 'idea' : !why ? 'why' : '', what: [idea, why].filter(Boolean).join('\n\n'), details, text: [idea, why, details].filter(Boolean).join('\n\n'), trimmed: false, long, url: long ? address({ template: fields.template, version: fields.version }) : full, issue: { ...issue, long: sendSize(issue) > REPORT_SEND_MAX } };
   }
   const main = maskTyped(clean(problem ? values.what : values.note));
   const note = problem ? maskTyped(clean(values.note)) : '';
@@ -4687,13 +4828,19 @@ const buildReport = (values, about, problem = null, diagnostics = '') => {
   while (url.length > REPORT_URL_MAX && kept > 0) { kept -= 1; url = address({ ...base, what, details: detailsOf(kept) }); }
   const long = url.length > REPORT_URL_MAX;
   const text = [base.title, what, versionLine, lines.length ? `\`\`\`text\n${lines.join('\n')}\n\`\`\`` : ''].filter(Boolean).join('\n\n');
-  return { missing: main ? '' : problem ? 'what' : 'note', what, details: detailsOf(lines.length), text, trimmed: !long && kept < lines.length, long, url: long ? address({ ...base, details: versionLine }) : url };
+  // «Send now» (gh): the same two boxes as the form, as GitHub writes them; the diagnostics lose their last lines when it does not fit
+  const issueOf = (shown) => ({ title: base.title, body: ['### What happened', '', what, '', '### Details from the monitor', '', '```text', detailsOf(shown), '```', '', SENT_FROM].join('\n') });
+  let sendKept = lines.length;
+  let issue = issueOf(sendKept);
+  while (sendSize(issue) > REPORT_SEND_MAX && sendKept > 0) { sendKept -= 1; issue = issueOf(sendKept); }
+  return { missing: main ? '' : problem ? 'what' : 'note', what, details: detailsOf(lines.length), text, trimmed: !long && kept < lines.length, long, url: long ? address({ ...base, details: versionLine }) : url, issue: { ...issue, long: sendSize(issue) > REPORT_SEND_MAX } };
 };
 // The errors the owner has not ignored or reported lately. quiet: { key: when }.
 const openProblems = (problems, quiet, now) => (problems || []).filter((problem) => !(now - (quiet[problem.key] || 0) < REPORT_QUIET_MS));
-// The alert line names the newest open error, and both of its buttons act on that one: Review report opens it, Ignore quiets it (the line
-// then names the next one, if any). Opening GitHub quiets nothing: the page cannot know whether the owner pressed Create there, so the
-// window asks, and "I sent it" quiets the error it was opened for.
+// The alert line names the newest open error (a hook's, the monitor server's or this page's own), and both of its buttons act on that one:
+// Review report opens it, Ignore quiets it (the line then names the next one, if any). «Send now» quiets the error once gh has sent the
+// report. Opening GitHub quiets nothing: the page cannot know whether the owner pressed Create there, so the window asks, and "I sent it"
+// quiets the error it was opened for.
 //   -> { open: the error to show in the report, or null; quiet: the keys to quiet }
 const problemAct = (act, problems) => {
   const newest = (problems || [])[0];
@@ -4714,9 +4861,9 @@ const withPageLines = (text, line, errors) => text.replace(/^Page: .*$/m, () => 
 /* diagnostics:end */
 const REPORT_QUIET_KEY = 'monitor-report-quiet';
 const reportQuiet = () => { try { const saved = JSON.parse(store.get(REPORT_QUIET_KEY)); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
-const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.now());
+const problemsNow = () => openProblems(withoutOwnAlerts(allProblems(lastState?.problems, storedPageProblems()), { health: lastState?.health?.items || [], stateWarnings: lastState?.stateWarnings || [] }), reportQuiet(), Date.now());
 
-// ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week). Its alerts are rows of the alert strip under the header. ----
+// ---- The health strip: five cells (agents, gate, release, load, usage: the project's tokens and, with a Console key, its dollars). Its alerts are rows of the alert strip under the header. ----
 let alertsNow = [];
 const HIDDEN_ALERTS_KEY = 'monitor-alerts-hidden';
 const HIDDEN_ALERTS_KEPT = 200;
@@ -4740,7 +4887,8 @@ window.addEventListener('storage', (e) => { if (e.key === HIDDEN_ALERTS_KEY) { a
 const creditLostNow = () => (credit && !isCreditOn(credit) && credit.enabled && !credit.problem ? credit.lostAt || '' : '');
 // Why the work on credit stopped while it is switched on, where the page has words for it.
 const creditStopNow = () => (credit && !isCreditOn(credit) && credit.enabled && !credit.problem && tx('credit.stops')[credit.stopped] ? credit.stopped : '');
-const problemWords = (alert) => tx('report.sources')[alert.source] || tx('report.sources').other;
+// A hook, a server label or the page in the owner's words; a server label with no words of its own is «the monitor server had an error».
+const problemWords = (alert) => tx('report.sources')[alert.source] || (alert.origin === 'server' ? tx('report.sources').server : tx('report.sources').other);
 // What failed, by the kind of work of the agent: "Review failed", "Research failed".
 const failedWork = (role) => (tx('since.words')[role] || tx('since.words').other).failed;
 // An ended run on Console credit, after the task's id.
@@ -4763,7 +4911,8 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'stepFailed' ? `${alert.id} · ${alert.role ? failedWork(alert.role) : FAIL_TEXT[alert.step] || WORKER_STATUS.failed}`
   : alert.kind === 'gateFailed' ? (alert.count ? tx('alert.gateFailed', { id: alert.id, n: alert.count }) : tx('alert.gateFailedPlain', { id: alert.id }))
   : alert.kind === 'sideFailed' ? `${isolated(alert.name)} · ${failedWork(alert.role)}`
-  : alert.kind === 'load' ? tx('where.highLoad', { load: alert.load })
+  : alert.kind === 'load' ? (alert.say === 'acting' ? tx('alert.loadDanger', { load: alert.load, danger: alert.line }) : alert.say === 'soon' ? tx('alert.loadOverGuard', { load: alert.load, danger: alert.line }) : alert.say === 'over' ? tx('alert.loadOver', { load: alert.load, danger: alert.line }) : tx('where.highLoad', { load: alert.load }))
+  : alert.kind === 'permission' ? [tx('alert.permission')[`${alert.agent ? 'agent' : 'main'}${asksAnswer(alert.tool) ? 'Answer' : ''}`], toolName(alert.tool) && isolated(toolName(alert.tool))].filter(Boolean).join(' · ')
   : alert.kind === 'backlogRead' ? (alert.files === 1 && alert.file ? tx('alert.backlogFile', { name: alert.name, file: isolated(alert.file) }) : alert.files ? tx('alert.backlogFiles', { name: alert.name, n: alert.files, file: isolated(alert.file || '—') }) : tx('alert.backlogFolder', { name: alert.name }))
   : alert.kind === 'backlogElsewhere' ? tx('alert.backlogElsewhere', { name: alert.name, expected: alert.expected })
   : alert.kind === 'git' ? (alert.name === 'missing' ? tx('alert.git.missing') : alert.name === 'owner' ? tx('alert.git.owner') : tx('alert.git.failed'))
@@ -4778,7 +4927,7 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : tx('alert.health.lines')[alert.kind] ? tx('alert.health.lines')[alert.kind]
   : alert.kind === 'late' ? tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) })
   : String(alert.name || alert.kind); // a kind the page has no words for yet
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock', codeGone: 'alert', net: 'wifi' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock', codeGone: 'alert', net: 'wifi', permission: 'hand' };
 // When a problem began, at the end of its line: the clock time and how long ago. One with no time on record (a state file that cannot be
 // read, the load) shows when this page first saw it (alertSeen, kept while the alert lasts).
 const alertKeyOf = (alert) => `alert:${alert.kind}:${alert.id || ''}`;
@@ -4808,12 +4957,12 @@ const runLineHtml = (alert) => {
   return `<div class="al ${alert.level} runal" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span>${sinceHtml(alert)}<span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
 };
 const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.marks ? runLineHtml(alert) : alert.kind === 'lateSum'
-  ? `<button type="button" class="al sum" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span>${sinceHtml(alert)}</button>`
+  ? `<button type="button" class="al info sum" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span>${sinceHtml(alert)}</button>`
   : `<button type="button" class="al ${alert.level}"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${sinceHtml(alert)}${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 let topDrawn = '';
 const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
 // One set of inputs for the strip: renderHealth shows it and the clock counts it again. Two sets that differ make them call each other for ever.
-const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden, health: s.health?.items || [] });
+const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden, health: s.health?.items || [], permissionWaits: s.permissionWaits || [] });
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -4880,14 +5029,15 @@ const renderHealth = () => {
   const highAt = Number(loadLimits.high) || Number(m.cores) || 10;
   const dangerAt = Number(loadLimits.danger) || highAt * 3;
   const loadLevel = ['high', 'danger'].includes(m.level) ? m.level : 'safe';
+  const isOverDanger = loadLevel === 'high' && oneMinute > dangerAt; // above the line, not yet long enough for the guard
   const scale = Math.max(highAt * 1.2, oneMinute * 1.05);
-  const loadCls = loadLevel === 'danger' ? 'bad' : loadLevel === 'high' ? 'over' : '';
+  const loadCls = loadLevel === 'danger' || isOverDanger ? 'bad' : loadLevel === 'high' ? 'over' : '';
   const guardNote = m.guard && m.guard.active ? ` · ${tx('load.guardOn', { step: m.guard.step, since: isolated(String(new Date(m.guard.since).toTimeString()).slice(0, 5)) })}` : '';
-  const loadState = { safe: tx('load.safe', { high: highAt }), high: tx('load.high', { high: highAt, danger: dangerAt }), danger: tx('load.danger', { danger: dangerAt }) }[loadLevel] + guardNote;
+  const loadState = isOverDanger ? tx('load.overGuard', { danger: dangerAt }) : loadLevel === 'danger' && !m.guard?.active ? tx('load.over', { danger: dangerAt }) : { safe: tx('load.safe', { high: highAt }), high: tx('load.high', { high: highAt, danger: dangerAt }), danger: tx('load.danger', { danger: dangerAt }) }[loadLevel] + guardNote;
   const waitingIds = m.gateWaitIds || [];
   const runningIds = (m.gateIds || []).filter((id) => !waitingIds.includes(id));
   const waitingTip = waitingIds.length ? ` · ${tx('gate.tipWait', { ids: waitingIds.join(tx('list.sep')) })}` : '';
-  const load = cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
+  const load = m.one === null ? cell('health', 'cpu', OPS.load, DASH, tx('load.unknown', { name: tx('pill.load'), cores: m.cores })) : cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
     // High load is said here, once, by colour: the card's frame, square, number and bar turn amber (red when very high). No word beside the
     // number and no second line under the strip; the tooltip names the level.
     `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : loadCls ? 'warn' : '')}<span class="ox-meter" aria-hidden="true" style="--at:${((highAt / scale) * 100).toFixed(1)}%"><b${loadCls ? ` class="${loadCls}"` : ''} style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
@@ -4904,11 +5054,13 @@ const renderHealth = () => {
     `<span class="pair">${figure('', 'bot', used ? num(compactTokens(used)) : DASH)}${spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''}</span>`,
     usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
   setCells('hcells', [agents, gate, release, load, usage]);
-  const stripNow = [...stripAlerts(alertsNow), ...[netAlertOf(s.net, now)].filter(Boolean)];
-  noteAlertsSeen(stripNow, now);
+  const { needs, strip: stripNow } = splitNeeds([...stripAlerts(alertsNow), ...[netAlertOf(s.net, now)].filter(Boolean)]);
+  noteAlertsSeen([...needs, ...stripNow], now);
   for (const level of STRIP_LEVELS) keepingFocus($(`alerts-${level}`), () => setHtml(`alerts-${level}`, stripNow.filter((alert) => alert.level === level).map(alertLineHtml).join('')));
   stripRows = stripNow;
   paintStrip();
+  needAlerts = needs.map(alertItem);
+  paintNeeds();
   tickClocks();
 };
 
@@ -4939,12 +5091,12 @@ const paintStrip = () => {
   $('alerts').hidden = !stripOpen || !counts.all;
   // The top line: disconnected with the time of the last answer, else the most important alert, else healthy. Its tooltip lists the alerts.
   const top = stripTop(stripRows), lost = verdictOf(alertsNow) === 'lost';
-  const state = lost ? 'lost' : top ? top.level : 'ok';
-  const word = lost ? `${tx('verdict.lost')} · ${tx('verdict.last', { time: clockOf(new Date(lastOk)) })}` : top ? (top.kind === 'lateSum' ? lateSumText(top) : alertText(top)) : tx('verdict.ok');
+  const state = stripState(top, lost, needStopN);
+  const word = lost ? `${tx('verdict.lost')} · ${tx('verdict.last', { time: clockOf(new Date(lastOk)) })}` : top ? (top.kind === 'lateSum' ? lateSumText(top) : alertText(top)) : state === 'needs' ? txn('strip.needsStop', needStopN) : tx('verdict.ok');
   const mark = $('as-top');
   mark.className = `as-top ${state}`;
   // written only when it says something else: it sits in a live region, and the same words again may be read out again
-  const said = `${ico(lost ? VERDICT_ICON.lost : top ? ALERT_ICON[top.kind] || 'alert' : VERDICT_ICON.ok)}<span>${esc(word)}</span>`;
+  const said = `${ico(lost ? VERDICT_ICON.lost : top ? ALERT_ICON[top.kind] || 'alert' : state === 'needs' ? 'hand' : VERDICT_ICON.ok)}<span>${esc(word)}</span>`;
   if (said !== topDrawn) mark.innerHTML = topDrawn = said;
   const alerts = countedAlerts(stripRows);
   verdictTip = alerts.length ? alerts.map((alert) => (alert.kind === 'lateSum' ? lateSumText(alert) : alertText(alert))).join(' · ') : tx('alert.none');
@@ -4955,7 +5107,8 @@ const paintStrip = () => {
 };
 const setStripOpen = (open) => { stripOpen = open; store.set(STRIP_OPEN_KEY, stripOpen ? 'open' : 'closed'); paintStrip(); };
 $('as-toggle').addEventListener('click', () => setStripOpen(!stripOpen));
-$('as-top').addEventListener('click', () => { if (!stripOpen) setStripOpen(true); });
+// «Needs you» on the top line takes the owner to the box, from any tab
+$('as-top').addEventListener('click', () => { if ($('as-top').classList.contains('needs')) { if (document.body.dataset.tab !== 'now') setTab('now'); jumpTo('waitbox'); return; } if (!stripOpen) setStripOpen(true); });
 $('astrip').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-strip-level]');
   const head = e.target.closest('.as-gh');
@@ -4970,6 +5123,102 @@ $('astrip').addEventListener('click', (e) => {
     store.set(`monitor-strip-fold:${level}`, stripFolded(level) ? 'open' : 'closed');
     paintStrip();
   }
+});
+// ---- «Needs you» (TASK-685, decision-445): one box at the top of the Work page with everything that asks the owner. ----
+// needCards: the cards of the last renderState (decisions, questions, steps, tasks that need a decision, test runs); needAlerts: the
+// alerts of the last renderHealth that ask the owner (splitNeeds). Each is { key, id, group, at, tag: [words, class], title, sub, main,
+// detail }: a line with its main button, and the full card or alert, opened in place under it. needFolds: the rows of the folds.
+let needCards = [], needAlerts = [], needFolds = 0, needStopN = 0;
+const NEEDS_ALL_KEY = 'monitor-needs-all';
+let needsAll = store.get(NEEDS_ALL_KEY) === 'open';
+const needsOpen = new Set(); // the keys of the lines opened in place; kept over a redraw
+const openLine = (label, focus = '') => `<button type="button" class="act" data-ny-open${focus ? ` data-ny-focus="${focus}"` : ''}>${esc(label)}</button>`;
+// The alert's own words as a title and a short line: "The button watcher is down: your clicks…" → the part before the colon is the title.
+const needWords = (text) => { const m = /^([^:：]{4,90}?)\s*[:：]\s+([\s\S]+)$/.exec(text); return m ? [m[1], m[2]] : [text, '']; };
+const alertMain = (alert) => {
+  if (alert.kind === 'watcher' || alert.kind === 'codeGone') return `<button type="button" class="act copy" data-cmd="/agentdesk:start">${esc(tx('needs.btn.copyStart'))}</button>`;
+  if (alert.kind === 'problem') return `<button type="button" class="act" data-problem-act="review">${esc(tx('report.review'))}</button>`;
+  if (alert.kind === 'key' || alert.go === 'credit') return `<button type="button" class="act" data-jump="credit">${esc(tx('needs.btn.credit'))}</button>`;
+  if (alert.kind === 'permission' && alert.agent) return `<button type="button" class="act" data-jump="now-sec">${esc(tx('needs.btn.agent'))}</button>`;
+  return openLine(alert.kind === 'net' ? tx('needs.btn.net') : tx('needs.btn.open'));
+};
+// Opened: the alert's whole text, when it began, and its buttons (the × that hides one with marks, «Ignore» on AgentDesk's own error).
+const alertDetail = (alert) => {
+  const text = alert.kind === 'problem' ? `${tx('report.alert')} · ${problemWords(alert)}` : alert.kind === 'net' && alert.down ? `${alertText(alert)} · ${tx('net.tipDown', { time: txn('net.minutes', alert.minutes), host: NET_HOST })}` : alertText(alert);
+  const acts = [
+    alert.kind === 'problem' ? `<button type="button" class="act" data-problem-act="ignore">${esc(tx('report.ignore'))}</button>` : '',
+    alert.marks ? `<button type="button" class="act" data-hide-alert="${esc(JSON.stringify(alert.marks))}">${esc(tx('alert.hide'))}</button>` : '',
+    alert.go && alert.go !== 'credit' ? `<button type="button" class="act" data-jump="${alert.go}">${OPS.view}</button>` : '',
+  ].join('');
+  return `<div class="ny-ad"><p${lineDir(text)}>${esc(text)}</p>${sinceHtml(alert)}${acts ? `<span class="acts">${acts}</span>` : ''}</div>`;
+};
+const alertItem = (alert) => {
+  const words = alert.kind === 'problem' ? [tx('report.alert'), problemWords(alert)] : needWords(alertText(alert));
+  return { key: alertKeyOf(alert), id: '', group: alert.group, at: alert.since || alert.at || alertSeen.get(alertKeyOf(alert)) || '',
+    tag: alert.kind === 'permission' ? [tx('needs.tag.permission'), 't-alert'] : [tx('needs.tag.alert'), alert.group === 'free' ? 't-free' : 't-alert'],
+    title: esc(words[0]), sub: esc(words[1]), main: alertMain(alert), detail: alertDetail(alert) };
+};
+const needLineHtml = (item, n) => {
+  const open = needsOpen.has(item.key), id = `ny-d-${n}`;
+  return `<div class="ny-it${open ? ' open' : ''}" data-ny="${esc(item.key)}"${item.id ? ` data-item="${esc(item.id)}"` : ''} data-key="${esc(`ny:${item.key}`)}">`
+    + `<div class="ny-ln" data-ny-line><span class="rtag ${item.tag[1]}">${esc(item.tag[0])}</span><span class="ny-tt"><b class="ny-t">${item.title}</b>${item.sub ? `<span class="ny-s">${item.sub}</span>` : ''}</span>`
+    + `<span class="ny-age">${item.at ? agoC(item.at) : ''}</span><span class="ny-main">${item.main}</span>`
+    + `<button type="button" class="ny-chev" data-ny-toggle data-key="${esc(`ny:${item.key}:chev`)}" aria-expanded="${open}" aria-controls="${id}" aria-label="${esc((open ? tx('needs.close') : tx('needs.open')))}">${ico('chevDown')}</button></div>`
+    + `<div class="ny-d" id="${id}"${open ? '' : ' hidden'}>${item.detail}</div></div>`;
+};
+const paintNeeds = () => {
+  const items = orderNeeds([...needCards, ...needAlerts]);
+  const box = $('waitbox');
+  box.hidden = !items.length && !needFolds;
+  needStopN = items.filter((item) => item.group === 'stop').length;
+  for (const key of [...needsOpen]) if (!items.some((item) => item.key === key)) needsOpen.delete(key);
+  // While the pointer is over the lines none of them moves under it: they keep their order, and a new one comes last.
+  const onScreen = $('decisions').matches(':hover') ? [...$('decisions').querySelectorAll('.ny-it')].map((el) => el.dataset.ny) : [];
+  const place = (item) => { const i = onScreen.indexOf(item.key); return i < 0 ? onScreen.length : i; };
+  const shown = shownNeeds(items, needsAll).map((item, i) => [item, i]).sort(([a, i], [b, j]) => place(a) - place(b) || i - j).map(([item]) => item);
+  const names = tx('needs.groups');
+  let group = '', html = '';
+  shown.forEach((item, n) => {
+    if (item.group !== group) { group = item.group; html += `<div class="ny-gh" data-group="${group}">${esc(names[group])}<span aria-hidden="true">·</span><span class="num">${items.filter((x) => x.group === group).length}</span></div>`; }
+    html += needLineHtml(item, n);
+  });
+  keepingFocus($('decisions'), () => setHtml('decisions', items.length ? html : `<div class="empty">${tx('needs.empty')}</div>`));
+  $('dec-cnt').textContent = items.length;
+  const unread = items.filter((item) => item.unread).length, fresh = $('dec-new');
+  fresh.hidden = !unread;
+  if (unread && fresh.textContent !== txn('needs.newAnswers', unread)) fresh.textContent = txn('needs.newAnswers', unread);
+  const all = $('needs-all');
+  all.hidden = shownNeeds(items, false).length === items.length;
+  all.setAttribute('aria-expanded', String(needsAll));
+  const words = `<span>${esc(needsAll ? tx('needs.less') : tx('needs.all', { n: items.length }))}</span>${ico('chevDown')}`;
+  if (all.dataset.drawn !== words) { all.innerHTML = words; all.dataset.drawn = words; }
+  markRecommended();
+  paintStrip();
+};
+// A line opens and closes in place; its main button «Choose» or «Answer» opens it too, and takes the keyboard to the first option or the box.
+const setNeedOpen = (it, open) => {
+  const key = it.dataset.ny;
+  if (open) needsOpen.add(key); else needsOpen.delete(key);
+  it.classList.toggle('open', open);
+  it.querySelector(':scope > .ny-d').hidden = !open;
+  const chev = it.querySelector('.ny-chev');
+  chev.setAttribute('aria-expanded', String(open));
+  chev.setAttribute('aria-label', (open ? tx('needs.close') : tx('needs.open')));
+  if (open) { fitNotes(); fitAnswers(); }
+};
+$('waitbox').addEventListener('click', (e) => {
+  if (e.target.closest('#needs-all')) { needsAll = !needsAll; store.set(NEEDS_ALL_KEY, needsAll ? 'open' : 'closed'); paintNeeds(); return; }
+  const it = e.target.closest('.ny-it');
+  if (!it || !e.target.closest('.ny-ln')) return;
+  const opener = e.target.closest('[data-ny-open]');
+  if (opener) {
+    setNeedOpen(it, true);
+    const detail = it.querySelector(':scope > .ny-d');
+    const first = opener.dataset.nyFocus === 'answer' ? detail.querySelector('textarea.answer') : detail.querySelector('.opts .act, .act[data-type="decide"], .act[data-type]');
+    first?.focus({ preventScroll: true });
+    return;
+  }
+  if (e.target.closest('[data-ny-toggle]') || !e.target.closest('button, a, input, textarea, summary')) setNeedOpen(it, it.querySelector(':scope > .ny-d').hidden);
 });
 // One half of the agents cell: the icon, how many run, and a bar of that out of the most at once (more than that: a full bar). The most
 // itself is said in the tooltip.
@@ -4997,8 +5246,19 @@ const shortUsd = (usd) => (usd >= 1000 ? `$${compactTokens(usd)}` : usd >= 100 ?
 // ---- Remaining: the server works out each open task's wait reason (lib/remaining.js); the page only draws it. ----
 /* remaining:begin */
 const REM_OPEN_KEY = 'monitor-remaining-open';
-const REM_GROUP_ICON = { owner: 'user', review: 'key', notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
-const REM_GROUP_CLASS = { owner: 'k-owner', review: 'k-agent', notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
+const REM_GROUP_ICON = { owner: 'user', review: 'key', notStarted: 'circleDashed', waiting: 'hourglass', stalled: 'alert', deferred: 'pause' };
+const REM_GROUP_CLASS = { owner: 'k-owner', review: 'k-agent', notStarted: 'k-idle', waiting: 'k-agent', stalled: 'k-warn', deferred: 'k-defer' };
+// What a row of the group «waiting» waits for, as a word and an icon (TASK-698): another task (hourglass); a wait for the checks that a
+// gate or batch holds now (row.recordedWait.held, the server's holdsOf rule) «waits for the merge», with the recorded reason beside it;
+// any other recorded wait, a wait for the checks that nothing holds now included, says «waits:» and its recorded reason (which can be
+// long: it is cut with "…", the whole of it in its tooltip).
+const REM_WAIT_ICON = { checks: 'merge', review: 'eye', release: 'rocket', time: 'clock', owner: 'user', other: 'info' };
+const remWaitState = (row) => {
+  const wait = row.recordedWait;
+  if (!wait || wait.on === 'task') return { icon: 'hourglass', cls: 'k-agent', word: tx('pipe.waitingOn', { id: waitingIds(row) }), why: (wait && wait.why) || '' };
+  if (wait.on === 'checks' && wait.held) return { icon: 'merge', cls: 'k-agent', word: tx('remaining.waitMerge'), why: wait.why || '' };
+  return { icon: REM_WAIT_ICON[wait.on] || 'hourglass', cls: 'k-idle', word: tx('remaining.waitFor'), why: wait.why || '', leads: true };
+};
 // How many cards name the task and their kinds, in words: "2 cards: a decision and a step".
 const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
   const kinds = [decision && txn('remaining.decisions', decision), question && txn('remaining.questions', question), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
@@ -5017,16 +5277,22 @@ const remReason = (row) => {
   const own = ready || waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
+// The second line of a waiting row: what it waits for, in its colour, then the recorded reason and a failed check.
+const remWaitLine = (row, state) => {
+  const rest = [state.why, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
+  // «waits:» leads into its reason with no dot between them
+  return `<span class="rem-state ${state.cls}">${esc(state.word)}</span>${rest ? `${state.leads ? '' : '<span class="sep" aria-hidden="true"></span>'}<span class="rem-why" title="${esc(rest)}">${esc(rest)}</span>` : ''}`;
+};
 const remRow = (row) => {
   // a result that waits for a review is not "not started", whatever the task's file still says
   const status = row.group === 'review' ? '' : row.begun ? tx('remaining.begun') : tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
-  const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
-  // the owner's group asks for an answer: its sign stays and the bug goes before the number; elsewhere the bug is the tile's sign
-  const tile = isBug(row.id) && row.group !== 'owner'
-    ? `<span class="rem-ic is-bug ${icon.cls}" role="img" aria-label="${esc(tx('bug.word'))}" title="${esc(tx('bug.word'))}">${ico('bug')}</span>`
-    : `<span class="rem-ic ${icon.cls}">${ico(icon.name)}</span>`;
-  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}">${tile}<div class="rem-b"><div class="rem-1">${bugBefore(row.id, row.group === 'owner')}<span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2">${status ? `<span>${esc(status)}</span>` : ''}${reason ? `${status ? '<span class="sep" aria-hidden="true"></span>' : ''}<span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
+  const waitState = row.group === 'waiting' ? remWaitState(row) : null;
+  const icon = waitState ? { name: waitState.icon, cls: waitState.cls } : row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
+  // the tile always says the state; a bug's sign goes before the number (TASK-698)
+  const tile = `<span class="rem-ic ${icon.cls}">${ico(icon.name)}</span>`;
+  const second = waitState ? remWaitLine(row, waitState) : `${status ? `<span>${esc(status)}</span>` : ''}${reason ? `${status ? '<span class="sep" aria-hidden="true"></span>' : ''}<span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}`;
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}">${tile}<div class="rem-b"><div class="rem-1">${bugBefore(row.id, true)}<span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2">${second}</div></div></div>`;
 };
 const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
@@ -5332,10 +5598,10 @@ document.addEventListener('click', (e) => {
   pruneFailsChoices();
   renderTests();
 });
-// Where a usual time comes from: the median of the lane's last passed runs, or the config while there are too few.
-const usualNote = (g) => (g.usualSource === 'runs' ? txn('usual.runs', g.usualSamples) : g.usualSource === 'config' ? tx('usual.config') : '');
+// Where a usual time comes from: the median of the lane's last passed runs, or, while there are too few, the config or a first estimate.
+const usualNote = (g) => (g.usualSource === 'runs' ? txn('usual.runs', g.usualSamples) : g.usualSource === 'config' ? tx('usual.config') : g.usualSource === 'default' ? tx('usual.default') : '');
 const usualTitle = (g) => (g.usualSource === 'runs' ? txn('usual.runsTip', g.usualSamples)
-  : g.usualSource === 'config' ? tx('usual.configTip') : '');
+  : g.usualSource === 'config' ? tx('usual.configTip') : g.usualSource === 'default' ? tx('usual.defaultTip') : '');
 // A duration against the lane's usual time: the bar's tick is the usual time, the fill is this run (amber when it was clearly slower).
 const BULLET_SCALE = 1.6;
 // Up to the tick the fill is neutral (blue while running); any run longer than its usual turns amber and the part beyond the tick gets
@@ -5509,10 +5775,10 @@ const tickClocks = () => {
 };
 setInterval(tickClocks, 1000);
 
-// ---- Layout glue: counts, type chips in the waiting panel, collapsible sections, tabs ----
-// The "waiting on you" and suggestions panels: icon buttons in the header; each opens its panel as a popover (one at a time).
-// The panel is placed by the stylesheet (under the header, at the icons' side, inside the window) and scrolls inside itself.
-const DOCKS = { inbox: ['inbox-btn', 'inbox-sec'], ideas: ['ideas-btn', 'ideas-sec'] };
+// ---- Layout glue: counts, the suggestions panel, collapsible sections, tabs ----
+// The suggestions panel: an icon button in the header opens it as a popover. (What waits on the owner is the «Needs you» box on the
+// Work page since TASK-685.) The panel is placed by the stylesheet (under the header, at the icon's side, inside the window) and scrolls inside itself.
+const DOCKS = { ideas: ['ideas-btn', 'ideas-sec'] };
 let dockOpen = null;
 const setDock = (name) => {
   if (name) setGear(false);
@@ -5730,7 +5996,7 @@ $('credit-open').onclick = () => { showCredit(true); renderCredit(); readCredit(
 $('credit-back').onclick = () => { showCredit(false); placeGear(); $('credit-open').focus(); };
 
 const CREDIT_LINES = {
-  off: () => tx('credit.lineOff'), offKey: () => tx('credit.lineOffKey'), noKey: () => tx('credit.lineNoKey'), refused: () => tx('credit.lineRefused'),
+  unsupported: () => tx('credit.lineUnsupported'), off: () => tx('credit.lineOff'), offKey: () => tx('credit.lineOffKey'), noKey: () => tx('credit.lineNoKey'), refused: () => tx('credit.lineRefused'),
   noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
   review: () => txn('credit.held', credit.results),
 };
@@ -5880,6 +6146,11 @@ const renderCredit = () => {
   $('creditbar-stop').textContent = isStopping ? tx('credit.stopping') : tx('credit.stopAll');
   $('creditbar-stop').disabled = isStopping;
   setHtml('credit-command', credit.waiting ? `<code class="cr-code">${esc(credit.waiting.command)}</code><p class="gm-s"><button type="button" class="act copy" data-cmd="${esc(credit.waiting.command)}">${tx('btn.copyCmd')}</button></p>` : '');
+  if (credit.isUnsupported) {
+    $('credit-switch').disabled = true;
+    $('credit-switch-sub').textContent = tx('credit.unsupported');
+    for (const id of ['credit-key-row', 'credit-cap-row', 'credit-sums', 'credit-at-once-row', 'credit-source-row']) $(id).hidden = true;
+  }
   $('creditbar').hidden = !active.length;
   if (active.length) $('creditbar-text').textContent = `${txn('credit.barTasks', active.length)}${credit.results ? ` ${txn('credit.results', credit.results)}` : ''}`;
   renderDrawerActions();
@@ -6038,16 +6309,45 @@ const stripAlerts = (alerts) => {
   rest.splice(at, 0, { level: 'warn', kind: 'lateSum', items: late.map((alert) => ({ id: alert.id, name: alert.name, ratio: alert.ratio })), go: 'now-sec', since: late.map((alert) => alert.since).filter(Boolean).sort()[0] || '' });
   return rest;
 };
-// The alert strip's three levels, worst first; its counts: the rows under each level (the info rows the page adds besides the alerts: the
-// coordinator role, «Ready now», the last full gate); the one alert the closed strip shows: the first critical one, else the first that
-// needs the owner (info alone has none).
-const STRIP_LEVELS = ['bad', 'warn', 'info'];
+// The alert strip's two levels, worst first (TASK-685: what asks the owner is in the «Needs you» box, the strip is news only); its counts:
+// the rows under each level (the info rows the page adds besides the alerts: the coordinator role, «Ready now», the last full gate); the
+// one alert the closed strip shows: the first critical one (info alone has none).
+const STRIP_LEVELS = ['bad', 'info'];
 const stripCounts = (rows, infoRows = 0) => {
   const count = (level) => rows.filter((row) => row.level === level).length;
-  const bad = count('bad'), warn = count('warn'), info = count('info') + infoRows;
-  return { bad, warn, info, all: bad + warn + info };
+  const bad = count('bad'), info = count('info') + infoRows;
+  return { bad, info, all: bad + info };
 };
-const stripTop = (rows) => rows.find((row) => row.level === 'bad') || rows.find((row) => row.level === 'warn') || null;
+const stripTop = (rows) => rows.find((row) => row.level === 'bad') || null;
+// Which alerts ask the owner (TASK-685, decision-445): they leave the strip for the «Needs you» box, in its group. What only the owner can
+// mend: the button watcher, the server's files, the internet, a permission prompt, the refused key, the credit that stopped or lost the
+// owner's yes, AgentDesk's own error, the git guard, the sandbox, git, a state file, the janitor. What the coordinator mends stays: a
+// failed gate, build or review is critical. Any other row that asked nothing (late work, a ready task, high load) is info now.
+const NEEDS_ALERTS = { permission: 'stop', watcher: 'stop', codeGone: 'stop', key: 'stop', creditStopped: 'stop', creditLost: 'stop', problem: 'free', guardStale: 'free', sandbox: 'free', janitorFailed: 'free', janitorLate: 'free', git: 'free' };
+const needsGroupOf = (alert) => (alert.kind === 'net' ? (alert.down ? 'stop' : 'free') : alert.kind === 'stateFile' ? (alert.level === 'bad' ? '' : 'free') : NEEDS_ALERTS[alert.kind] || '');
+const splitNeeds = (rows) => {
+  const needs = [], strip = [];
+  for (const row of rows) {
+    const group = needsGroupOf(row);
+    if (group) needs.push({ ...row, group });
+    else strip.push(row.level === 'warn' ? { ...row, level: 'info' } : row);
+  }
+  return { needs, strip };
+};
+// The box's order: the groups (the work stops now, waits on your answer, when you are free), then the oldest first in each; an item with
+// no time on record goes last in its group. A card with an answer not read yet comes first in its group. The first NEEDS_SHOWN lines
+// show until «All» is clicked, and an unread answer always shows: it is never behind «All».
+const NEEDS_GROUPS = ['stop', 'reply', 'free'];
+const NEEDS_SHOWN = 5;
+const orderNeeds = (items) => {
+  // a bare «YYYY-MM-DD HH:MM» (a card's date) is UTC, as whenMs reads it for the age the line shows
+  const atMs = (item) => { const text = String(item.at || '').trim(), bare = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)$/.exec(text); const ms = Date.parse(bare ? `${bare[1]}T${bare[2]}Z` : text); return Number.isFinite(ms) ? ms : Infinity; };
+  return NEEDS_GROUPS.flatMap((group) => items.filter((item) => item.group === group).map((item, i) => [item, i]).sort(([a, i], [b, j]) => Number(!!b.unread) - Number(!!a.unread) || atMs(a) - atMs(b) || i - j).map(([item]) => item));
+};
+const shownNeeds = (items, all) => (all ? items : items.filter((item, i) => i < NEEDS_SHOWN || item.unread));
+// The strip's top line while nothing is critical: the lines of «The work stops now» in the box are not «Healthy» (the box is on the
+// Work page only, the strip on every tab).
+const stripState = (top, lost, stopN) => (lost ? 'lost' : top ? top.level : stopN ? 'needs' : 'ok');
 // The feed line's reference chip: a task or card id as it is; the scheduler's own lines say the scheduler's name, not the raw word.
 const feedRefLabel = (ref) => (ref === 'scheduler' ? tx('sched.ui.name') : String(ref || ''));
 const plainFeedText = (text) => String(text ?? '').replace(/^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]+\s*)+/u, '');
@@ -6202,7 +6502,8 @@ const schedRoomHtml = ({ heavy, load }) => {
   const pips = Array.from({ length: Math.min(12, heavy.limit) }, (_pip, i) => `<i class="${i < heavy.running ? 'on' : ''}"></i>`).join('');
   const limit = load.limit === load.cores ? txn('sched.ui.cores', load.cores) : schedNum(load.limit);
   return `<div class="sd-cons">${cell('weight', tx('sched.ui.heavy'), tx('sched.ui.tipHeavy', { limit: heavy.limit }), heavy.running, heavy.limit, `<span class="pips" aria-hidden="true">${pips}</span>`)}`
-    + `${cell('cpu', tx('sched.ui.load'), tx('sched.ui.tipLoad', { limit: schedNum(load.limit) }), schedNum(load.one), limit, `<span class="sd-m" aria-hidden="true"><b style="width:${Math.min(100, (load.one / load.limit) * 100).toFixed(1)}%"></b></span>`, load.high)}</div>`
+    + (load.one === null ? `${cell('cpu', tx('sched.ui.load'), tx('load.unknown', { name: tx('sched.ui.load'), cores: load.cores }), '—', limit, '')}</div>` : '')
+    + (load.one === null ? '' : `${cell('cpu', tx('sched.ui.load'), tx('sched.ui.tipLoad', { limit: schedNum(load.limit) }), schedNum(load.one), limit, `<span class="sd-m" aria-hidden="true"><b style="width:${Math.min(100, (load.one / load.limit) * 100).toFixed(1)}%"></b></span>`, load.high)}</div>`)
     + (load.high ? `<p class="sd-hot">${esc(schedLoadText(load))}</p>` : '');
 };
 const schedMetaText = (d) => (d.room ? tx('sched.ui.updated', { time: schedClock(d.at), ready: txn('sched.ui.readyN', d.ready.length), waiting: txn('sched.ui.waitingN', d.waiting.length) }) : '');
@@ -6326,7 +6627,11 @@ const quietProblems = (keys) => {
 let reportOpen = false;
 let reportProblem = null; // the detected error in the window, or null for a report the owner writes from scratch
 let reportReturnFocus = null;
-let reportView = 'form'; // 'form', or 'step' once GitHub was opened: the window asks whether the owner sent it
+let reportView = 'form'; // 'form'; 'step' once GitHub was opened: the window asks whether the owner sent it; 'now': the exact text «Send now» would send, and its button; 'done': gh sent it
+// «Send now» (decision-464): what the window shows before the owner's click, and what came of it. state: ready, sending, refused.
+let reportNow = null; // { issue: { title, body }, state, why, url, armed: its button takes a click (after REPORT_ARM_MS) }
+const REPORT_ARM_MS = 600;
+const REPORT_REPO_NAME = REPORT_NEW_ISSUE.replace(/^https:\/\/github\.com\/|\/issues\/new$/g, '');
 let reportFullOpen = false;
 let reportEditing = false;
 let reportSent = null; // the report as it went to GitHub, for "Open it again" and the line about a long text
@@ -6353,6 +6658,19 @@ const drawReport = () => {
   for (const button of document.querySelectorAll('[data-report-kind]')) button.setAttribute('aria-pressed', String(button.dataset.reportKind === drawer.dataset.kind));
   drawer.toggleAttribute('data-found', !!reportProblem);
   $('report-form').hidden = reportView !== 'form'; $('report-foot').hidden = reportView !== 'form'; $('report-step').hidden = reportView !== 'step';
+  $('report-now').hidden = reportView !== 'now'; $('report-now-foot').hidden = reportView !== 'now'; $('report-done').hidden = reportView !== 'done';
+  if (reportNow) {
+    $('report-now-to').textContent = tx('report.now.to', { repo: REPORT_REPO_NAME });
+    $('report-issue-title').textContent = reportNow.issue.title;
+    $('report-issue-body').innerHTML = markedHtml(reportNow.issue.body);
+    $('report-now-go').disabled = reportNow.state === 'sending' || !reportNow.armed;
+    $('report-now-go-label').textContent = reportNow.state === 'sending' ? tx('report.now.sending') : tx('report.now.go');
+    $('report-refused').hidden = reportNow.state !== 'refused';
+    $('report-refused').textContent = reportNow.state === 'refused' ? tx('report.now.why')[reportNow.why] || tx('report.now.why').failed : '';
+    $('report-now-github').hidden = reportNow.state !== 'refused' || ['busy', 'offline', 'timeout'].includes(reportNow.why);
+    if (reportNow.url) $('report-done-open').href = reportNow.url;
+  }
+  $('report-send-now').disabled = bug && diag.on && diag.state === 'loading';
   const report = currentReport();
   $('report-found-sub').textContent = reportProblem ? `${problemWords(reportProblem)} · ${txn('report.times', reportProblem.count)}` : '';
   $('report-note-label').textContent = reportProblem ? tx('report.noteLabel') : tx('report.what');
@@ -6415,7 +6733,7 @@ const openReport = (problem = null) => {
   if (problem || reportProblem) { $('report-what').value = problem ? problemText(problem) : ''; $('report-note').value = ''; }
   if (problem) $('report-drawer').dataset.kind = 'bug';
   reportProblem = problem;
-  reportView = 'form'; reportEditing = false; reportSent = null;
+  reportView = 'form'; reportEditing = false; reportSent = null; reportNow = null;
   if (!reportOpen) { resetDiagnostics(); reportFullOpen = false; startDiagnostics(); }
   reportOpen = true;
   drawReport();
@@ -6472,6 +6790,43 @@ $('report-sent-yes').onclick = () => {
   showToast(thanks, 'ok');
 };
 $('report-sent-no').onclick = () => { reportView = 'form'; drawReport(); $('report-send').focus(); };
+// «Send now»: first the exact text, on the window's own view; nothing goes out before the click on «Send the report» there.
+$('report-send-now').onclick = () => {
+  const report = currentReport();
+  if ($('report-send-now').disabled) return;
+  if (report.missing === 'what') { reportFullOpen = true; reportEditing = true; drawReport(); }
+  if (report.missing) { $(`report-${report.missing}`).focus(); showToast(tx('report.missing'), 'info'); return; }
+  const shown = { issue: { title: report.issue.title, body: report.issue.body }, state: report.issue.long ? 'refused' : 'ready', why: report.issue.long ? 'invalid' : '', url: '', armed: false };
+  reportNow = shown;
+  reportView = 'now'; drawReport(); $('report-now-title').focus();
+  // «Send the report» takes a click only after a moment: a double click on «Send now» must not send on its second click
+  setTimeout(() => { if (reportNow === shown) { shown.armed = true; drawReport(); } }, REPORT_ARM_MS);
+};
+$('report-now-back').onclick = () => { reportView = 'form'; reportNow = null; drawReport(); $('report-send-now').focus(); };
+$('report-now-github').onclick = () => { reportView = 'form'; reportNow = null; drawReport(); $('report-send').focus(); };
+$('report-now-go').onclick = async () => {
+  const sending = reportNow;
+  if (!sending || !sending.armed || sending.state === 'sending' || (sending.state === 'refused' && sending.why === 'invalid')) return;
+  sending.state = 'sending'; drawReport();
+  const post = () => fetch('/api/report/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1' }, body: JSON.stringify(sending.issue), signal: AbortSignal.timeout(90000) });
+  let answer = {}; let ok = false;
+  try {
+    let res = await post();
+    if (res.status === 403 && await refreshActionToken()) res = await post();
+    answer = await res.json().catch(() => ({}));
+    ok = res.ok && typeof answer.url === 'string';
+  } catch (error) { answer = { reason: error && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 'timeout' : 'offline' }; } // no answer in time: it may have been sent
+  if (reportNow !== sending) return; // the window was closed or turned back meanwhile
+  if (ok) {
+    Object.assign(sending, { state: 'sent', url: answer.url });
+    if (reportProblem) quietProblems([reportProblem.key]);
+    $('report-note').value = ''; $('report-idea').value = ''; $('report-why').value = '';
+    reportView = 'done'; drawReport(); $('report-done-title').focus();
+    return;
+  }
+  Object.assign(sending, { state: 'refused', why: typeof answer.reason === 'string' ? answer.reason : 'failed' });
+  drawReport(); $('report-refused').focus?.();
+};
 
 // The sound. It plays for two things only:
 //   a new card that waits on the owner's own click (a decision or a step), and a gate that failed (any TASK-n, or MAIN).
@@ -6494,9 +6849,8 @@ const soundOnce = (play, defer) => {
 /* wait-alert:end */
 const soundDefer = (run) => setTimeout(run, 0);
 let prevWaitingIds = null;
-const pulseHand = () => { const ib = $('inbox-btn'); ib.classList.remove('pulse'); void ib.offsetWidth; ib.classList.add('pulse'); };
 
-// The browser tab says how many cards wait on the owner: "(3) AgentDesk - my-app". The number is the hand badge's: open decisions,
+// The browser tab says how many cards wait on the owner: "(3) AgentDesk - my-app". The number is the server's count: open decisions,
 // questions and steps; deferred cards and cards the coordinator already picked up are not in it. Nothing is added at 0.
 // (Kept free of page state so test/page.test.js can run it.)
 /* title-count:begin */
@@ -6538,31 +6892,9 @@ const renderLayout = (s, c) => {
   $('todo-cnt').textContent = todoN;
   const ownIdeas = (s.suggestions || []).filter((x) => !x.deferred && !suggestionSettledNow(x, requestsByTarget.get(x.id), { now: Date.now(), staleAfterMs: staleRequestHours * 3600 * 1000 })).length;
   const counts = ownerCounts(rawState, s, { count: c.decisions + c.steps, ideas: ownIdeas });
-  const hot = counts.count > 0;
-  $('dec-cnt').textContent = counts.count;
-  $('dec-cnt').classList.toggle('hot', hot);
-  $('inbox-sec').classList.toggle('hot', hot);
-  [['decisions', tx('chip.decision'), 't-dec'], ['steps', tx('chip.step'), 't-step'], ['todo', tx('chip.ready'), '']].forEach(([id, label, cls]) => {
-    document.querySelectorAll(`#${id} .row`).forEach((r) => {
-      if (r.querySelector(':scope > .rtag')) return;
-      const sg = (r.dataset.key || '').startsWith('inbox:sugg');
-      const triage = (r.dataset.key || '').startsWith('inbox:triage');
-      const word = r.querySelector('.qbox') ? tx('chip.question') : label; // it asks for a typed answer
-      r.insertAdjacentHTML('afterbegin', `<span class="rtag ${sg ? '' : triage ? 't-task' : cls}">${sg ? tx('chip.suggestion') : triage ? tx('chip.task') : word}</span>`);
-    });
-  });
-  const anyRow = !!document.querySelector('#waitbox .row:not(#wait-later .row):not(#wait-working .row):not(#todo .row)');
-  document.querySelectorAll('#waitbox .empty').forEach((e, i) => { e.hidden = anyRow || i > 0; });
-  const waitN = counts.count;
-  document.title = titleWithCount(BASE_TITLE, waitN);
-  const ib = $('inbox-btn'), badge = $('inbox-badge');
-  badge.textContent = waitN; // only what waits on the owner's own click: ready tasks have their own line in the panel and in the tooltip
-  badge.classList.toggle('quiet', !waitN);
-  ib.classList.toggle('hot', hot);
-  ib.title = waitN ? tx('inbox.tip', { n: waitN }) : todoN ? tx('inbox.tipReady', { n: todoN }) : tx('inbox.tipNone');
-  if (newAnswers.size) ib.title += ` · ${tx('inbox.tipAnswer')}`;
-  if (Boolean(ib.querySelector('.qa-dot')) !== newAnswers.size > 0) { if (newAnswers.size) ib.insertAdjacentHTML('beforeend', '<i class="qa-dot"></i>'); else ib.querySelector('.qa-dot').remove(); }
-  ib.setAttribute('aria-label', ib.title);
+  document.querySelectorAll('#todo .row').forEach((r) => { if (!r.querySelector(':scope > .rtag')) r.insertAdjacentHTML('afterbegin', `<span class="rtag">${tx('chip.ready')}</span>`); });
+  // the browser tab says how many cards wait on the owner's own click (the server's count): what the hand badge said until TASK-685
+  document.title = titleWithCount(BASE_TITLE, counts.count);
   const ideasN = counts.ideas;
   $('ideas-badge').textContent = ideasN;
   $('ideas-btn').title = ideasN ? tx('ideas.tip', { n: ideasN }) : tx('ideas.tipNone');
@@ -6783,9 +7115,9 @@ document.addEventListener('click', (e) => { document.querySelectorAll('.arch[ope
   const row = head.querySelector('.hrow');
   const status = row.querySelector('.statusrow'), group = row.querySelector('.lgroup');
   const ONE_ROW = [[], ['tight'], ['tight', 'snug'], ['tight', 'snug', 'icons']], TWO_LINES = [['wrap'], ['wrap', 'tight'], ['wrap', 'tight', 'snug'], ['wrap', 'tight', 'snug', 'icons']];
-  // Fits: no control past the edge and, in two lines, none pushed on to a third (the hand is last, so it still ends where the tabs are).
+  // Fits: no control past the edge and, in two lines, none pushed on to a third (the bulb is last, so it still ends where the tabs are).
   const middle = (el) => el.offsetTop + el.offsetHeight / 2;
-  const fits = () => row.scrollWidth <= row.clientWidth && (!row.classList.contains('wrap') || Math.abs(middle(row.querySelector('#inbox-btn')) - middle(row.querySelector('.tabs'))) < 8);
+  const fits = () => row.scrollWidth <= row.clientWidth && (!row.classList.contains('wrap') || Math.abs(middle(row.querySelector('#ideas-btn')) - middle(row.querySelector('.tabs'))) < 8);
   // The first of these that fits.
   const fitHeader = () => {
     for (const fit of innerWidth < 520 ? TWO_LINES : [...ONE_ROW, ...TWO_LINES]) {

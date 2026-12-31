@@ -203,7 +203,7 @@ test('openInViewer hands only an absolute openable file to the program, as one a
   assert.ok(!/\bexec\(|spawn\(|shell:\s*true/.test(page), 'no shell');
 });
 
-test('POST /api/picture/open opens a listed picture with the page proofs, and refuses everything else', async (t) => {
+test('POST /api/picture/open opens a listed picture with the page proofs, and refuses everything else', { skip: process.platform === 'win32' && 'the stand-in opener is a sh script' }, async (t) => {
   const project = await servedProject();
   const at = (name) => path.join(project.root, shot(name));
   fs.writeFileSync(at('v.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
@@ -257,7 +257,7 @@ test('POST /api/picture/open opens a listed picture with the page proofs, and re
   assert.deepEqual(opener.opened(), [fs.realpathSync(at('a.png'))], 'nothing else was opened');
 });
 
-test('POST /api/picture/open answers 500 when the opener fails, and a replay instance refuses', async (t) => {
+test('POST /api/picture/open answers 500 when the opener fails, and a replay instance refuses', { skip: process.platform === 'win32' && 'the stand-in opener is a sh script' }, async (t) => {
   const failing = standInOpener(3);
   const project = await servedProject();
   const { cookie } = await serve(t, project, { see: { pictures: [shot('a.png')] } }, { AGENTDESK_PICTURE_OPENER: failing.program });

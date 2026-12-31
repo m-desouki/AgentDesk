@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./lib/retention');
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const { roleLineOf } = require('./lib/role-line');
-const { GATE_LEDGER, phase0Of } = require('./lib/phase0-status');
+const { GATE_LEDGER, passesOf, phase0Of } = require('./lib/phase0-status');
 const { lastResult, isRecent } = require('./lib/last-result');
 const vm = require('vm');
 const os = require('os');
@@ -24,10 +24,15 @@ const { watchTree } = require('./lib/watch-tree');
 const { repeatTick } = require('./lib/repeat-tick');
 const { pidSpace } = require('./lib/file-lock');
 const { movesTask, onlyMergedMain, buildsAndReviews, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
+const { gateMembers, holdsForMerge, outOfRun, isOutdatedWait } = require('./lib/gate-members');
+const { pidAlive } = require('./lib/pid-alive');
+const { startOf: startOfPid, sameStart } = require('./lib/platform');
+const { MAX_UNVERIFIED_HOLD_MS } = require('./lib/gate-lock');
 const { worksOn, tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { finishedClicks, mergeTimesOf, clicksByTask, aboutOfDetails } = require('./lib/finished-clicks');
 const { isStaleRequest } = require('./lib/open-requests');
+const { sendReport } = require('./lib/report-send');
 const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { ideaDecisions, inDecisionOf } = require('./lib/idea-decision');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
@@ -38,6 +43,7 @@ const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
+const { firstRunOf } = require('./lib/run-legs');
 const { drawnTaskIds, remainingTasks, lastRunsOf } = require('./lib/remaining');
 const { readyLedger, withReadySince } = require('./lib/ready-told');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
@@ -56,13 +62,15 @@ const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
-const { allProcessesAsync } = require('./lib/platform');
+const { allProcessesAsync, LOOK_EVERY_MS, stopRefusal } = require('./lib/platform');
+const { isWindows, writePrivate } = require('./lib/platform/files');
 const { archiveAgents, archivedCounts, archivedRows, recentlyArchived } = require('./lib/archive-agents');
 const { readGateTally, startGateTally } = require('./lib/gate-tally');
 const { projectTotals } = require('./lib/project-totals');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { createJanitorRuns } = require('./lib/janitor-runs');
+const { readWaits, pruneWaits, waitDir } = require('./lib/permission-wait');
 const { refreshActivity, beatOf, withBeat, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
 const { noteAway } = require('./lib/agent-away');
 const { pruneBeats } = require('./lib/agent-beat');
@@ -84,7 +92,9 @@ const { lockFreed } = require('./lib/file-lock');
 const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
-const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/project-file');
+const { isReadableFile, isInFolder, readFolderFile, readHead, plainText } = require('./lib/project-file');
+const { programPath, backlogCommand } = require('./lib/program-path');
+const { STOP_PATH, refusalOf: stopRequestRefusal } = require('./lib/stop-request');
 const { openInViewer, isOpenable, shownPictures, listedPicture, pictureType, PICTURE_MAX_BYTES } = require('./lib/card-pictures');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, readStateTextOr, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
@@ -96,7 +106,7 @@ const { createClientClicks } = require('./lib/client-clicks');
 const { createCredit } = require('./lib/credit-client');
 const reader = require('./lib/reader-mode');
 const { removeLeftovers } = require('./lib/credit-leftovers');
-const { readProblems, aboutThisInstall } = require('./lib/problem-report');
+const { readOwnProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
 const { isTakeoverPending } = require('./lib/takeover');
@@ -154,10 +164,12 @@ const PAGE_COOKIE = `agentdesk_page_${PORT}`;
 const PAGE_COOKIES = [TOKEN_COOKIE_HEADER, `${PAGE_COOKIE}=${PAGE_SECRET}; Path=/; HttpOnly; SameSite=Strict`];
 // created 0600 and chmod-ed again (a file left by an older server may be wider); a replay instance shares the live state folder
 // and must not replace the live server's token
+let tokenIsPrivate = true; // false on Windows, where it must be proven that nobody else can read the file: then no click is taken
 const writeTokenFile = () => {
   if (REPLAY || reader.isReader) return;
   try {
     fs.mkdirSync(STATE_DIR, { recursive: true });
+    if (isWindows) { tokenIsPrivate = false; writePrivate(TOKEN_FILE, `${ACTION_TOKEN}\n`); tokenIsPrivate = true; return; }
     const temp = `${TOKEN_FILE}.${process.pid}.tmp`;
     fs.rmSync(temp, { force: true });
     fs.writeFileSync(temp, `${ACTION_TOKEN}\n`, { mode: 0o600, flag: 'wx' });
@@ -177,7 +189,7 @@ const cookieOf = (req, name) => {
   return '';
 };
 const cookieToken = (req) => cookieOf(req, TOKEN_COOKIE);
-const tokenMatches = (req) => sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']);
+const tokenMatches = (req) => tokenIsPrivate && (sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']));
 const DRAFTS_DIR = path.join(BACKLOG_DIR, 'drafts');
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
 
@@ -288,7 +300,8 @@ const loadGuardOf = () => {
 const readMachineLoad = async () => {
   const [one, five, fifteen] = os.loadavg();
   const cores = loadLevel.coreCount();
-  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores };
+  const tenths = (load) => (process.platform === 'win32' ? null : Math.round(load * 10) / 10); // Windows keeps no load average: node says 0 there, which is not known
+  const base = { platform: process.platform, one: tenths(one), five: tenths(five), fifteen: tenths(fifteen), cores };
   const [gateIds, heavyLocalWork] = await Promise.all([readRunningGateIds(), readHeavyLocalWork()]);
   const loadStart = config.scheduler?.loadStart || null;
   let view = null;
@@ -389,7 +402,7 @@ const gitPump = () => {
   while (gitRunning < GIT_CONCURRENCY && gitQueue.length) {
     const job = gitQueue.shift();
     gitRunning++;
-    const child = execFile('git', job.args, { cwd: job.cwd, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}), windowsHide: true }, (err, stdout, stderr) => {
+    const child = execFile(programPath('git'), job.args, { cwd: job.cwd, windowsHide: true, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}) }, (err, stdout, stderr) => {
       gitRunning--;
       job.resolve(err ? { ok: false, out: '', code: err.code, stderr: String(stderr || '') } : { ok: true, out: job.raw ? stdout : String(stdout).trim() });
       gitPump();
@@ -438,16 +451,19 @@ const rowsByHash = new Map();
 const rowDetails = new WeakMap(); // row -> { blob, items: [{ text, done }] }
 let internedSinceSweep = 0;
 const countItems = (items) => ({ acDone: items.filter((item) => item.done).length, acTotal: items.length });
-const internRow = (text) => {
-  const key = crypto.createHash('sha1').update(text).digest('base64');
+// On Windows git usually checks a file out with \r\n and keeps it with \n: its id there is the id of the second.
+const asCommitted = (written) => (process.platform === 'win32' ? plainText(written) : written);
+const internRow = (written) => {
+  const key = crypto.createHash('sha1').update(written).digest('base64');
   let row = rowsByHash.get(key);
   if (!row) {
+    const text = plainText(written);
     const meta = parseFrontmatter(text);
     const items = [...text.matchAll(/^- \[([x ])\] #\d*[ \t]*(.*)$/gm)].map(([, mark, words]) => ({ text: words.trim(), done: mark === 'x' }));
     const { refBranch, refCommit } = taskRefsOf(text, meta);
     row = JSON.parse(JSON.stringify({ ...meta, ...countItems(items), ...(refBranch ? { refBranch } : {}), ...(refCommit ? { refCommit } : {}) }));
     rowsByHash.set(key, row);
-    rowDetails.set(row, { blob: blobIdOf(text), items: JSON.parse(JSON.stringify(items)) });
+    rowDetails.set(row, { blob: blobIdOf(asCommitted(written)), items: JSON.parse(JSON.stringify(items)) });
     // Now and then, forget the rows no cached file uses any more (older versions of edited files).
     if (++internedSinceSweep >= 2000) {
       internedSinceSweep = 0;
@@ -714,7 +730,8 @@ const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_RE
 const runBacklog = (args, isExpected = () => false, timeoutMs = BACKLOG_TIMEOUT_MS) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
-  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
+  const command = backlogCommand(args);
+  try { execFile(command.program, command.args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
   catch (e) { failed(e && e.message); }
 });
 const writeAnswer = async (request) => {
@@ -1089,6 +1106,7 @@ const readProjectTotals = ({ agents, decisions, usage }) => {
 // the same medians split by kind of work (byKind: "role|model|task" for agents bound to a TASK-n, "role|model|side" for the rest: the
 // page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights and the ETA),
 // plus which tasks have a gate (verify.js) running right now. Cached briefly; the log scan is the only real cost.
+// An agent's time is that of its first run (lib/run-legs.js): a resumed leg is in no median.
 const GATE_LIVE_MS = 2 * 60 * 1000;
 const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-estimate.js MIN_SAMPLES)
 let timingCache = { at: 0, value: null };
@@ -1097,11 +1115,11 @@ const readTiming = (agents) => {
   if (timingCache.value && isRecent(timingCache.at, 4000)) return timingCache.value;
   const buckets = {}, kindBuckets = {}, jobBuckets = {};
   for (const a of Object.values(agents || {})) {
-    if (!a || a.status !== 'done' || !a.startedAt || !(a.endedAt || a.updatedAt)) continue;
-    // endedAt, not updatedAt: a note added to a finished row moves updatedAt and stretched its run in every median (0.2.41).
-    const ms = new Date(a.endedAt || a.updatedAt) - new Date(a.startedAt);
+    const run = a && firstRunOf(a); // its time ends at endedAt: a later note moves updatedAt only (0.2.41)
+    if (!run || run.status !== 'done') continue;
+    const { ms } = run;
     if (!(ms >= 10000 && ms <= 6 * 3600 * 1000)) continue;
-    if (a.hasWaited === true) continue; // a task on Console credit that waited in between: its time holds the pause
+    if (run.waited) continue; // a task on Console credit that waited in between: its time holds the pause
     // A background job is not a model agent: it never joins a role and model median. Finished deploys give the deploy job its own usual time.
     if (a.kind === 'job' || a.jobKind || /^(job-|deploy-)/.test(a.id || '')) {
       if (a.jobKind === 'deploy' || /^deploy-/.test(a.id || '')) (jobBuckets.deploy = jobBuckets.deploy || []).push(ms);
@@ -1161,6 +1179,13 @@ const PIPE_RECENT_MS = 30 * 60 * 1000;
 const MERGE_QUIET_MS = 3 * 60 * 1000;
 const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || now - lastActivityMs(a) < MERGE_QUIET_MS;
 
+// The permission an agent's row waits for (lib/agent-activity.js puts it on the row).
+const permissionOf = (a) => (a.status === 'working' && a.waitingPermission ? { permission: a.waitingPermission } : {});
+// The waits that have no row to stand on: the main sessions', and an agent's that the monitor has no row for.
+const rowlessWaits = (agents) => {
+  const rows = new Set(Object.values(agents).map((a) => a?.agentId).filter(Boolean));
+  return readWaits(STATE_DIR).filter((wait) => !rows.has(wait.agent)).map(({ session, agent, tool, at }) => ({ id: `${session.slice(0, 8)}${agent ? `.${agent.slice(0, 8)}` : ''}`, ...(agent ? { agent: true } : {}), tool, at }));
+};
 // It delivered its report and only waits on that job: its row stays, but it is not an agent at work (decision-339), so it is not counted
 // and wears no stall badge. The launch limit reads the same two facts (lib/agent-limit.js).
 const handedBackOf = (a) => {
@@ -1212,7 +1237,36 @@ const FAILED_RUN_MS = 24 * 3600 * 1000;
 const hasChainRecord = ({ checks, deploy, taskAgents }) => config.gate.hasOwnLanes || Object.keys(checks).length > 0 || Boolean(deploy.commit) || taskAgents.length > 0;
 const ROW_RANK = { run: 0, fail: 1, wait: 2, done: 3 };
 const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.step || String(b.lastActivity).localeCompare(String(a.lastActivity));
-const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map(), taskWaits = {} }) => {
+// The facts of the work watch's last look (scheduler.stopFacts): «Remaining» says a task waits for the merge only while a gate or batch
+// holds or queues it (lib/gate-members.js holdsForMerge).
+let lastHoldFacts = null;
+// Is the batch's merge process still the one it started? As lib/auto-gate.js asks: the pid lives and its start time is the one on record
+// (a pid used again by another process is no batch); a start that cannot be told counts for as long as any gate may run. The start time is
+// asked of the system at most every BATCH_LOOK_MS for one pid.
+const BATCH_LOOK_MS = 30 * 1000;
+let batchLook = { key: '', at: 0, alive: false };
+const batchAlive = (running, now = Date.now()) => {
+  const key = `${running.pid}|${running.procStart || ''}|${running.startedAt || ''}`;
+  if (batchLook.key === key && now - batchLook.at < BATCH_LOOK_MS) return batchLook.alive;
+  let alive = false;
+  if (pidAlive(running.pid)) {
+    let same = null;
+    try { same = sameStart(running.procStart, startOfPid(running.pid) || '', running.startFormat); } catch { same = null; }
+    alive = same === true || (same === null && !(now - (Date.parse(running.startedAt) || 0) > MAX_UNVERIFIED_HOLD_MS));
+  }
+  batchLook = { key, at: now, alive };
+  return alive;
+};
+// The server's own batch (lib/auto-gate.js) while its merge process lives, and the tasks its log already put out of it (TASK-698).
+const liveBatchRun = () => {
+  const none = { batchRun: null, outOfBatch: new Set() };
+  const running = (readStateJsonOr(path.join(STATE_DIR, 'auto-gate.json'), {}) || {}).running;
+  if (!running || !running.key || !Array.isArray(running.tasks) || !batchAlive(running)) return none;
+  let log = '';
+  try { log = fs.readFileSync(path.join(STATE_DIR, 'logs', 'auto-gate.log'), 'utf8'); } catch { /* nothing printed yet */ }
+  return { batchRun: running, outOfBatch: outOfRun(log) };
+};
+const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map(), taskWaits = {}, batchRun = null, outOfBatch = new Set() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
   const gateRunning = (c) => isGateAlive(c, liveGates, now);
@@ -1237,6 +1291,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     if (stage && stage.state === 'fail' && now - timeMs(stage.since) < FAILED_RUN_MS) ids.add(id);
   }
   for (const c of Object.values(checks)) if (c && TASK_ID.test(c.task || '') && gateRunning(c)) ids.add(c.task);
+  // every task a live gate or the server's running batch holds, not only the one its record is filed under (lib/gate-members.js)
+  const members = gateMembers({ checks, gateRunning, batchRun, outOfBatch, isMerged: (id) => mergedOpen.has(id) || tasks.get(id)?.status === 'Done' });
+  for (const id of members.keys()) if (TASK_ID.test(id) && tasks.get(id) && tasks.get(id).status !== 'Done') ids.add(id);
   for (const p of deploy.pending || []) if (TASK_ID.test(p.id || '')) ids.add(p.id);
   // A task already merged into main but not Done yet is on its merge chain: it needs its row, or «Remaining» would call it "not started".
   for (const id of mergedOpen.keys()) if (TASK_ID.test(id) && tasks.get(id) && tasks.get(id).status !== 'Done') ids.add(id);
@@ -1244,10 +1301,16 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   // A full gate that failed on an older main: commits landed after it (often the fix), so its failure is not main's state any
   // more; the rows say the gate must run again instead of showing it as today's failure.
   const headShort = String(deploy.mainHead || '').slice(0, 7);
+  // The newest commit of main that a merge's full gate passed (gate-ledger.jsonl, local or remote): every merge in it needs no
+  // MAIN gate of its own. A pass on the exception «main fails these tests too» (fullGate 'fail') is no full pass.
+  let gatedMerge = null;
+  for (const pass of passesOf(STATE_DIR, 20)) {
+    if (pass.fullGate === 'pass' && headShort && await isAncestor(pass.commit, headShort)) { gatedMerge = pass; break; }
+  }
   const mainStale = !!(main && main.commit && headShort && String(main.commit).slice(0, 7) !== headShort);
   // progress / step: what the agent itself reported (agent.js --progress, the monitor_progress tool); absent when it reported nothing
   // alsoTasks: the agent's tasks beside the one whose row this is
-  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...creditStep(a), ...creditReasonOf(a), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...handedBackOf(a), ...(!handedBackOf(a).handedBack && stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
+  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...creditStep(a), ...creditReasonOf(a), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...handedBackOf(a), ...(!handedBackOf(a).handedBack && stallOf(a) ? { stall: stallOf(a) } : {}), ...permissionOf(a), ...unknownResult(a), ...reportedProgress(a) } : null);
   const rows = [];
   const unclosed = new Set(); // merged by hand, status not updated, and nothing of it was run through AgentDesk
   for (const id of ids) {
@@ -1287,8 +1350,15 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
     let fromRun = null; // the run that put the row at its step, when no gate or merge record did
     let queued = false;
+    let gatedCommit = ''; // the merge gate's commit that lets the row skip the MAIN gate
+    // in a gate filed under another task of its batch, or in the server's running batch between two gates: gate names that task
+    const member = gateRunning(check) ? null : members.get(id) || null;
+    const memberCheck = member && member.check;
     if (gateQueued(check)) { step = 2; state = 'wait'; since = check.queuedAt || ''; lane = check.lane || 'fast'; gate = id; queued = true; }
     else if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
+    else if (memberCheck && gateQueued(memberCheck)) { step = 2; state = 'wait'; since = memberCheck.queuedAt || ''; lane = memberCheck.lane || 'full'; gate = String(memberCheck.task).toUpperCase(); queued = true; }
+    else if (memberCheck) { step = 2; state = 'run'; since = memberCheck.startedAt || ''; lane = memberCheck.lane || 'full'; gate = String(memberCheck.task).toUpperCase(); }
+    else if (member) { step = 2; state = 'run'; since = member.since; lane = 'full'; gate = member.gate; }
     // The merge chain wins: once the task's branch is in main, an executor still working on it (finishing its report,
     // or waiting on its own background job) must not pull the row back to "building 18%, late" beside the MAIN gate. It is only
     // attached to the row (below) so the row still names who works.
@@ -1300,10 +1370,13 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       if (depDone) agent = depDone;
     } else if (merge) {
       const covers = !!(main && main.commit) && await isAncestor(merge.sha, main.commit);
+      // not when a MAIN gate that covers the merge failed after that pass
+      const gated = !!gatedMerge && await isAncestor(merge.sha, gatedMerge.commit) && !(covers && main.result === 'failed' && timeMs(main.finishedAt) > timeMs(gatedMerge.at));
       if (dep) { step = 5; state = 'run'; agent = dep; since = dep.startedAt; }
       else if (covers && gateQueued(main)) { step = 4; state = 'wait'; since = main.queuedAt || ''; lane = main.lane || 'full'; gate = 'MAIN'; queued = true; }
       else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
       else if (covers && main.result === 'passed') { step = 5; state = 'wait'; since = main.finishedAt || ''; }
+      else if (gated) { step = 5; state = 'wait'; since = gatedMerge.at; gatedCommit = gatedMerge.commit.slice(0, 8); }
       else if (covers && main.result === 'failed' && !mainStale) { step = 4; state = 'fail'; since = main.finishedAt || ''; gate = 'MAIN'; }
       else if (covers && main.result === 'failed') { step = 4; state = 'wait'; since = main.finishedAt || ''; staleGate = { commit: String(main.commit).slice(0, 8), head: headShort, at: main.finishedAt || '' }; }
       else { step = 4; state = 'wait'; }
@@ -1315,9 +1388,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     if (merge && !agent && state !== 'done') agent = live.find((a) => a.role !== 'reviewer' && !a.sideOf) || rev || null;
     // A gate that ran on the task (checks.json names it) shows it has code to gate, whatever its branch is called: without this a
     // failed gate on a branch the monitor does not recognise never turned the row red. A finished task stays as it was.
-    const gated = t.status !== 'Done' && (gateRunning(check) || ['passed', 'failed'].includes(check && check.result));
+    const gated = t.status !== 'Done' && (gateRunning(check) || !!member || ['passed', 'failed'].includes(check && check.result));
     const local = !branch && !merge && !gated;
-    if (local && state !== 'done' && !gateRunning(check)) {
+    if (local && state !== 'done' && !gateRunning(check) && !member) {
       // Monitor-only task: three steps, nothing to gate, merge or deploy.
       step = 0; state = 'wait'; agent = null; since = '';
       if (rev) { step = 1; state = 'run'; agent = rev; since = rev.startedAt; }
@@ -1338,15 +1411,15 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // Waiting on another task (lib/waiting-on.js): the row keeps its pipeline state and names the task it waits on.
     const said = saidWaitOf(ags);
     const beforeGate = !merge && !(check && check.result && checkAt >= lastAt);
-    const waits = t.status === 'Done' ? [] : waitsOf({ row: { id, state, beforeGate, stopped: stoppedRun, busy: ags.some(fresh) || gateRunning(check) }, said, dependencies: t.dependencies, tasks });
+    const waits = t.status === 'Done' ? [] : waitsOf({ row: { id, state, beforeGate, stopped: stoppedRun, busy: ags.some(fresh) || gateRunning(check) || !!member }, said, dependencies: t.dependencies, tasks });
     // A wait the coordinator said keeps the row on screen past the idle cut below: the task is not idle, it waits (until that task is Done).
     const saidWait = !!waits.length && waits[0] === taskRefOf(said);
     if (t.status === 'Done') { state = 'done'; step = local ? 2 : 6; agent = null; gate = ''; lane = ''; since = since || (last ? last.updatedAt : '') || t.updated_date || ''; }
     const lastActivity = Math.max(lastAt, checkAt, ...ags.map((a) => timeMs(a.updatedAt)), timeMs(since));
     // A finished pipeline stays on screen for a while, then leaves; so does an idle task nobody touched today.
     if (state === 'done' && now - lastActivity > PIPE_RECENT_MS) continue;
-    if (elsewhere && state !== 'done' && !agent && !ags.some(fresh) && !merge && !gateRunning(check)) continue;
-    if (state === 'wait' && !agent && !ags.some(fresh) && !merge && !gateRunning(check) && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
+    if (elsewhere && state !== 'done' && !agent && !ags.some(fresh) && !merge && !gateRunning(check) && !member) continue;
+    if (state === 'wait' && !agent && !ags.some(fresh) && !merge && !gateRunning(check) && !member && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
     const starts = ags.map((a) => timeMs(a.startedAt)).filter(Boolean);
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
@@ -1357,8 +1430,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // the row is past, or a gate runs that includes the task (checks.json files a batch under one of its tasks only).
     const onRecord = taskWaits[t.id];
     const stepAt = timeMs(since || merge?.date);
-    const inRunningGate = Object.values(checks).some((c) => gateRunning(c) && (c.task === id || (Array.isArray(c.batch) && c.batch.includes(id))));
-    const isOutdated = !onRecord || Date.parse(onRecord.at) < stepAt || (onRecord.on === 'review' && step > 1) || inRunningGate;
+    const isOutdated = isOutdatedWait(onRecord, { stepAt, step, inRunningGate: gateRunning(check) || !!member });
     const recordedWait = state === 'wait' && !queued && !staleGate && !isOutdated ? onRecord : undefined;
     const handedAt = state === 'wait' && !recordedWait && step >= 1 && fromRun?.status === 'done' && fromRun.verdict !== 'pass' ? since : '';
     rows.push({
@@ -1369,6 +1441,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',
       commit: merge ? merge.sha.slice(0, 7) : (check && check.commit) || (t.refCommit || '').slice(0, 7),
+      ...(gatedCommit && step === 5 ? { gatedCommit } : {}),
       branch: branch || '',
       // the last agent was stopped (TaskStop, or closed by hand): nobody is on the task, it waits for the coordinator
       // a task gate stopped on purpose is the same: nobody is on it (0.2.41: it showed the clock of a row waiting for its next step)
@@ -1416,6 +1489,8 @@ const runEndedAgentsSweep = async () => {
   const sweptAt = Date.now();
   if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) { awakeSince = wokeAt = sweptAt; noteAway(STATE_DIR, lastSweepAt, sweptAt); }
   lastSweepAt = sweptAt;
+  // before the rows are brought up to date, so that a wait that is dropped leaves its row in the same sweep
+  if (WRITES_ENABLED) try { pruneWaits(STATE_DIR, { root: config.root }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try { refreshActivity({ stateDir: STATE_DIR }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try {
     const closed = closeEndedAgents({ stateDir: STATE_DIR, awakeSince });
@@ -1686,6 +1761,7 @@ const collectState = async () => {
       ...(unconfirmed ? { unconfirmed: true } : {}),
       ...(!taskFinished ? handedBackOf(a) : {}),
       ...(!taskFinished && !unconfirmed && !handedBackOf(a).handedBack && stallOf(a) ? { stall: stallOf(a) } : {}),
+      ...(!taskFinished ? permissionOf(a) : {}),
       ...unknownResult(a),
       ...reportedProgress(a),
       ...(a.verdict ? { verdict: a.verdict } : {}),
@@ -1851,7 +1927,8 @@ const collectState = async () => {
   const askedTasks = askedByDecision({ decisions, requestsByTarget: newestRequest, staleAfterMs });
   const askedOf = (t) => (settledByOwner(newestRequest.get(t.id), { staleAfterMs }) ? '' : askedTasks.get(String(t.id).toUpperCase()) || '');
   const waitingOnOwner = ownerWaiting({ tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t) })), decisions, userActions: userActionList, suggestions: suggestionList, liveTaskIds, requestsByTarget: newestRequest, staleAfterMs });
-  const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen, taskWaits: waitsByStoredId });
+  const batchNow = liveBatchRun(); // one look for the rows and for «Remaining»
+  const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen, taskWaits: waitsByStoredId, ...batchNow });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
   const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
   // how the last run of any kind on a task ended. The archived rows too: a run of last week still means the task was begun.
@@ -1867,7 +1944,31 @@ const collectState = async () => {
   const creditResults = awaitingReview(credit.beside().left, workers);
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
-  const remaining = remainingTasks({ putAway: archivedTasks, creditResults, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
+  // The recorded waits «Remaining» says, by the pipeline row's rule (lib/gate-members.js isOutdatedWait): one set before the task's latest
+  // step, or for a review it is past, is left out. A task in a running gate is a row of «Live operations», not here. A wait for the
+  // checks says «waits for the merge» only while a gate or batch holds or queues the task (lib/gate-members.js holdsForMerge), else its reason.
+  const gateLive = (c) => isGateAlive(c, new Set((machineCache && machineCache.gateIds) || []), Date.now());
+  const autoGateWhy = (() => { try { return autoGateRun ? String(autoGateRun.status().why || '') : ''; } catch { return ''; } })(); // not made yet at the first build
+  const holdInput = {
+    checks, gateRunning: gateLive, facts: lastHoldFacts,
+    members: gateMembers({ checks, gateRunning: gateLive, ...batchNow, isMerged: (id) => mergedOpen.has(id) || tasks.get(id)?.status === 'Done' }),
+    autoGateOn: (() => { try { return readSwitch(CONFIG_FILE, 'autoGate', false).enabled; } catch { return false; } })(),
+    triedAlready: (id) => autoGateWhy.startsWith('tried already:') && (autoGateWhy.match(/TASK-\d+(?:\.\d+)*/gi) || []).some((one) => one.toUpperCase() === id),
+  };
+  const idleStepOf = (id) => {
+    const result = gateOf(id);
+    if (result) return { step: result === 'passed' ? 3 : 2, at: timeMs(checks[id].finishedAt) };
+    const stage = stageFromRuns((agentsByTask.get(id) || []).filter((a) => !isDeployAgent(a)));
+    return stage ? { step: stage.step, at: timeMs(stage.since) } : { step: 0, at: 0 };
+  };
+  const remainingWaits = new Map();
+  for (const [stored, wait] of Object.entries(waitsByStoredId)) {
+    const id = String(stored).toUpperCase();
+    const { step, at } = idleStepOf(id);
+    if (isOutdatedWait(wait, { stepAt: at, step })) continue;
+    remainingWaits.set(keyOf(id) || id, { on: wait.on, target: wait.target || null, why: wait.why || '', until: wait.until || null, ...(wait.on === 'checks' && holdsForMerge(id, holdInput) ? { held: true } : {}) });
+  }
+  const remaining = remainingTasks({ taskWaits: remainingWaits, putAway: archivedTasks, creditResults, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
   if (config.readyReminder.enabled) { // no «ready, not started» while nothing could start it
     const { paused, parallel, agents: limit } = workSettings();
     remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR), paused || countAgents(workers) >= (parallel ? limit : 1));
@@ -1928,10 +2029,11 @@ const collectState = async () => {
     feedTotal,
     // the janitor's runs from this server: { on, running, last: { at, result, trigger, reason }, lastOkAt, lastAgentEndedAt }
     janitorRuns: janitorRuns ? janitorRuns.status() : null,
+    permissionWaits: rowlessWaits(agents),
     stateWarnings: [...stateWarnings(), ...(elsewhere ? [{ kind: 'backlogElsewhere', name: shownFolder(elsewhere), expected: shownFolder(BACKLOG_DIR) }] : [])],
-    // errors of AgentDesk itself, cleaned for a public report (branch names and gate hosts too), and the version and system the
-    // report names (lib/problem-report.js)
-    problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name, names: [...refsCache.tips.keys(), ...config.remoteHosts] }),
+    // errors of AgentDesk itself, its hooks' and its server's (TASK-692), cleaned for a public report (branch names and gate hosts too),
+    // and the version and system the report names (lib/problem-report.js)
+    problems: readOwnProblems({ root: config.root, stateDir: STATE_DIR, name: config.name, names: [...refsCache.tips.keys(), ...config.remoteHosts] }),
     // no backlog folder: the page says what tasks and decision cards need, instead of "No tasks left"
     backlogMissing: !require('fs').existsSync(BACKLOG_DIR),
     // newer: the plugin was updated after this server started, and a session has seen it (lib/server-version.js)
@@ -1943,7 +2045,7 @@ const collectState = async () => {
 // ---- Background snapshot: rebuilt only when a watched file/ref changes (debounced), plus a 30s safety rebuild. ----
 // /api/state serves the latest snapshot instantly; machine load lives outside it and is merged in at serve time.
 const SAFETY_REFRESH_MS = 30000;
-const MACHINE_REFRESH_MS = 5000;
+const MACHINE_REFRESH_MS = LOOK_EVERY_MS;
 const DEBOUNCE_MS = 300;
 const DEBOUNCE_MAX_MS = 2000; // changes that never pause for DEBOUNCE_MS are read after this all the same
 let snapshot = null; // { json: string, state, at: ms, machineAt: number, rev: string, backlogStamp: string }
@@ -2067,6 +2169,8 @@ const WATCH_SPECS = [
   { key: 'state', dir: STATE_DIR, recursive: false, re: STATE_RE }, // the state files sit directly in the folder; logs/ and reports/ below it are not watched
   { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) },
   { key: 'backlog', dir: BACKLOG_DIR, recursive: true, re: BACKLOG_RE },
+  // the waits for a permission (lib/permission-wait.js): made here, so the first one is seen at once and not at the next safety look
+  { key: 'permission', dir: () => { const dir = waitDir(STATE_DIR); if (WRITES_ENABLED && fs.existsSync(STATE_DIR)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; }, recursive: false, re: /./, before: () => { if (WRITES_ENABLED) refreshActivity({ stateDir: STATE_DIR }); } },
   { key: 'git-root', dir: gitDir, recursive: false, re: GIT_ROOT_RE }, // dir, not file: git replaces HEAD/packed-refs via rename
   { key: 'git-heads', dir: () => path.join(gitDir(), 'refs', 'heads'), recursive: true, re: /./ },
   { key: 'git-worktrees', dir: () => path.join(gitDir(), 'worktrees'), recursive: true, re: GIT_WT_RE },
@@ -2076,7 +2180,11 @@ const rearmTimers = new Map();
 const closeWatcher = (key) => { const w = watchers.get(key); watchers.delete(key); try { w && w.close(); } catch {} };
 const armWatcher = (spec) => {
   if (watchers.has(spec.key)) return;
-  const onEvent = (_e, name) => { if (spec.re.test(String(name || ''))) kick(); };
+  const onEvent = (_e, name) => {
+    if (!spec.re.test(String(name || ''))) return;
+    try { spec.before?.(); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
+    kick();
+  };
   const onError = () => {
     closeWatcher(spec.key);
     if (rearmTimers.has(spec.key)) return;
@@ -2206,7 +2314,7 @@ workWatch = WRITES_ENABLED ? require('./lib/work-watch').createWorkWatch({
   readInputs: async () => {
     const state = await freshState();
     let facts = null;
-    try { facts = await scheduler.stopFacts(); } catch (e) { console.error('work watch: the facts could not be read', e && e.message); }
+    try { facts = await scheduler.stopFacts(); lastHoldFacts = facts; } catch (e) { console.error('work watch: the facts could not be read', e && e.message); }
     return {
       agents: Object.values(readStateJsonOr(path.join(STATE_DIR, 'agents.json'), {}) || {}),
       checks: readStateJsonOr(path.join(STATE_DIR, 'checks.json'), {}) || {},
@@ -2281,7 +2389,11 @@ const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFE
 
 // "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
 const READ_ANSWER = 'read_answer';
-const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
+// «Stop it» on a test run that outlived its starter's agent (TASK-685, decision-443): a request to the coordinator, who stops it. The server
+// never stops a process for the page. Taken only for a run the state lists (state.orphanTests, by pid); nothing fills that list yet.
+const STOP_TEST = 'stop_test';
+const PID_TARGET = /^\d{1,9}$/;
+const ACTION_TYPES = new Set([READ_ANSWER, STOP_TEST, 'start_task', 'decide', 'note', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
 const SUGGESTION_TYPES = new Set(['accept_suggestion', IDEA_TO_DECISION, 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion']);
 const STEP_TYPES = new Set(['user_done', 'delegate_step', 'skip_step']);
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d+)*$/;
@@ -2387,6 +2499,10 @@ const validateAction = (a, state) => {
     if (a.type === 'defer_user_action' && deferredUserActions().has(a.target)) return 'user action is already deferred';
     if (a.type === 'undefer_user_action' && !deferredUserActions().has(a.target)) return 'user action is not deferred';
     if (cardFingerprint('user_action', step) !== a.fp) return CARD_CHANGED_ERROR;
+  } else if (a.type === STOP_TEST) {
+    if (a.note !== undefined) return 'stop_test takes no note';
+    if (!PID_TARGET.test(a.target)) return 'invalid process id';
+    if (!(state.orphanTests || []).some((run) => String(run.pid) === a.target)) return 'unknown test run';
   } else if (STEP_TYPES.has(a.type)) {
     if (!USER_ACTION_ID.test(a.target)) return 'invalid user action id';
     const step = readUserActions().find((u) => u.id === a.target);
@@ -2577,7 +2693,7 @@ const readTaskDetails = async (id) => {
   const away = completed || await newest(ARCHIVED_TASKS_DIR);
   const theirs = (await mapLimit(linked, ITEM_READS, async (wt) => ({ wt, file: await newest(tasksDirOf(wt)) }), {})).filter(({ file }) => file && file.text !== own?.text);
   const files = await taskBases.filesAt(main.head, theirs.map(({ wt }) => wt.head));
-  const copies = theirs.map((copy) => ({ ...copy, blobs: files.get(copy.wt.head)?.get(id) || [] })).filter(({ file, blobs }) => !own || !blobs.includes(blobIdOf(file.text)));
+  const copies = theirs.map((copy) => ({ ...copy, blobs: files.get(copy.wt.head)?.get(id) || [] })).filter(({ file, blobs }) => !own || !blobs.includes(blobIdOf(asCommitted(file.text))));
   const olds = await taskBases.readTexts(copies.flatMap(({ blobs }) => blobs.slice(0, 1)));
   const settled = settleTask({
     main: own && taskDocOf(own.text), away: away && taskDocOf(away.text), mainUnread: !own && filesOfTasks(await markdownNames(tasksDirOf(main))).has(id),
@@ -2586,7 +2702,11 @@ const readTaskDetails = async (id) => {
   if (!settled && !away) return null;
   const archived = !settled && !completed;
   const { created, updated, fields: { description, plan, finalSummary, ...meta }, lists, notes } = settled ? settled.doc : taskDocOf(away.text);
-  const check = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')))[id] || null;
+  // a task in a running batch whose gate is filed under another of its tasks shows that gate (lib/gate-members.js)
+  const allChecks = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')));
+  const isRunning = (c) => isGateAlive(c, new Set((machineCache && machineCache.gateIds) || []), Date.now());
+  const ownCheck = allChecks[id] || null;
+  const check = (!isRunning(ownCheck) && Object.values(allChecks).find((c) => c && isRunning(c) && Array.isArray(c.batch) && c.batch.some((one) => String(one).toUpperCase() === id))) || ownCheck;
   const branch = taskBranchNames(id).find((name) => refsCache.tips.has(name)) || '';
   const claimed = claimMerges(await mainMerges(), tasksForClaims(id, created, meta));
   const merge = taskMergeOf({ id, branch, tip: branch ? refsCache.tips.get(branch) || '' : '', refCommit: taskRefsOf('', meta).refCommit || '', merges: claimed, task: { ...meta, ...(created ? { created_date: created } : {}) }, tipMerged: !!branch && isBranchMerged(branch) });
@@ -3019,7 +3139,7 @@ const loadSavedPage = () => {
   return saved && typeof saved.html === 'string' ? { key: '', version: String(saved.version || ''), html: saved.html } : null;
 };
 const mainPage = () => {
-  const pageFile = path.join(__dirname, process.env.MONITOR_INDEX || 'index.html');
+  const pageFile = path.resolve(__dirname, process.env.MONITOR_INDEX || 'index.html');
   const stats = [pageFile, I18N_FILE].map((f) => fs.statSync(f));
   const key = stats.map((st) => `${st.mtimeMs}:${st.size}`).join('|');
   if (goodPage && goodPage.key === key) return goodPage;
@@ -3084,6 +3204,18 @@ const handlePictureOpen = (req, res) => {
   });
 };
 
+// POST /api/report/send {title, body}: the report the owner has just read in the window, sent as a GitHub issue with the owner's own gh
+// (lib/report-send.js, decision-464). The same proofs as a click (withJsonBody); the repository is fixed in the library, never sent.
+// The answer: 200 { url } of the new issue, or 409 { reason } the page has words for (gh missing, not signed in ...).
+const handleReportSend = (req, res) => {
+  if (REPLAY) return sendJson(res, 403, { error: 'forbidden' });
+  withJsonBody(req, res, async (body) => {
+    const sent = await sendReport(body && typeof body === 'object' && !Array.isArray(body) ? { title: body.title, body: body.body } : {});
+    if (sent.ok) return sendJson(res, 200, { url: sent.url });
+    sendJson(res, sent.reason === 'invalid' || sent.reason === 'secret' ? 400 : 409, { reason: sent.reason });
+  });
+};
+
 function sendPage(res, file, csp = '') {
   fs.readFile(file, (err, buf) => {
     if (err) return sendJson(res, 500, { error: 'page unavailable' });
@@ -3116,6 +3248,18 @@ const handleDiagnostics = async (res) => {
   }) });
 };
 
+// Only where no process is stopped from outside (lib/stop-request.js). The answer goes out first; a caller that keeps the line open is not waited for.
+const handleStop = (req, res, query) => {
+  const isToken = (sent) => tokenMatches(req) && sameToken(sent);
+  const refusal = stopRequestRefusal({ method: req.method, headers: req.headers, pid: new URLSearchParams(query).get('pid') }, { isToken, isTokenPrivate: tokenIsPrivate });
+  if (refusal) return sendJson(res, refusal.status, { error: refusal.error });
+  console.log(`${new Date().toISOString()} asked to stop, with this project's token`);
+  res.setHeader('Connection', 'close');
+  req.socket.once('close', () => shutdown('a stop request'));
+  setTimeout(() => shutdown('a stop request'), 500);
+  return sendJson(res, 200, { stopping: true, pid: process.pid });
+};
+
 const route = (req, res) => {
   if (!ALLOWED_HOSTS.has(String(req.headers.host || '').toLowerCase())) return sendJson(res, 403, { error: 'forbidden host' });
   const [pathname, query = ''] = String(req.url || '').split('#')[0].split('?');
@@ -3130,6 +3274,11 @@ const route = (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
     return handlePictureOpen(req, res);
   }
+  if (pathname === '/api/report/send') {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    return handleReportSend(req, res);
+  }
+  if (pathname === STOP_PATH && stopRefusal()) return handleStop(req, res, query);
   if (pathname === '/api/credit' || pathname.startsWith('/api/credit/')) return handleCredit(req, res, pathname.slice('/api/credit/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
   // another site can start these from the owner's browser, over and over, and many of them rebuild or run a pass; the browser says so
@@ -3226,14 +3375,15 @@ const serve = () => http.createServer((req, res) => {
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
+// A dated line in server.log for every stop by a signal (`control.js stop` sends SIGTERM): one that came from a test with the wrong
+// config stopped the owner's monitor with no word in the log, and its cause took an hour to find (TASK-599). SIGHUP ends the server
+// as before, now with the line. Written before anything else: a stop that hangs still leaves it. Also asked for by handleStop, where no
+// process is stopped from outside (Windows).
+const shutdown = (signal) => {
+  console.error(`${new Date().toISOString()} monitor server stopped by ${signal} (pid ${process.pid}, port ${PORT}, up ${Math.round(process.uptime())}s)`);
+  stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0);
+};
 const ownProcess = () => {
-  // A dated line in server.log for every stop by a signal (`control.js stop` sends SIGTERM): one that came from a test with the wrong
-  // config stopped the owner's monitor with no word in the log, and its cause took an hour to find (TASK-599). SIGHUP ends the server
-  // as before, now with the line. Written before anything else: a stop that hangs still leaves it.
-  const shutdown = (signal) => {
-    console.error(`${new Date().toISOString()} monitor server stopped by ${signal} (pid ${process.pid}, port ${PORT}, up ${Math.round(process.uptime())}s)`);
-    stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0);
-  };
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => shutdown(signal));
   process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));
   // Nothing restarts this server: at least leave a dated line saying why it ended (the SessionStart hook tells the coordinator it is down).

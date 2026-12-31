@@ -21,7 +21,9 @@ IMAGE=agentdesk-gate:node26
 # shards=<1-32>, concurrency=<1-32> and memory=<n>g (per part), one per line; anything else in it stops the run. Set shards= only after
 # every Mac that uses this runner has a release that reads version 2 records: an older one takes each of them for no result.
 # With shards=n > 1 the suite runs as n parts side by side, each in a container of its own that may use every core, CONCURRENCY files
-# at a time in each (default 1: `node --test` runs a part's files in name order, so one at a time balances best), MEMORY each (default
+# at a time in each (default 1: `node --test` runs a part's files in name order, so one at a time balances best; but the suite mostly
+# waits, and on a Mac, TASK-651, 6 parts x 1 took longer than one part of 6 files at once, 6 x 2 about as long as one part of 12: the
+# time follows the files at once, so try concurrency=2 once peakMemory shows room), MEMORY each (default
 # three quarters of the server's memory split among the parts; n x memory may not pass the server's MemTotal). scripts/test.js of the
 # commit cuts it (AGENTDESK_TEST_SHARD=<i>/<n>): the longest files first, each into the part with the least time so far, and prints
 # each part's files. A commit whose scripts/test.js cannot be cut (another project, an old commit) runs whole, as with shards=1.

@@ -152,7 +152,7 @@ test('a To Do task with an open dependency waits on it; a Done or missing one, o
   for (const n of [3, 5, 7]) assert.deepEqual(pick(n), ['notStarted', 'dep', 'TASK-1'], `TASK-${n}`);
   for (const n of [1, 4, 6]) assert.deepEqual(pick(n), ['notStarted', 'notStarted', undefined], `TASK-${n}`);
   assert.deepEqual(pick(8), ['deferred', 'deferred', undefined]);
-  assert.deepEqual(pick(9), ['stalled', 'idle', 'TASK-1'], 'begun and left: it names what it waits on');
+  assert.deepEqual(pick(9), ['waiting', 'idle', 'TASK-1'], 'begun and left: it waits on a known task (TASK-698)');
 });
 
 test('two tasks that depend on each other do not wait on each other, and are not called free of prerequisites', () => {
@@ -464,7 +464,7 @@ const linesOf = (remaining, language) => {
   render(remaining);
   return new Map(els['rem-list'].innerHTML.split('<div class="row rem-r').slice(1).map((row) => [
     row.match(/data-item="([^"]+)"/)[1],
-    [(row.match(/<div class="rem-2"><span>([^<]*)<\/span>/) || [])[1] || '', (row.match(/<span class="rem-why"[^>]*>([^<]*)<\/span>/) || [])[1] || ''],
+    [(row.match(/<div class="rem-2"><span(?: class="rem-state[^"]*")?>([^<]*)<\/span>/) || [])[1] || '', (row.match(/<span class="rem-why"[^>]*>([^<]*)<\/span>/) || [])[1] || ''],
   ]));
 };
 const both = (remaining, id) => [linesOf(remaining, 'ar').get(id), linesOf(remaining, 'en').get(id)];
@@ -513,10 +513,10 @@ test('a task that was begun and has nobody on it is stalled as «begun»: a run,
 test('a begun task keeps what holds it; one somebody works on, or one put off, does not move', () => {
   const tasks = [task(1, { acDone: 1, dependencies: ['TASK-9'] }), task(2), task(3, { acDone: 1, checkFailed: true }), task(4, { acDone: 1 }), task(5, { acDone: 1, labels: ['later'] }), task(9)];
   const result = remainingTasks({ ...base, tasks, lastRunByTask: new Map([['TASK-2', 'failed']]), liveTaskIds: new Set(['TASK-4']) });
-  assert.deepEqual(both(result, 'TASK-1')[0], ['بدأت', 'تنتظر TASK-9']);
+  assert.deepEqual(both(result, 'TASK-1')[0], ['تنتظر TASK-9', ''], 'it waits on a known task: the group «waiting» says it as its state');
   assert.deepEqual(both(result, 'TASK-2')[1], ['Begun', 'The last agent on it failed']);
   assert.deepEqual(both(result, 'TASK-3')[1], ['Begun', 'Its check failed']);
-  assert.deepEqual([1, 2, 3, 4, 5].map((n) => reasonOf(result, `TASK-${n}`).group), ['stalled', 'stalled', 'stalled', 'notStarted', 'deferred']);
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => reasonOf(result, `TASK-${n}`).group), ['waiting', 'stalled', 'stalled', 'notStarted', 'deferred']);
 });
 
 test('a begun task with no prerequisites is still offered as ready to start while there is no «Ready now» list', () => {
@@ -543,4 +543,82 @@ test('a run on the Console credit that never began is no run on the task', () =>
   const result = remainingTasks({ ...base, tasks: [task(1), task(2)], lastRunByTask });
   assert.deepEqual(both(result, 'TASK-1')[1], ['Not started', 'No prerequisites']);
   assert.equal(reasonOf(result, 'TASK-2').group, 'stalled');
+});
+
+// ---- TASK-698: the group «waiting», and the bug before the number ----
+const waitOf = (on, extra = {}) => ({ on, target: null, why: `why ${on}`, until: null, ...extra });
+
+test('a begun or In Progress task with a known wait is in «waiting»; the owner, deferred, review and merged reasons come first; a task never begun stays not started', () => {
+  const tasks = [
+    task(1, { status: 'In Progress' }), task(2, { acDone: 1 }), task(3), task(4, { status: 'In Progress', labels: ['later'] }),
+    task(5, { status: 'In Progress', mergedUnclosed: true }), task(6, { status: 'In Progress' }), task(7, { status: 'In Progress', labels: ['needs-decision'] }),
+    task(8, { status: 'In Progress' }), task(9, { status: 'Blocked' }),
+  ];
+  const taskWaits = new Map([1, 2, 3, 4, 5, 6, 7, 9].map((n) => [`TASK-${n}`, waitOf(n === 1 ? 'checks' : 'other', n === 1 ? { held: true } : {})]));
+  const result = remainingTasks({ ...base, tasks, taskWaits, creditResults: new Set(['TASK-6']) });
+  const groups = Object.fromEntries(result.rows.map((row) => [row.id, row.group]));
+  assert.deepEqual(groups, { 'TASK-1': 'waiting', 'TASK-2': 'waiting', 'TASK-3': 'notStarted', 'TASK-4': 'deferred', 'TASK-5': 'stalled', 'TASK-6': 'review', 'TASK-7': 'owner', 'TASK-8': 'stalled', 'TASK-9': 'stalled' });
+  assert.deepEqual(reasonOf(result, 'TASK-1').recordedWait, waitOf('checks', { held: true }), 'the row carries its wait');
+  assert.equal(reasonOf(result, 'TASK-3').recordedWait, undefined, 'only a row of «waiting» carries it');
+  assert.deepEqual(result.rows.map((row) => row.group), ['owner', 'review', 'notStarted', 'waiting', 'waiting', 'stalled', 'stalled', 'stalled', 'deferred'], '«waiting» comes right before «stalled»');
+  // a wait is found by the task's number, however its file spells it
+  assert.equal(reasonOf(remainingTasks({ ...base, tasks: [task('007', { status: 'In Progress' })], taskWaits: new Map([['TASK-7', waitOf('other')]]) }), 'TASK-7').group, 'waiting');
+});
+
+test('every list of the groups has «waiting»: the server order, the page, the diagnostics and both languages', () => {
+  const { GROUP_ORDER } = require('../plugin/monitor/lib/remaining');
+  const diagnostics = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'diagnostics.js'), 'utf8');
+  assert.deepEqual(GROUP_ORDER, ['owner', 'review', 'notStarted', 'waiting', 'stalled', 'deferred']);
+  assert.ok(diagnostics.includes(`const REMAINING_GROUPS = ${JSON.stringify(GROUP_ORDER).replace(/"/g, "'").replace(/,/g, ', ')};`));
+  const { ctx } = pageWith(null);
+  assert.deepEqual(JSON.parse(vm.runInNewContext('JSON.stringify([Object.keys(REM_GROUP_ICON), Object.keys(REM_GROUP_CLASS)])', ctx)), [GROUP_ORDER, GROUP_ORDER]);
+  for (const language of ['ar', 'en']) assert.deepEqual(Object.keys(i18n.translate(language, 'remaining.group')), GROUP_ORDER, language);
+  assert.equal(i18n.translate('ar', 'remaining.group').waiting, 'تنتظر دورها أو شرطا');
+  assert.equal(i18n.translate('en', 'remaining.group').waiting, 'Waiting for something');
+});
+
+test('a waiting row says its state as a word and an icon: the merge only while something holds it, a task, else the recorded reason', () => {
+  const tasks = [1, 2, 3, 4, 5].map((n) => task(n, { status: 'In Progress' })).concat(task(9));
+  const taskWaits = new Map([
+    ['TASK-1', waitOf('checks', { held: true, why: 'after the running gate' })], ['TASK-2', waitOf('checks', { why: 'its merge was accepted' })],
+    ['TASK-3', waitOf('task', { target: 'TASK-9', why: 'needs its API' })], ['TASK-4', waitOf('other', { why: 'volunteers on Windows' })],
+  ]);
+  const remaining = remainingTasks({ ...base, tasks, taskWaits, saidByTask: new Map([['TASK-5', 'TASK-9']]) });
+  for (const language of ['ar', 'en']) {
+    const say = (key, vars) => i18n.translate(language, key, vars);
+    const { els, render } = pageWith(null, language);
+    render(remaining);
+    const rows = new Map(els['rem-list'].innerHTML.split('<div class="row rem-r').slice(1).map((row) => [row.match(/data-item="([^"]+)"/)[1], row]));
+    const drawn = (id) => { const row = rows.get(id); return [row.match(/<span class="rem-ic ([^"]+)"><svg data-icon="([^"]+)">/).slice(1).join(' '), (row.match(/<span class="rem-state ([^"]+)">([^<]*)<\/span>/) || []).slice(1).join(' '), (row.match(/<span class="rem-why"[^>]*>([^<]*)<\/span>/) || [])[1] || '']; };
+    assert.deepEqual(drawn('TASK-1'), ['k-agent merge', `k-agent ${say('remaining.waitMerge')}`, 'after the running gate'], language);
+    assert.deepEqual(drawn('TASK-2'), ['k-idle merge', `k-idle ${say('remaining.waitFor')}`, 'its merge was accepted'], 'nothing holds it now: its reason, never «waits for the merge»');
+    assert.deepEqual(drawn('TASK-3'), ['k-agent hourglass', `k-agent ${say('pipe.waitingOn', { id: 'TASK-9' })}`, 'needs its API']);
+    assert.deepEqual(drawn('TASK-4'), ['k-idle info', `k-idle ${say('remaining.waitFor')}`, 'volunteers on Windows'], 'only «waits:» is bold; the reason is cut with "…" and has a tooltip');
+    assert.match(rows.get('TASK-4'), /<span class="rem-state k-idle">[^<]*<\/span><span class="rem-why" title="volunteers on Windows">/, 'no dot between «waits:» and its reason');
+    assert.deepEqual(drawn('TASK-5'), ['k-agent hourglass', `k-agent ${say('pipe.waitingOn', { id: 'TASK-9' })}`, ''], 'what the coordinator said it waits on');
+    assert.match(els['rem-list'].innerHTML, new RegExp(`<svg data-icon="hourglass"></svg><span>${say('remaining.group').waiting}</span><span class="num">5</span>`));
+  }
+  assert.equal(i18n.translate('ar', 'remaining.waitMerge'), 'تنتظر الدمج');
+  assert.deepEqual([i18n.translate('ar', 'remaining.waitFor'), i18n.translate('en', 'remaining.waitFor')], ['تنتظر:', 'Waiting:']);
+});
+
+test('a task in «waiting» is never offered as ready to start while there is no «Ready now» list', () => {
+  const { ctx } = pageWith(null);
+  const code = between('const schedStartable =', '// The line: what can start');
+  const remaining = remainingTasks({ ...base, tasks: [task(1, { acDone: 1 }), task(2, { acDone: 1 }), task(3, { acDone: 1, dependencies: ['TASK-4'] }), task(4)], taskWaits: new Map([['TASK-1', waitOf('other')], ['TASK-2', waitOf('owner')]]) });
+  assert.deepEqual(remaining.rows.filter((row) => row.group === 'waiting').map((row) => row.id), ['TASK-1', 'TASK-2', 'TASK-3']);
+  const ids = vm.runInNewContext(`const schedStartable =${code}; [...schedStartable(null, remaining)]`, Object.assign(ctx, { remaining }));
+  assert.deepEqual([...ids].sort(), ['TASK-4']);
+});
+
+test('the bug sign goes before the number in every group, and the tile keeps the state; the guides say so', () => {
+  const code = between('const remRow = (row) => {', '\nconst remGroups');
+  assert.match(code, /bugBefore\(row\.id, true\)/);
+  assert.doesNotMatch(code, /is-bug/, 'the bug no longer takes the tile');
+  const guide = fs.readFileSync(path.join(__dirname, '..', 'docs', 'GUIDE.md'), 'utf8');
+  const guideAr = fs.readFileSync(path.join(__dirname, '..', 'docs', 'ar', 'GUIDE.md'), 'utf8');
+  assert.doesNotMatch(guide, /in place of the sign in its tile/);
+  assert.match(guide, /\*\*Waiting for something\*\*/);
+  assert.doesNotMatch(guideAr, /مكان العلامة في مربعها/);
+  assert.match(guideAr, /\*\*تنتظر دورها أو شرطا\*\*/);
 });

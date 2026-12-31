@@ -92,7 +92,7 @@ test('a newer builder that declares no wait clears it, and «none» said by a la
 test('an idle task that waits only on a dependency: «Remaining» names it once the row has left', async (t) => {
   const { row, left } = await view(t, { agents: [agent('exec-a', 'executor')], extra: 'dependencies: [TASK-9]\n' });
   assert.equal(row, undefined);
-  assert.deepEqual([left.group, left.waitingOn], ['stalled', 'TASK-9']);
+  assert.deepEqual([left.group, left.waitingOn], ['waiting', 'TASK-9'], 'it waits on a known task (TASK-698)');
 });
 
 for (const [name, records] of [['past its gate', { check: { result: 'passed' } }], ['left by a stopped run', {}]]) {

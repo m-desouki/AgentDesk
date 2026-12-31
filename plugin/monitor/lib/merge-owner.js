@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { pidAlive } = require('./pid-alive');
 const { pidSpace } = require('./file-lock');
+const files = require('./platform/files');
 
 // The owner as ownedReason writes it: "(pid 123)", "(pid 123, started Tue Dec 29 14:27:03 2026)", each with ", space darwin" at the end
 // since TASK-672. A start never holds a comma (plainStart).
@@ -75,7 +76,7 @@ const lockedAtIn = (main) => (entry) => {
     for (const name of fs.readdirSync(admin)) {
       let gitdir = '';
       try { gitdir = fs.readFileSync(path.join(admin, name, 'gitdir'), 'utf8').trim(); } catch { continue; }
-      if (gitdir === wanted) return fs.statSync(path.join(admin, name, 'locked')).mtimeMs;
+      if (files.key(path.resolve(gitdir)) === files.key(path.resolve(wanted))) return fs.statSync(path.join(admin, name, 'locked')).mtimeMs;
     }
   } catch { /* no admin folder here */ }
   return NaN;

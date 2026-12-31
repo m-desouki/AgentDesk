@@ -157,7 +157,6 @@ test('hooks use the session project first and ignore a leftover MONITOR_CONFIG',
   const env = { CLAUDE_PROJECT_DIR: session.root, MONITOR_CONFIG: other.configFile };
   assert.equal(loadConfig({ cwd: other.root, env, forHook: true }).name, 'session-project');
   assert.equal(loadConfig({ cwd: other.root, env: { ...env, AGENTDESK_HOOKS_USE_MONITOR_CONFIG: '1' }, forHook: true }).name, 'other-project');
-  assert.equal(loadConfig({ cwd: other.root, env: { ...env, DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG: '1' }, forHook: true }).name, 'other-project', 'the old variable name is still read');
   assert.equal(loadConfig({ cwd: session.root, env }).name, 'other-project', 'CLI scripts still obey MONITOR_CONFIG');
   assert.equal(loadConfig({ cwd: other.root, env: {}, forHook: true }).name, 'other-project', 'no project dir: the event cwd decides');
 });

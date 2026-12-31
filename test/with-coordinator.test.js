@@ -121,10 +121,11 @@ test('the card in the page: muted, with the answer and its options, and not coun
   await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 700, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: base });
   await waitFor(() => run_(`!!document.querySelector('#decisions .row.with-coord')`), { what: 'the muted card', timeoutMs: 20000 });
-  const seen = await run_(`(() => { const row = document.querySelector('#decisions .row.with-coord'); return [row.querySelector('.rtag').textContent, row.querySelector('.qa-t').textContent, row.querySelectorAll('[data-type="decide"], .opts button').length > 1, document.getElementById('dec-cnt').textContent]; })()`);
-  assert.deepEqual(seen, ['عند المنسق', 'العمل جار على الوصف.', true, '0']);
+  const seen = await run_(`(() => { const row = document.querySelector('#decisions .row.with-coord'); return [row.querySelector('.rtag').textContent, row.querySelector('.qa-t').textContent, row.querySelectorAll('[data-type="decide"], .opts button').length > 1, /^\\(\\d+\\)/.test(document.title)]; })()`);
+  // with its new answer it is a line of the «Needs you» box (Read the answer); the tab title does not count it
+  assert.deepEqual(seen, ['عند المنسق', 'العمل جار على الوصف.', true, false]);
   if (process.env.SHOT) {
-    await run_(`document.getElementById('inbox-btn').click()`);
+    await run_(`document.querySelectorAll('#decisions .ny-it').forEach((it) => setNeedOpen(it, true)); document.getElementById('waitbox').scrollIntoView()`);
     await new Promise((resolve) => setTimeout(resolve, 600));
     fs.writeFileSync(process.env.SHOT, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'));
   }

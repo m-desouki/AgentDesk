@@ -71,26 +71,26 @@ test('the page shows the phrase whole with Copy, in the row and in the details, 
   t.after(() => session.close());
   const evaluate = async (expression) => (await session.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.result?.value;
   await session.send('Page.navigate', { url: base });
-  await waitFor(async () => (await evaluate('!!document.querySelector("#steps .phrase")')) === true, { what: 'the phrase row' });
-  await evaluate('document.getElementById("inbox-btn").click()');
+  await waitFor(async () => (await evaluate('!!document.querySelector("#decisions .phrase")')) === true, { what: 'the phrase row' });
+  await evaluate('document.querySelectorAll("#decisions .ny-it").forEach((it) => setNeedOpen(it, true))');
   const seen = (box) => evaluate(`(() => { const el = document.querySelector('${box}'); const words = el.querySelector('.phrase-t'); return {
     words: words.textContent, cut: words.scrollWidth > words.clientWidth + 1 || words.scrollHeight > words.clientHeight + 1,
     button: el.querySelector('.phrase .copy').textContent.trim(), reply: !!el.querySelector('textarea.answer'),
     acts: [...el.querySelectorAll('[data-type]')].map((b) => b.dataset.type) }; })()`);
-  const row = await seen('#steps .row');
+  const row = await seen('#decisions .row.step');
   assert.deepEqual(row, { words: PHRASE, cut: false, button: 'نسخ', reply: false, acts: ['user_done', 'skip_step', 'defer_user_action'] });
 
   await evaluate('window.copied = []; navigator.clipboard.writeText = async (text) => { window.copied.push(text); }');
-  await evaluate('document.querySelector("#steps .phrase .copy").click()');
+  await evaluate('document.querySelector("#decisions .phrase .copy").click()');
   assert.deepEqual(await evaluate('window.copied'), [PHRASE]);
-  assert.equal(await evaluate('document.querySelector("#steps .phrase .copy").textContent'), 'تم النسخ');
+  assert.equal(await evaluate('document.querySelector("#decisions .phrase .copy").textContent'), 'تم النسخ');
   assert.equal(await evaluate('document.getElementById("drawer").classList.contains("open")'), false, 'copying does not open the details');
-  await waitFor(async () => (await evaluate('document.querySelector("#steps .phrase .copy").textContent.trim()')) === 'نسخ', { what: 'the button to come back' });
+  await waitFor(async () => (await evaluate('document.querySelector("#decisions .phrase .copy").textContent.trim()')) === 'نسخ', { what: 'the button to come back' });
   await evaluate('navigator.clipboard.writeText = async () => { throw new Error("no"); }');
-  await evaluate('document.querySelector("#steps .phrase .copy").click()');
-  assert.equal(await evaluate('document.querySelector("#steps .phrase .copy").textContent'), 'تعذر النسخ');
+  await evaluate('document.querySelector("#decisions .phrase .copy").click()');
+  assert.equal(await evaluate('document.querySelector("#decisions .phrase .copy").textContent'), 'تعذر النسخ');
 
-  await evaluate('document.querySelector("#steps .row .title").click()');
+  await evaluate('document.querySelector("#decisions .row.step .title").click()');
   await waitFor(async () => (await evaluate('!!document.querySelector("#drawer-body .phrase") && !!document.querySelector("#drawer-acts [data-type]")')) === true, { what: 'the details' });
   const drawer = await seen('#drawer');
   assert.deepEqual(drawer, { words: PHRASE, cut: false, button: 'نسخ', reply: false, acts: ['user_done', 'skip_step', 'defer_user_action'] });

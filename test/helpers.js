@@ -59,12 +59,24 @@ process.env.AGENTDESK_KEEP_TEMP = '1';
 // No test's server starts janitor runs of its own (lib/janitor-runs.js); test/janitor-runs.test.js turns them back on.
 process.env.AGENTDESK_JANITOR_AUTO = 'off';
 
-// What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
+// What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone,
+// or after 30 minutes: `node --test` run directly has no limit of its own (`npm test` has one, scripts/test.js), and one test that never settles kept it for ever.
+// AGENTDESK_TEST_TIMEOUT_S as there (0 = none). Counted in ticks, so a pause (the monitor's load guard) or a sleeping computer is not its time.
 process.env.TEST_OWNER_PID = String(process.pid);
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, ...['ends-with-tests.js', 'real-home-guard.js'].map((file) => `--require ${JSON.stringify(path.join(__dirname, 'support', file))}`)].filter(Boolean).join(' ');
 if (process.env.NODE_TEST_CONTEXT) {
   const run = process.ppid;
-  setInterval(() => { if (process.ppid !== run) process.exit(1); }, 2000).unref();
+  const asked = Number(process.env.AGENTDESK_TEST_TIMEOUT_S ?? 1800);
+  const limit = Number.isFinite(asked) && asked >= 0 ? asked : 1800;
+  let ran = 0;
+  setInterval(() => {
+    if (process.ppid !== run) process.exit(1);
+    ran += 2;
+    if (limit && ran >= limit) {
+      fs.writeSync(2, `test file stopped after ${limit}s (AGENTDESK_TEST_TIMEOUT_S): ${process.argv[1]}\n`);
+      process.exit(1);
+    }
+  }, 2000).unref();
 }
 
 const tmpDir = (prefix = 'agentdesk-') => {

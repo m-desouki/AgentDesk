@@ -1,5 +1,6 @@
-// (0.2.49) What the page needs to offer a report about AgentDesk itself: the errors its hooks wrote to <state>/logs/hooks.log in
-// the last PROBLEM_WINDOW_MS, one entry per kind of error, and which version runs where. Nothing is sent from here: the page
+// (0.2.49) What the page needs to offer a report about AgentDesk itself: the errors its hooks wrote to <state>/logs/hooks.log and
+// (TASK-692) the labelled errors of the server's own log, in the last PROBLEM_WINDOW_MS, one entry per kind of error, and which version
+// runs where. Nothing is sent from here: the page
 // shows the text to the owner, who opens a filled-in GitHub form and presses Submit there.
 //
 // The report ends up on a public page, so the text is cleaned here, before it reaches the browser: secrets (lib/redact.js),
@@ -12,7 +13,8 @@ const os = require('os');
 const path = require('path');
 const { openStateFile } = require('./state-file');
 const { redact } = require('./redact');
-const { namesPattern } = require('./strict-clean');
+const { namesPattern, strictClean } = require('./strict-clean');
+const { SERVER_LOG } = require('./server-errors');
 
 const PROBLEM_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_READ_BYTES = 64 * 1024;
@@ -146,9 +148,11 @@ const cleanLines = (config, identity, log) => {
 
 // [{ key, source, event, message, count, at }], the newest first; [] when there is no log or it cannot be read.
 // config.names: the project's branch names and gate hosts, taken out of the messages as <name>.
-const readProblems = (config, { now = Date.now(), identity, log = HOOKS_LOG } = {}) => {
+// keep: which lines count at all (a filter before the newest MAX_PROBLEMS are taken).
+const readProblems = (config, { now = Date.now(), identity, log = HOOKS_LOG, keep = () => true } = {}) => {
   const problems = new Map();
   for (const { key, ...problem } of cleanLines(config, identity, log)) {
+    if (!keep(problem)) continue;
     const age = now - Date.parse(problem.at);
     if (!(age <= PROBLEM_WINDOW_MS && age >= -CLOCK_SLACK_MS)) continue;
     const count = (problems.get(key)?.count || 0) + 1;
@@ -158,6 +162,21 @@ const readProblems = (config, { now = Date.now(), identity, log = HOOKS_LOG } = 
   return [...problems.values()].reverse().slice(0, MAX_PROBLEMS);
 };
 
+// The project's name as folders, branches and packages write it: "My App", my-app, my_app, myapp.
+const spellings = (name) => { const words = String(name || '').split(/[\s_-]+/).filter(Boolean); return ['-', '_', ' ', ''].map((joint) => words.join(joint)); };
+
+// (TASK-692) The errors the page's report alert names: the hooks' and the server's, the newest first, at most MAX_PROBLEMS, each with
+// origin 'hook' or 'server'. A server line counts only with a label of lib/server-errors.js (one nobody listed is counted in the
+// diagnostics, never an alert: it may be no error at all). A server message can quote a card's JSON, a title or a branch
+// (janitor card failed: Command failed: ... decision {...}), so it is cleaned once more, as the diagnostics clean it (lib/strict-clean.js).
+const readOwnProblems = (config, { now = Date.now(), identity } = {}) => {
+  const pattern = namesPattern([...(Array.isArray(config.names) ? config.names : []), ...[config.name, config.root && path.basename(config.root)].flatMap(spellings)]);
+  const hooks = readProblems(config, { now, identity }).map((problem) => ({ ...problem, origin: 'hook' }));
+  const server = readProblems(config, { now, identity, log: SERVER_LOG, keep: (problem) => problem.source !== 'other' })
+    .map((problem) => ({ ...problem, origin: 'server', message: strictClean(problem.message, pattern) }));
+  return [...hooks, ...server].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, MAX_PROBLEMS);
+};
+
 const SYSTEM_NAMES = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 const aboutThisInstall = () => {
   let version = '';
@@ -165,4 +184,4 @@ const aboutThisInstall = () => {
   return { version, system: `${SYSTEM_NAMES[process.platform] || process.platform} (${os.type()} ${os.release()}), Node ${process.version.slice(1)}` };
 };
 
-module.exports = { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, HOOK_EVENTS, PROBLEM_WINDOW_MS, MAX_MESSAGE };
+module.exports = { readProblems, readOwnProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, HOOK_EVENTS, PROBLEM_WINDOW_MS, MAX_MESSAGE };

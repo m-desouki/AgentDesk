@@ -197,6 +197,8 @@ const mergeChain = async ({
   runQuick = config.gate?.quickCommand ? mergeChecks.runQuick : null,
   runFiles = config.gate?.filesCommand ? mergeChecks.runFiles : null,
   failuresOf = defaultFailures(config), runMac = defaultMac(config),
+  // told at once of each task this run puts out (left out, or failing), while the run goes on: the monitor's rows (lib/gate-members.js)
+  onOut = () => {},
 }) => {
   const target = checkBatch({ config, pairs });
   const { repo } = config;
@@ -209,6 +211,7 @@ const mergeChain = async ({
     if (pair.tip && pair.tip !== now) {
       report.left.push({ task: pair.task, branch: pair.branch, why: `${pair.branch} moved since it was picked (it is at ${now.slice(0, 12)}, not ${pair.tip.slice(0, 12)})` });
       report.lines.push(`${pair.task} left out: ${pair.branch} moved since it was picked`);
+      onOut(pair.task);
     } else queue.push({ task: pair.task, branch: pair.branch, tip: now });
   }
   const end = (outcome, line) => {
@@ -280,6 +283,7 @@ const mergeChain = async ({
             const bad = steps[fail - 1];
             recordQuickFail(config, bad.task, bad.commit, steps.slice(0, fail).map((step) => step.task), log);
             report.failed.push(bad.task);
+            onOut(bad.task);
             report.lines.push(`${bad.task} fails the quick checks (${config.gate.quickCommand})${fail > 1 ? ` on top of ${at(fail - 1)}` : ''}: not merged, no full gate run${log ? `; log ${log}` : ''}`);
             // a branch the bad merge brought in along with its own goes again by itself
             const rest = steps.flatMap((step) => (step === bad ? bad.also || [] : [step]));
@@ -294,7 +298,8 @@ const mergeChain = async ({
     const failedAt = [];
     let known = null; // what fails on the protected branch: { names: Set, files: [file] (learned from these files) | null (a full gate) }
     const full = async (k) => {
-      const result = await gateOn(steps[k - 1].task, steps[k - 1].commit, steps.slice(0, k).map((step) => step.task));
+      // a stacked branch (step.also) is in this commit too: the gate's record names it, so its row shows the gate (TASK-698)
+      const result = await gateOn(steps[k - 1].task, steps[k - 1].commit, tasksIn(steps.slice(0, k)));
       if (result === 'fail') failedAt.push(k);
       return result;
     };
@@ -326,6 +331,7 @@ const mergeChain = async ({
     if (!plan.blame) return { next: [] };
     if (plan.byFiles && !failedAt.includes(plan.blame)) recordFilesFail(config, steps[plan.blame - 1].task, steps[plan.blame - 1].commit, steps.slice(0, plan.blame).map((step) => step.task), plan.byFiles);
     report.failed.push(steps[plan.blame - 1].task);
+    onOut(steps[plan.blame - 1].task);
     report.lines.push(`${steps[plan.blame - 1].task} fails the gate${plan.blame > 1 ? ` on top of ${at(plan.blame - 1)}` : ''}: not merged`);
     return again([...(steps[plan.blame - 1].also || []), ...steps.slice(plan.blame)]);
 
@@ -435,7 +441,7 @@ const mergeChain = async ({
     const next = await inWorktree(repo, base, 'a batch of merges is built here', async (dir) => {
       const { steps, left } = buildChain(dir, queue);
       report.left.push(...left);
-      for (const { task, why } of left) report.lines.push(`${task} left out: ${why}`);
+      for (const { task, why } of left) { report.lines.push(`${task} left out: ${why}`); onOut(task); }
       for (const step of steps) for (const { task } of step.also || []) report.lines.push(`${task} is already in the merge of ${step.task}: it goes with it`);
       return steps.length ? round(steps, base) : { next: [] };
     });
@@ -463,7 +469,8 @@ const main = async (args) => {
   const stale = staleHookWarning(config);
   if (stale) console.error(stale);
   try {
-    const result = await mergeBatch({ config, pairs });
+    // said at once, while the run goes on: the monitor reads it from the batch's log (lib/gate-members.js outOfRun)
+    const result = await mergeBatch({ config, pairs, onOut: (task) => console.error(`merge: out of this run: ${task}`) });
     const say = result.outcome === 'merged' ? console.log : console.error;
     for (const line of result.lines) say(`merge: ${line}`);
     if (result.quick || result.fileRuns) say(`merge: short runs: ${result.quick} of the quick checks, ${result.fileRuns} of failing test files`);

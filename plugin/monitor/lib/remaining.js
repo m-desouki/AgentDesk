@@ -15,6 +15,11 @@
 //               answered: the owner answered its decision card and the coordinator has not acted on it yet;
 //               labelled `mockup`, or `visual` without `mockup-ok`: it waits for a mockup. `waitingMore`: how many other open tasks it
 //               depends on
+//   waiting     a begun To Do task or an In Progress one, nobody on it, that waits on something known (TASK-698): a recorded wait
+//               (`recordedWait`: { on, target, why, until, held? }, from task-waits.json as server.js passes it: live, and not outdated by the
+//               pipeline row's rule; held: a wait for the checks that a gate or batch holds now, lib/work-events.js holdsOf) or the open
+//               task it waits on (`waitingOn`). The owner, deferred, review and merged reasons come first; a To Do task never begun stays
+//               in notStarted
 //   stalled     also a To Do task that was begun and has nobody on it (`begun`; see hasBegun): it keeps the reason notStarted would give it
 //               In Progress, nobody on it, `waitingOn` the open task it waits on (backlog dependencies not once `ownWorkDone`: past
 //               its gate, or its last run stopped, server.js); also a status of the project's own (Blocked, Review): somebody put it there, so it is not "not started"
@@ -32,7 +37,7 @@ const { isJob } = require('./job-host');
 const { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
 const { keyOf, sameTask, taskIn } = require('./task-id');
 
-const GROUP_ORDER = ['owner', 'review', 'notStarted', 'stalled', 'deferred'];
+const GROUP_ORDER = ['owner', 'review', 'notStarted', 'waiting', 'stalled', 'deferred'];
 
 const idOfNumber = (number) => `TASK-${number.split('.').map(Number).join('.')}`; // TASK-1.2 is a sub-task of TASK-1, a task like any other
 const normalId = (id) => { const m = /^TASK-(\d{1,6}(?:\.\d{1,6})*)$/i.exec(String(id || '').trim()); return m ? idOfNumber(m[1]) : ''; };
@@ -157,10 +162,11 @@ const partsDone = (tasks) => new Set(tasks.filter((t) => t && t.status === 'Done
   return numbers.slice(1).map((_, i) => `TASK-${numbers.slice(0, i + 1).join('.')}`);
 }));
 
-const groupOf = (task, { kind, reason, begun }) => {
+const groupOf = (task, { kind, reason, begun, waitingOn }, recordedWait) => {
   if (kind === 'owner') return 'owner';
   if (reason === 'deferred') return 'deferred';
   if (reason === 'credit') return 'review';
+  if (reason !== 'merged' && (begun || task.status === 'In Progress') && (recordedWait || waitingOn)) return 'waiting';
   return begun || reason === 'merged' || task.status === 'In Progress' || isOwnStatus(task) ? 'stalled' : 'notStarted';
 };
 
@@ -168,7 +174,8 @@ const groupOf = (task, { kind, reason, begun }) => {
 // agent; pipelineRows) is left out. liveTaskIds, the tasks somebody works on (fresh edits in a worktree count), is the hand's rule for
 // approvals and hides nothing: such a task was once in neither list.
 // saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none'); lastRunByTask: TASK id -> how its last run ended.
-const remainingTasks = ({ tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), putAway = [], now = Date.now(), staleAfterMs = Infinity }) => {
+// taskWaits: TASK id (lib/task-id.js keyOf) -> its recorded wait, for the group waiting.
+const remainingTasks = ({ taskWaits = new Map(), tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), putAway = [], now = Date.now(), staleAfterMs = Infinity }) => {
   const waits = (item) => !item.deferred && !item.withCoordinator && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
   const putOffByCard = new Set(decisions.filter((d) => d.deferred && d.open !== false).flatMap(askedTasksOf));
   const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults, putOffByCard };
@@ -193,7 +200,9 @@ const remainingTasks = ({ tasks = [], decisions = [], userActions = [], liveTask
       // a To Do task that was begun and that nobody is on is not «not started»
       const begun = shownStatus(task) === 'To Do' && !isLive(task.id) && !['deferred', 'credit'].includes(settled.reason) && hasBegun(task, work);
       const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}), ...(begun ? { begun: true } : {}) };
-      return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why) };
+      const recorded = taskWaits.get(keyOf(task.id)) || null;
+      const group = groupOf(task, why, recorded);
+      return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, ...(group === 'waiting' && recorded ? { recordedWait: recorded } : {}), group };
     })
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNumber(a.id, b.id));
   return { count: rows.length, rows };

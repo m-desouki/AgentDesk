@@ -207,7 +207,7 @@ const realProject = (files) => {
   return { ...project, base: project.head() };
 };
 
-test('the command with the real gate: a batch with a failing task, and the single form', () => {
+test('the command with the real gate: a batch with a failing task, and the single form', { skip: process.platform === 'win32' && 'the gate does not start on Windows' }, () => {
   const project = realProject({ 'TASK-1': 'one.txt', 'TASK-2': 'bad.txt', 'TASK-3': 'three.txt' });
   const out = cli(project, 'TASK-1:task-1', 'TASK-2:task-2', 'TASK-3:task-3');
   assert.equal(out.status, 1, out.stderr);
@@ -249,7 +249,7 @@ process.exit(run.status === 0 ? 0 : 1);
 `;
 const INNER = "require('fs').appendFileSync(process.env.LANE_REPORT, JSON.stringify({ lane: process.env.AGENTDESK_GATE_LANE || null, batch: process.env.AGENTDESK_GATE_BATCH || null }) + '\\n');\n";
 
-test('a gate inside the batch gate\'s lane runs its own lane: the lane and the batch of `merge` do not reach it, and the merge ends', () => {
+test('a gate inside the batch gate\'s lane runs its own lane: the lane and the batch of `merge` do not reach it, and the merge ends', { skip: process.platform === 'win32' && 'the gate does not start on Windows' }, () => {
   const project = setUp({ tasks: ['TASK-1', 'TASK-2'], config: { gate: { lanes: { full: { command: 'node outer.js' }, fast: { command: 'node inner.js' } } } } });
   fs.writeFileSync(path.join(project.root, 'outer.js'), OUTER);
   fs.writeFileSync(path.join(project.root, 'inner.js'), INNER);
@@ -375,8 +375,10 @@ const stacked = () => {
 
 test('a branch an earlier merge of the batch brought in goes with that merge, not "already in the protected branch"', async () => {
   const project = stacked();
-  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: gateStub(project).run });
+  const stub = gateStub(project);
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: stub.run });
   assert.deepEqual([result.outcome, result.merged, result.left], ['merged', ['TASK-1', 'TASK-2'], []]);
+  assert.deepEqual(stub.calls.map((call) => call.batch), [['TASK-1', 'TASK-2']], 'the gate\'s record names the stacked branch too, so its row shows the gate (TASK-698)');
   assert.equal(project.checks()['TASK-2'].result, 'passed');
   // TASK-2 has no merge commit of its own: the carrier's subject names it, and every reader of merges finds it there
   const subject = 'Merge TASK-1: branch task-1 (with TASK-2)';
@@ -396,7 +398,9 @@ test('a branch an earlier merge of the batch brought in goes with that merge, no
 
 test('when that merge fails its gate, the branch inside it is tried again by itself', async () => {
   const project = stacked();
-  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: gateStub(project, ['TASK-1']).run });
+  const out = [];
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(['TASK-1', 'TASK-2']), runGate: gateStub(project, ['TASK-1']).run, onOut: (task) => out.push(task) });
   assert.deepEqual([result.failed, result.merged, result.left, result.pending], [['TASK-1'], ['TASK-2'], [], []]);
+  assert.deepEqual(out, ['TASK-1'], 'the failing task is said out of the run at once, the one inside it is not');
   assert.deepEqual(project.subjects(project.base), ['Merge TASK-2: branch task-2']);
 });

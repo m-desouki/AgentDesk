@@ -16,6 +16,7 @@ const path = require('path');
 const { readStateJson } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { adoptBeat, readBeat, unask } = require('./agent-beat');
+const { readWaits } = require('./permission-wait');
 const { isJob } = require('./job-host');
 const { modelNameOf } = require('./model-name');
 
@@ -32,7 +33,8 @@ const quietLimitOf = (agent) => {
 };
 // Recorded by the hooks of an older version (they kept the transcript's path) and with no sign since: its silence says nothing.
 const givesNoSign = (agent) => Boolean(agent.transcript) && !agent.lastActivity;
-const isSilent = (agent, now = Date.now()) => agent.status === 'working' && now - lastActivityMs(agent) > quietLimitOf(agent);
+// (one that waits for the user's permission sends nothing until the answer, and is not silent)
+const isSilent = (agent, now = Date.now()) => agent.status === 'working' && !agent.waitingPermission && now - lastActivityMs(agent) > quietLimitOf(agent);
 
 // Closed by the monitor on what it saw, not by an event that says the agent ended ("transcript-…": older versions): a later sign of
 // the agent is worth more. The verdict of a stop event, or of the coordinator, stays.
@@ -64,24 +66,35 @@ const beatOf = (stateDir, agent) => {
   }
 };
 
-// Updates the rows from their trails; returns the ids it changed. Locks only when something changed. only: one agent's id.
+// The row with the permission it waits for now (lib/permission-wait.js), or without one.
+const withWait = (agent, wait) => {
+  const held = agent.waitingPermission;
+  const next = wait && agent.status === 'working' ? { at: wait.at, tool: wait.tool } : undefined;
+  if (held?.at === next?.at && held?.tool === next?.tool) return agent;
+  const { waitingPermission: _held, ...rest } = agent;
+  return next ? { ...rest, waitingPermission: next } : rest;
+};
+
+// Updates the rows from their trails and waits; returns the ids it changed. Locks only when something changed. only: one agent's id.
 const refreshActivity = ({ stateDir, now = Date.now(), only = '' }) => {
   const file = path.join(stateDir, 'agents.json');
   let agents;
   try { agents = readStateJson(file); } catch { return []; }
-  const rows = Object.entries(agents).filter(([, agent]) => agent && agent.agentId && !isJob(agent) && (!only || agent.agentId === only) && (agent.status === 'working' || closedByMonitor(agent)));
+  const rows = Object.entries(agents).filter(([, agent]) => agent && agent.agentId && !isJob(agent) && (!only || agent.agentId === only) && (agent.status === 'working' || closedByMonitor(agent) || agent.waitingPermission));
+  const waits = new Map(readWaits(stateDir, now).filter((wait) => wait.agent).map((wait) => [wait.agent, wait]));
+  const asItIs = (agent, beat) => withWait(withBeat(agent, beat), waits.get(agent.agentId));
   const moved = rows.filter(([, agent]) => {
     const beat = beatOf(stateDir, agent);
     // no trail: its start was recorded by an older version, or by hand. From now on its events count.
     if (!beat && agent.status === 'working' && now - timeOf(agent.startedAt) < ADOPT_WITHIN_MS) { try { adoptBeat(stateDir, agent.agentId); } catch { /* it stays without one */ } }
-    return withBeat(agent, beat) !== agent;
+    return asItIs(agent, beat) !== agent;
   }).map(([id]) => id);
   if (!moved.length) return [];
   const written = [];
   updateJson(file, (current) => {
     for (const id of moved) {
       if (!current[id]) continue;
-      const next = withBeat(current[id], beatOf(stateDir, current[id])); // read again: the row or its trail may have moved meanwhile
+      const next = asItIs(current[id], beatOf(stateDir, current[id])); // read again: the row or its trail may have moved meanwhile
       if (next === current[id]) continue;
       current[id] = next;
       written.push(id);

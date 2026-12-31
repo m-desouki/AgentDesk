@@ -34,6 +34,7 @@ const endReasonOf = (agent, beat, now, awakeSince = 0) => {
     if (beat.last === '!') return agent.waitingBackground || beat.reported ? 'finished' : 'gone';
     if (beat.handback) return 'handback';
   }
+  if (agent.waitingPermission) return ''; // silent because the user has not answered
   const hasTrail = beat ? beat.proven : Boolean(agent.lastActivity);
   if (!hasTrail && agent.recordedBy !== 'hook') return '';
   const isExplained = !hasTrail || agent.inTool || beat?.inTool || agent.waitingBackground || beat?.listedAt;

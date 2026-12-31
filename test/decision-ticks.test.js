@@ -22,7 +22,8 @@ const open = async (t) => {
 test('tick three of eight, redraw, send: one request with exactly those three; a single-choice card is unchanged', { skip: SKIP, timeout: 90000 }, async (t) => {
   const { load, run, key, eventually } = await open(t);
   await load();
-  await run("document.getElementById('inbox-btn').click()");
+  await eventually("document.querySelectorAll('#decisions .ny-it').length === 2", 'the two lines of the «Needs you» box');
+  await run("document.querySelectorAll('#decisions .ny-it').forEach((it) => setNeedOpen(it, true))");
   const row = '#decisions [data-item="decision-1"]';
   await eventually(`document.querySelectorAll('${row} [role="checkbox"]').length === 8`, 'the tick boxes');
   await run(`window.sent = []; { const real = window.fetch; window.fetch = (url, init) => { if (url === '/api/action') window.sent.push(JSON.parse(init.body)); return real(url, init); }; }`);
@@ -57,7 +58,8 @@ test('the recommended option of a tick card is tagged, never filled, so it does 
   const { project, load, run, eventually } = await open(t);
   writeCards(project, { 'decision-1': { options: options(LABELS), combinable: true, recommendation: 'Take Four delta' }, 'decision-2': { options: options(['Red', 'Blue']), recommendation: 'Red' } });
   await load();
-  await run("document.getElementById('inbox-btn').click()");
+  await eventually("document.querySelectorAll('#decisions .ny-it').length === 2", 'the two lines of the «Needs you» box');
+  await run("document.querySelectorAll('#decisions .ny-it').forEach((it) => setNeedOpen(it, true))");
   const boxes = "document.querySelectorAll('#decisions [data-item=\"decision-1\"] [data-tick]')";
   await eventually(`${boxes}[3]?.classList.contains('rectick') && !!document.querySelector('#decisions [data-item="decision-2"] .act.recd')`, 'the recommendation marks');
   assert.equal(await run('hasDrafts()'), false);

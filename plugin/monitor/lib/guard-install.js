@@ -9,6 +9,7 @@ const { cliCommand } = require('./cli-command');
 const { loadConfig } = require('./config');
 const { isInside, realTarget } = require('./path-rules');
 const { readPlainFile } = require('./project-file');
+const { programPath } = require('./program-path');
 
 const SOURCE = path.join(__dirname, '..', '..', 'git-hooks', 'reference-transaction');
 const PUSH_SOURCE = path.join(__dirname, '..', '..', 'git-hooks', 'pre-push');
@@ -62,12 +63,12 @@ const warningIn = (config, hooksOut) => {
   } catch { return ''; } // no repository, or no hook
 };
 const staleHookWarning = (config) => {
-  try { return warningIn(config, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })); } catch { return ''; }
+  try { return warningIn(config, execFileSync(programPath('git'), ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return ''; }
 };
 // The same for the server, which must go on answering while git hangs: '' also when git did not answer in a few seconds. Never rejects.
 const staleHookWarningAsync = (config) => new Promise((resolve) => {
   try {
-    execFile('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', windowsHide: true }, (e, stdout) => resolve(e ? '' : warningIn(config, stdout)));
+    execFile(programPath('git'), ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { windowsHide: true, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }, (e, stdout) => resolve(e ? '' : warningIn(config, stdout)));
   } catch { resolve(''); }
 });
 

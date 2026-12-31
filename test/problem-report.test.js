@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor, cpuMs, freshPort } = require('./helpers');
 const { execFileSync } = require('child_process');
-const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
+const { readProblems, readOwnProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
 const i18n = require('../plugin/monitor/i18n');
 
 const ROOT_DIR = path.join(__dirname, '..');
@@ -158,7 +158,7 @@ test('the same error is one problem with a count, the newest first; old lines an
 // ---- the page's side ----
 const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
 const block = html.slice(html.indexOf('/* report:begin */'), html.indexOf('/* report:end */'));
-const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, problemAct, reportTitle, markCounts, markedHtml, shortAbout, maskTyped, REPORT_URL_MAX, REPORT_QUIET_MS })`);
+const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, problemAct, reportTitle, markCounts, markedHtml, shortAbout, maskTyped, pageProblemOf, withoutOwnAlerts, allProblems, sendSize, REPORT_URL_MAX, REPORT_QUIET_MS, REPORT_SEND_MAX })`);
 const ABOUT = { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' };
 const PROBLEM = { key: 'k1', source: 'record-agent', event: 'PreToolUse', message: "open '<state>/agents.json' & more", count: 3 };
 // The ids and the required fields of a GitHub form, read from its file.
@@ -350,4 +350,224 @@ test('the report buttons are not card buttons: the page posts only what carries 
   const drawer = html.slice(html.indexOf('id="report-drawer"'), html.indexOf('<div class="help" id="help"'));
   const line = html.slice(html.indexOf('const problemLineHtml'), html.indexOf('const alertLineHtml'));
   for (const part of [drawer, line]) { assert.match(part, /class="act/); assert.doesNotMatch(part, /data-type=/); }
+});
+
+// ---- TASK-692: the server's own errors and the page's raise the same alert ----
+const writeServerLog = (stateDir, lines) => {
+  fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'logs', 'server.log'), `${lines.join('\n')}\n`);
+};
+
+test('labelled server errors join the hooks\' in the alert list, the newest first; unlabelled and informational lines never do', () => {
+  const project = makeProject();
+  const config = { root: project.root, stateDir: project.stateDir, name: 'temp', names: [] };
+  const now = Date.now();
+  const ago = (minutes) => new Date(now - minutes * 60000).toISOString();
+  writeLog(project.stateDir, [`${ago(30)} guard-push: no space left`]);
+  writeServerLog(project.stateDir, [
+    `${ago(50)} janitor run failed: failed: stopped after 300s`,
+    `${ago(40)} janitor run failed: failed: stopped after 300s`,
+    `${ago(20)} load guard: started TASK-646 again (full lane)`,
+    `${ago(19)} load guard: TASK-9 not started again: its folder ${project.root}/x is gone`,
+    `${ago(18)} credit host: a restart of the monitor was announced; the yes waits for the next server if this one ends within 10 seconds`,
+    `${ago(17)} removed 3 old folders of credit runs from the temp folder`,
+    `${ago(16)} asked to stop, with this project's token`,
+    `${ago(15)} closed background job rows whose shell has ended: job-gate-b1wxelssi`,
+    `${ago(14)} something nobody listed went wrong`,
+    `${ago(13)} monitor for temp on http://127.0.0.1:6400 (state: "${project.stateDir}")`,
+    `${ago(10)} auto gate failed: ENOSPC: no space left on device, write`,
+    `${ago(10)} | a stack line under it`,
+  ]);
+  const problems = readOwnProblems(config, { now });
+  assert.deepEqual(problems.map((p) => [p.origin, p.source, p.message, p.count]), [
+    ['server', 'auto gate failed', 'ENOSPC: no space left on device, write', 1],
+    ['hook', 'guard-push', 'no space left', 1],
+    ['server', 'janitor run failed', 'failed: stopped after 300s', 2],
+  ]);
+  // five unlabelled kinds newer than a labelled one do not push it out of the list
+  writeServerLog(project.stateDir, [`${ago(60)} state build failed: rows.map is not a function`, ...[1, 2, 3, 4, 5, 6].map((n) => `${ago(n)} unknown thing ${'x'.repeat(n)}`)]);
+  assert.deepEqual(readOwnProblems(config, { now }).map((p) => p.source), ['guard-push', 'state build failed']);
+});
+
+test('a server message that quotes a card is cleaned as hard as the diagnostics: no title, no branch, no command line', () => {
+  const project = makeProject();
+  const config = { root: project.root, stateDir: project.stateDir, name: 'temp', names: ['feature/zeta-billing'] };
+  const card = JSON.stringify({ title: '🧹 المنظف: هل نحذف credit-TASK-624-b47d12bf؟', summary: 'الفرع feature/zeta-billing' });
+  writeServerLog(project.stateDir, [
+    `${new Date().toISOString()} janitor card failed: Command failed: /opt/homebrew/bin/node ${project.root}/plugin/card.js decision ${card}`,
+    `${new Date().toISOString()} gates failed: no ref named feature/zeta-billing in credit-TASK-624-b47d12bf`,
+  ]);
+  const problems = readOwnProblems(config);
+  assert.equal(problems.length, 2);
+  for (const { message } of problems) {
+    assert.doesNotMatch(message, /المنظف|credit-TASK-624|zeta|homebrew|card\.js|\p{Script=Arabic}/u, message);
+  }
+  assert.deepEqual(problems.map((p) => p.source).sort(), ['gates failed', 'janitor card failed']);
+});
+
+test('every label of the server log has words on the page: its own, or the server\'s plain one', () => {
+  const labels = fs.readFileSync(path.join(MONITOR_DIR, 'lib', 'server-errors.js'), 'utf8');
+  for (const language of i18n.languages) {
+    const words = i18n.strings[language]['report.sources'];
+    assert.ok(words.server && words.page, `${language}: words for the server and the page`);
+    for (const label of ['janitor run failed', 'janitor card failed', 'state build failed', 'gates failed', 'auto gate failed', 'report send failed']) {
+      assert.ok(labels.includes(`'${label}'`), `${label} is a label`);
+      assert.ok(words[label], `${language}: words for ${label}`);
+    }
+  }
+  const problemWords = html.slice(html.indexOf('const problemWords'), html.indexOf('\n', html.indexOf('const problemWords')));
+  assert.match(problemWords, /alert\.origin === 'server' \? tx\('report\.sources'\)\.server : tx\('report\.sources'\)\.other/);
+});
+
+test('the report names the part: Hook for a hook, Part for the server and the page; a page error is kind, function and line:col', () => {
+  assert.equal(page.problemText({ ...PROBLEM, origin: 'hook' }), page.problemText(PROBLEM));
+  assert.match(page.problemText(PROBLEM), /^Hook: record-agent \(PreToolUse\)\n/);
+  const server = { key: 's', origin: 'server', source: 'janitor run failed', event: '', message: 'failed: stopped after 300s', count: 9, at: '2026-12-30T07:55:51Z' };
+  assert.equal(page.problemText(server), 'Part: monitor server, janitor run failed\nError: failed: stopped after 300s\nSeen: 9 times in the last 24 hours');
+  const fromPage = page.pageProblemOf({ kind: 'TypeError', place: 'drawRows 4211:17', count: 2, at: Date.parse('2026-12-31T10:00:00Z') });
+  assert.deepEqual(JSON.parse(JSON.stringify(fromPage)), { key: 'page:TypeError:drawRows 4211:17', origin: 'page', source: 'page', event: '', message: 'TypeError in drawRows 4211:17', count: 2, at: '2026-12-31T10:00:00.000Z' });
+  assert.equal(page.problemText(fromPage), 'Part: page\nError: TypeError in drawRows 4211:17\nSeen: 2 times in this page');
+  assert.equal(page.reportTitle(server, page.problemText(server)), 'janitor run failed: failed: stopped after 300s');
+  const merged = page.allProblems([server], [{ kind: 'TypeError', place: 'a 1:2', count: 1, at: Date.parse('2026-12-31T00:00:00Z') }]);
+  assert.deepEqual(Array.from(merged, (p) => p.origin), ['page', 'server'], 'the newest first');
+});
+
+test('no second alert for an error that has its own: a janitor failure the health list shows, a state file the stateFile alert shows', () => {
+  const janitor = { key: 'j', source: 'janitor run failed' };
+  const stateFile = { key: 'f', source: 'state file' };
+  const other = { key: 'o', source: 'gates failed' };
+  const keys = (list) => Array.from(list, (p) => p.key);
+  assert.deepEqual(keys(page.withoutOwnAlerts([janitor, stateFile, other])), ['j', 'f', 'o']);
+  assert.deepEqual(keys(page.withoutOwnAlerts([janitor, stateFile, other], { health: [{ kind: 'janitorFailed' }], stateWarnings: [{ kind: 'stateFile', name: 'agents.json' }] })), ['o']);
+  assert.deepEqual(keys(page.withoutOwnAlerts([janitor], { health: [{ kind: 'janitorLate' }] })), ['j'], 'late is not failed');
+  const problemsNow = html.slice(html.indexOf('const problemsNow'), html.indexOf('\n', html.indexOf('const problemsNow')));
+  assert.match(problemsNow, /withoutOwnAlerts\(allProblems\(lastState\?\.problems, storedPageProblems\(\)\)/, 'the alert and its buttons read the same filtered list');
+});
+
+test('Send now gets the form\'s two boxes as GitHub writes them, and the diagnostics give way when the request would be too big', () => {
+  const found = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM), note: 'pushing' }, ABOUT, PROBLEM, 'Diag line 1\nDiag line 2');
+  assert.equal(found.issue.title, found.issue.title.trim());
+  assert.equal(found.issue.title, new URL(found.url).searchParams.get('title'));
+  assert.equal(found.issue.body, `### What happened\n\n${found.what}\n\n### Details from the monitor\n\n\`\`\`text\n${found.details}\n\`\`\`\n\n_Sent from the AgentDesk monitor._`);
+  assert.equal(found.issue.long, false);
+  const many = Array.from({ length: 2000 }, (_, i) => `TASK-${i} doing | needs none`).join('\n');
+  const big = page.buildReport({ kind: 'bug', what: page.problemText(PROBLEM) }, ABOUT, PROBLEM, many);
+  assert.ok(page.sendSize(big.issue) <= page.REPORT_SEND_MAX, 'fits in a request');
+  assert.match(big.issue.body, /more lines left out to fit in the link\)\n```/);
+  const idea = page.buildReport({ kind: 'idea', idea: 'A dark map', why: 'I work at night' }, ABOUT);
+  assert.deepEqual(JSON.parse(JSON.stringify(idea.issue)), { title: 'A dark map', body: '### What are you trying to do, and what gets in the way?\n\nI work at night\n\n### What would you like to see?\n\nA dark map\n\n### AgentDesk version\n\n9.9.9\n\n_Sent from the AgentDesk monitor._', long: false });
+  assert.equal(page.buildReport({ kind: 'bug', note: 'ش'.repeat(20000) }, ABOUT).issue.long, true);
+});
+
+test('a labelled server error reaches /api/state as a problem, cleaned, beside the hook errors', async (t) => {
+  const port = freshPort();
+  const project = makeProject({ withGit: true, config: { port } });
+  writeServerLog(project.stateDir, [
+    `${new Date(Date.now() - 2000).toISOString()} auto gate failed: EACCES: permission denied, open '${project.stateDir}/gate-runs.json'`,
+    `${new Date(Date.now() - 1000).toISOString()} load guard: started TASK-646 again (full lane)`,
+  ]);
+  const server = startScript(project, 'server.js');
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const state = await waitFor(async () => { const res = await fetch(`http://127.0.0.1:${port}/api/state`).catch(() => null); return res && res.ok ? res.json() : null; }, { what: 'the state' });
+  assert.deepEqual(state.problems.map((p) => [p.origin, p.source, p.message]), [['server', 'auto gate failed', 'EACCES: permission denied, open <state>/gate-runs.json']]);
+});
+
+test('the coordinator\'s prompt line also counts new labelled server errors, once per kind, from a read position of their own', () => {
+  const { newHookErrors, hookErrorsText } = require('../plugin/monitor/lib/hooks-log-health');
+  const project = makeProject();
+  const config = { root: project.root, stateDir: project.stateDir, name: 'temp' };
+  const nudgesFile = path.join(project.stateDir, 'hook-nudges.json');
+  const now = Date.now();
+  const at = (minutes) => new Date(now - minutes * 60000).toISOString();
+  writeServerLog(project.stateDir, [`${at(2)} load guard: started TASK-1 again`, `${at(1)} janitor run failed: failed: stopped after 300s`, `${at(1)} something nobody listed`]);
+  let found = newHookErrors(config, 's1', { now, nudgesFile });
+  assert.deepEqual([found.count, found.hooks.count, found.server.count, found.server.newest], [1, 0, 1, 'janitor run failed: failed: stopped after 300s']);
+  const text = hookErrorsText(config, found);
+  assert.match(text, /^AgentDesk: 1 new error line in the monitor server's log \(.*server\.log"?\) since the last prompt; the newest: "janitor run failed: failed: stopped after 300s"\. If it keeps failing, tell the owner/);
+  assert.doesNotMatch(text, /hooks log/);
+  assert.equal(newHookErrors(config, 's1', { now, nudgesFile }).count, 0, 'told once');
+  fs.appendFileSync(path.join(project.stateDir, 'logs', 'server.log'), `${at(0)} janitor run failed: failed: stopped after 300s\n${at(0)} auto gate failed: ENOSPC\n`);
+  writeLog(project.stateDir, [`${at(0)} guard-push: no space left`]);
+  found = newHookErrors(config, 's1', { now, nudgesFile });
+  assert.deepEqual([found.hooks.count, found.server.count, found.server.newest], [1, 1, 'auto gate failed: ENOSPC'], 'the same kind is not told again');
+  assert.match(hookErrorsText(config, found), /1 new error line in the hooks log .*; and 1 new error line in the monitor server's log/);
+  assert.equal(newHookErrors(config, 's2', { now, nudgesFile }).server.count, 3, 'another session is told on its own: every labelled line of the last minutes');
+});
+
+test('a failed card.js run is logged with its reason, never with its command line and the card in it', () => {
+  const code = fs.readFileSync(path.join(MONITOR_DIR, 'lib', 'janitor-runs.js'), 'utf8');
+  assert.match(code, /console\.error\(`janitor card failed: \$\{failureOf\(made\)\}`\)/);
+  assert.doesNotMatch(code, /made\.error\.message/);
+  const failureOf = vm.runInNewContext(`${code.slice(code.indexOf('const failureOf'), code.indexOf('// timeout counts'))}; failureOf`, { redact: (text) => text.replace(/token=\S+/, 'token=***') });
+  const command = Object.assign(new Error('Command failed: /bin/node card.js decision {"title":"secret title"}'), { code: 1 });
+  assert.equal(failureOf({ error: command, stderr: '\n  card.js: backlog is locked token=abc\nmore' }), 'card.js: backlog is locked token=***');
+  assert.equal(failureOf({ error: command, stderr: '' }), 'exit code 1, nothing on its error output');
+  assert.equal(failureOf({ error: Object.assign(new Error('x'), { killed: true }), stderr: '' }), 'stopped: it took too long');
+  assert.equal(failureOf({ error: Object.assign(new Error('x'), { signal: 'SIGKILL' }), stderr: '' }), 'ended by SIGKILL');
+  assert.equal(failureOf({ error: Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), stderr: '' }), 'ENOENT');
+});
+
+test('an error of the page\'s own code raises the alert and is kept in sessionStorage across a reload; an extension\'s does not', () => {
+  const pageErrorsCode = html.slice(html.indexOf('/* page-errors:begin */'), html.indexOf('/* page-errors:end */'));
+  const origin = 'http://127.0.0.1:6400';
+  const saved = new Map();
+  const sessionStorage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, String(value)) };
+  const load = () => {
+    const listeners = {};
+    const sandbox = { location: { origin }, sessionStorage, window: { addEventListener: (name, run) => { listeners[name] = run; } }, console: { error() {} } };
+    vm.runInNewContext(`${pageErrorsCode}; this.read = () => storedPageProblems();`, sandbox);
+    return { listeners, read: sandbox.read };
+  };
+  const first = load();
+  const own = Object.assign(new TypeError('Cannot read properties of undefined (reading \'title\') of «سري»'), { stack: `TypeError: x\n    at drawRows (${origin}/:4211:17)\n    at render (${origin}/:5000:3)` });
+  const extension = Object.assign(new Error('x'), { stack: 'Error: x\n    at chrome-extension://abc/content.js:1:1' });
+  first.listeners.error({ error: own });
+  first.listeners.error({ error: extension });
+  first.listeners.unhandledrejection({ reason: own });
+  const kept = JSON.parse(JSON.stringify(first.read()));
+  assert.deepEqual(kept.map(({ kind, place, count }) => [kind, place, count]), [['TypeError', 'drawRows 4211:17', 2]], 'only the page\'s own, counted, with no message');
+  assert.doesNotMatch(saved.get('monitor-page-problems'), /سري|title|Cannot read/);
+  const again = load(); // a reload: the same tab's sessionStorage
+  assert.equal(again.read().length, 1);
+  const problems = page.allProblems([], again.read());
+  assert.equal(problems[0].key, 'page:TypeError:drawRows 4211:17');
+  const alerts = vm.runInNewContext(`${html.slice(html.indexOf('const HEALTH_KINDS'), html.indexOf('const failedRows'))} return alerts; }; computeAlerts`, {});
+  const [alert] = Array.from(alerts({ problems }));
+  assert.deepEqual(JSON.parse(JSON.stringify(alert)), { level: 'warn', kind: 'problem', id: 'page:TypeError:drawRows 4211:17', source: 'page', origin: 'page', at: problems[0].at, since: problems[0].at });
+});
+
+test('what the report window shows, masked by maskTyped, is what the server sends: its last net never refuses it', () => {
+  const { checkText } = require('../plugin/monitor/lib/report-send');
+  const { redact } = require('../plugin/monitor/lib/redact');
+  const { strictClean } = require('../plugin/monitor/lib/strict-clean');
+  const typed = ['basic authentication', 'basic configuration', 'Bearer authentication fails', 'bearer certificate', '{"password":"hunter2"}', '"token": "abc123def456"', 'Bearer of bad news',
+    'cookie: the banner is gone', 'basic settings page', 'tokens: 1200 used', 'secret: the plan', 'key: the cache', 'pass: 3 tests', 'password: hunter', '--token abc123def456', 'curl -u jane:hunter22secret https://x',
+    'key=abc123def456', 'Authorization: Bearer abcdef123456', 'header Bearer abcdef123456', 'key sk-proj-abcDEF1234567890ghijKL', 'كلمة السر: abc123def456', 'Cookie: session=abc123; theme=dark', 'Bearer abcDEF123456789'];
+  for (const text of typed) {
+    const shown = page.maskTyped(text);
+    assert.equal(checkText({ title: 'a report', body: `### What happened\n\n${shown}` }), '', `${text} -> ${shown}`);
+  }
+  for (const masked of ['{"password":"***"}', '"token": "***"', "'api_key': '***'", 'password=***']) {
+    assert.equal(redact(masked, { prose: true }), masked, `${masked} stays as it is`);
+    assert.equal(redact(masked), masked, `${masked} stays as it is, not in prose either`);
+  }
+  // the lib and the page read bearer and basic by the same rule
+  for (const text of ['Bearer authentication fails', 'basic configuration', 'Bearer abcDEF123456789', 'basic abcdefgh1']) assert.equal(redact(text, { prose: true }) === text, page.maskTyped(text) === text, text);
+  // a command line in an error never reaches a report: only a known command's name stays
+  assert.equal(strictClean('Command failed: <path> issue create --repo x --title my private words'), 'Command failed: other');
+  assert.equal(strictClean('Command failed: /opt/homebrew/bin/gh issue create --title my private words'), 'Command failed: gh');
+  assert.equal(strictClean('Command failed: <path>/node <path> decision {"title":"x"}'), 'Command failed: node');
+  assert.equal(strictClean('Command failed: git status'), 'Command failed: git');
+});
+
+test('(TASK-692) the window masks a credential after bearer or basic as redact does, and the server still takes what it shows', () => {
+  const { redact } = require('../plugin/monitor/lib/redact');
+  const { checkText } = require('../plugin/monitor/lib/report-send');
+  for (const text of ['Basic dXNlcjpwYXNz', 'Authorization: Basic dXNlcjpwYXNz', 'Bearer abcdefghijklmnopqrstuvwxyzABCDEF', 'Bearer 1234567890', 'Bearer abc.def-ghi_jkl~mno', 'basic authentication', 'bearer certificate', 'Basic knowledge of it']) {
+    const shown = page.maskTyped(text);
+    assert.equal(shown === text, redact(text, { prose: true }) === text, `${text}: the page and redact agree`);
+    assert.equal(checkText({ title: 't', body: shown }), '', `${text} -> ${shown}`);
+  }
+  assert.equal(page.maskTyped('Bearer 1234567890'), 'Bearer ***');
+  assert.equal(page.maskTyped('basic authentication'), 'basic authentication');
 });

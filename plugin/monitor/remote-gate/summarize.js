@@ -8,7 +8,8 @@
 // limit), only to say how a run ended: no result depends on them, and a Mac that does not know them reads the record as before.
 // result of a shard: pass (exit 0, no failed or cancelled test, some tests), fail (tests failed or were cancelled), none (no result: it
 // was stopped, timed out or killed, or never reached its tests). With more than one shard, a shard must also say which files it ran
-// (scripts/test.js prints `test shard i/n: k of N files: ...`), and the shards' files together must be the suite's N files, each once.
+// (scripts/test.js prints `test shard i/n: k of N files: ...`), count at least one test per file it names (true of top-level test() files, see shardOf), and the shards' files
+// together must be the suite's N files, each once.
 // The run passes only when every shard passes; a shard that failed makes it a fail, anything else no result.
 // One shard (shards off, or a commit that cannot be cut) is the run as before shards, and its record is version 1, which every Mac
 // reads: no `shards`, the exit status 1 when there is no status file.
@@ -82,6 +83,10 @@ const shardOf = ({ text, status, index, total, state = '', mem = '' }) => {
   const filesOk = files !== null && files.length === Number(said[3]);
   let result = exitStatus === null ? 'none' : resultOf({ status: exitStatus, counts, text });
   if (total > 1 && result === 'pass' && !filesOk) result = 'none'; // a part that does not say which files it ran is no pass
+  // `node --test` counts a file it ran as one test at least when the file's tests are test() at its top level (a file with no test at
+  // all is reported as one, by its name), as every test file here is; a file of describe() blocks only, empty or skipped, counts 0
+  // (node 26). So in this suite a part with fewer tests than files did not run them all: no pass
+  if (total > 1 && result === 'pass' && counts.tests < files.length) result = 'none';
   return {
     shard: { shard: index, of: total, result, exitStatus, counts: fullCounts(counts), durationMs: Math.round(counts.duration_ms ?? 0), suiteFiles: said ? Number(said[4]) : null, files: filesOk ? files : null, ...memoryOf(state, mem) },
     skipped, failed,

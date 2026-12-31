@@ -225,3 +225,10 @@ test('a project named through a symlink: a backlog command running in it is seen
   assert.equal(backlogWriting(p.root, platform), true);
   assert.equal(backlogWriting(link, { ...platform, workingDirOf: () => path.dirname(p.root) }), false, 'one that runs elsewhere');
 });
+
+test('no list of processes: a ps that did not answer holds the move, a system that never lists them (Windows) does not', () => {
+  const p = project('To Do');
+  assert.equal(backlogWriting(p.root, { listWithAge: () => null }), true, 'ps did not answer');
+  assert.equal(backlogWriting(p.root, { listWithAge: () => null, listsAges: false }), false, 'Windows');
+  assert.equal(require('../plugin/monitor/lib/platform/windows').listsAges, false);
+});

@@ -46,6 +46,7 @@ const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
+const { backlogCommand, backlogHint } = require('./lib/program-path');
 const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('./lib/card-visibility');
 const { startOverlap } = require('./lib/start-overlap');
 const { taskRefs } = require('./lib/waiting-on');
@@ -231,9 +232,10 @@ const stepBehindLine = (task) => {
 
 // The backlog CLI is the only writer of backlog files.
 const backlog = (args) => {
-  try { return execFileSync('backlog', args, { cwd: config.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: BACKLOG_TIMEOUT_MS }); }
+  const command = backlogCommand(args);
+  try { return execFileSync(command.program, command.args, { cwd: config.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: BACKLOG_TIMEOUT_MS }); }
   catch (e) {
-    if (e.code === 'ENOENT') throw new CardInputError('the `backlog` CLI is not installed; decisions, tasks and suggestions live in the project backlog');
+    if (e.code === 'ENOENT') throw new CardInputError(`the \`backlog\` CLI is not installed; decisions, tasks and suggestions live in the project backlog${backlogHint()}`);
     if (e.code === 'ETIMEDOUT') throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} gave no answer in ${Math.round(BACKLOG_TIMEOUT_MS / 1000)} s and was stopped; run it in a terminal to see what it waits for`);
     // the first command of version 2 in a project of version 1 also says what it upgraded, before the error
     const lines = String(e.stderr || e.stdout || e.message).trim().split('\n');
