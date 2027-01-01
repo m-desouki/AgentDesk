@@ -215,8 +215,9 @@ test('a run at work is marked on its row and said over the work; stop all ends i
   await eventually(`${shown('#creditbar')} && ${text('#creditbar-text')} === ${JSON.stringify(i18n.plural('ar', 'credit.barTasks', 3))}`, 'the line over the work');
   await eventually("document.querySelectorAll('.ox-ops .cr-mark').length === 3", 'the marks on their rows: as many at once as chosen, 3 at first');
   assert.equal(await run("$('gear-credit').textContent.includes('TASK-')"), false, 'the running tasks are on the page alone');
-  assert.deepEqual(await run("(() => { const mark = document.querySelector('.ox-ops .cr-mark'), icon = mark.querySelector('svg').getBoundingClientRect(), box = mark.getBoundingClientRect(); return [mark.textContent, mark.title, mark.getAttribute('aria-label'), icon.left - box.left < box.right - icon.right]; })()"),
-    ['API', ...Array(2).fill(i18n.translate('ar', 'credit.mark')), true], 'a key, then API, in Arabic too; the words are in the title and the name');
+  // decision-498, decision-511: the key alone, with no word
+  assert.deepEqual(await run("(() => { const mark = document.querySelector('.ox-ops .cr-mark'); return [mark.textContent, mark.title, mark.getAttribute('aria-label'), mark.querySelectorAll('svg').length]; })()"),
+    ['', ...Array(2).fill(i18n.translate('ar', 'credit.mark')), 1], 'the key alone; the words are in the title and the name');
   assert.deepEqual(await run('Object.values({ ...REM_GROUP_ICON, ...SCHED_HOLD_ICON }).filter((name) => !ICON[name])'), [], 'every icon the lists name is there');
   assert.deepEqual(await run('[REM_GROUP_ICON.review, SCHED_HOLD_ICON.credit]'), ['key', 'key'], 'one sign for work on the credit');
   await waitFor(() => tools.calls('claude').length === 3, { what: 'the three programs to start', timeoutMs: WAIT_MS });

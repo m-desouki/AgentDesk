@@ -33,6 +33,7 @@
 const fs = require('fs');
 const path = require('path');
 const { plainCommand } = require('./lib/plain-command');
+const { approvalIn, namesPublishing } = require('./lib/push-words');
 const { isRefused, readStateJsonOr, readStateText } = require('./lib/state-file');
 const { execFileSync } = require('child_process');
 const { updateJson, checkJson } = require('./lib/safe-write');
@@ -426,6 +427,14 @@ const phraseOf = (input) => {
   return phrase;
 };
 
+// A phrase that names a publishing action is read as the push guard will read it once typed, and the session is told what that
+// approves (TASK-701). A line, not a refusal: a phrase may ask for other work in the same words ("yes, merge the two cards").
+const guardLine = (phrase) => {
+  if (!namesPublishing(phrase)) return '';
+  const { kinds } = approvalIn(phrase);
+  return `\nThe push guard reads this phrase as approving: ${kinds.join(', ') || 'nothing'}. If the step needs more than that, open it again with a plainer phrase.`;
+};
+
 const VERBS = {
   decision: (input) => {
     const title = requireText(input, 'title');
@@ -472,7 +481,7 @@ const VERBS = {
     });
     writeStepPictures(id, pictures, { isAnew });
     if (!wasOpen) dropDeferral(id);
-    return `${openedLine(`user action ${id} is open`, 'user_action', id, createdAt)}${stepBehindLine(given)}`;
+    return `${openedLine(`user action ${id} is open`, 'user_action', id, createdAt)}${stepBehindLine(given)}${guardLine(phrase)}`;
   },
   'action-done': (input) => {
     const id = requireText(input, 'id');

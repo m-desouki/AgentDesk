@@ -8,6 +8,7 @@ const reasonText = ({ kind, why, ...vars }, text) => {
   if (kind === 'ignored') return text('ignored', vars);
   if (kind === 'detached') return text('detached', vars);
   if (kind === 'noTask') return text('noTask', vars);
+  if (kind === 'noNumberTask') return text('noNumberTask', vars);
   if (kind === 'agent') return text('agentOpen', vars);
   return why;
 };

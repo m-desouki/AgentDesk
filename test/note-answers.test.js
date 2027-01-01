@@ -61,6 +61,12 @@ test('which notes the page gets, and when an answer is new', () => {
   assert.deepEqual([fresh.answer, fresh.isNew, fresh.stamp.length], ['The first is lighter.', true, 16]);
   assert.deepEqual(list({ request: note() }).map((n) => [n.comment, 'answer' in n]), [['What is the difference?', false]], 'waiting');
   assert.equal('answer' in list({ request: note({ status: 'picked', message: 'on it', at: minutesAgo(1) }) })[0], false, 'a claim is no answer');
+  // decision-494: the words given with the claim reach the card as its progress, until the answer comes
+  const claimedAt = minutesAgo(1);
+  assert.deepEqual((({ progress, progressAt }) => [progress, progressAt])(list({ request: note({ status: 'picked', message: '  on it  ', at: claimedAt }) })[0]), ['on it', claimedAt]);
+  assert.equal('progress' in list({ request: note({ status: 'picked', at: claimedAt }) })[0], false, 'a claim with no words has none');
+  assert.equal('progress' in list({ request: note({ status: 'picked', message: ' ', at: claimedAt }) })[0], false);
+  assert.equal('progress' in fresh, false, 'an answer replaces it');
 
   assert.equal(list({ read: [[NOTE, fresh.stamp]] })[0].isNew, false, 'read');
   assert.equal(list({ request: { ...answered, message: 'Corrected.' }, read: [[NOTE, fresh.stamp]] })[0].isNew, true, 'a corrected answer is new again');

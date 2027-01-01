@@ -1216,6 +1216,25 @@ test('which tasks fit: an agent that was stopped or failed holds no task, and a 
   assert.deepEqual(creditTasks({ lines: fixes, state: { tasks } }).fit, ['TASK-0']);
 });
 
+// TASK-716: research, a plan or a review that is done held its task from the credit for good, so the build after it never went there
+test('which tasks fit: a done review, research or plan row holds nothing; an executor holds in any state, any agent at work too', () => {
+  const ok = { status: 'To Do', labels: ['credit-ok'] };
+  const rows = [
+    ['researcher', 'done'], ['planner', 'done'], ['reviewer', 'done'], // free
+    ['researcher', 'working'], ['planner', 'silent'], ['reviewer', 'working'], ['executor', 'done'], ['executor', 'working'], [undefined, 'done'], // held
+  ];
+  const tasks = rows.map((_row, i) => ({ id: `TASK-${i}`, ...ok }));
+  const workers = rows.map(([role, status], i) => ({ taskId: `TASK-${i}`, role, status }));
+  const lines = tasks.map(({ id }) => ({ item: id, action: 'start-build' }));
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers }, unfinished: new Set() }).fit, ['TASK-0', 'TASK-1', 'TASK-2']);
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: [], archivedWorkers: workers } }).fit, ['TASK-0', 'TASK-1', 'TASK-2'], 'archived rows, nothing known of unfinished work');
+  const after = [{ taskId: 'TASK-0', role: 'researcher', status: 'done' }, { taskId: 'TASK-0', role: 'planner', status: 'working' }];
+  assert.equal(creditTasks({ lines, state: { tasks, workers: after }, unfinished: new Set() }).fit.includes('TASK-0'), false, 'another agent is at work on it');
+  const stopped = [{ taskId: 'TASK-0', role: 'researcher', status: 'stopped' }];
+  assert.equal(creditTasks({ lines, state: { tasks, workers: stopped } }).fit.includes('TASK-0'), false, 'a stopped one holds while nothing is known of its work');
+  assert.equal(creditTasks({ lines, state: { tasks, workers: stopped }, unfinished: new Set() }).fit.includes('TASK-0'), true, 'and frees it when it left none');
+});
+
 for (const plan of ['badkey', 'orgkey']) {
   test(`a task whose try was refused the key (${plan}) starts again after the key was saved anew, not without that`, async (t) => {
     const { service, call, consoleKey, now, started, ended } = await newOn(t, { plan, tasks: ['TASK-1'] });

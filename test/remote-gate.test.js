@@ -915,7 +915,7 @@ test('a signed record says how the run ended: exit status, out of memory and pea
 });
 
 test('the runner\'s record names out of memory, the kernel\'s kills and the peak memory when gate.sh saw them, and nothing when it did not', (t) => {
-  const whole = summarizeFolder(t, [{ log: LOG.replace('# fail 0', '# fail 0'), status: 137, state: 'exited true 137\n', mem: '8589934592 2\n' }], ['8g']);
+  const whole = summarizeFolder(t, [{ log: LOG, status: 137, state: 'exited true 137\n', mem: '8589934592 2\n' }], ['8g']);
   assert.deepEqual([whole.v, whole.result, whole.exitStatus, whole.oomKilled, whole.oomKills, whole.peakMemory, whole.memory], [1, 'none', 137, true, 2, 8589934592, '8g']);
   const plain = summarizeFolder(t, [{ log: LOG, status: 0 }]);
   assert.deepEqual(['oomKilled', 'oomKills', 'peakMemory', 'memory'].filter((name) => name in plain), [], 'an older gate.sh: the record as before');
@@ -934,6 +934,8 @@ test('gate.sh: tests die before the tunnel (--oom-score-adj 1000), and each cont
   const testRun = /timeout -k 30 "\$TIMEOUT_S" docker run [^\n]*\\\n[^\n]*\\\n[^\n]*\n/.exec(gate)[0];
   assert.match(testRun, /--oom-score-adj 1000/);
   assert.match(testRun, /--network none/, 'still no network');
+  assert.match(testRun, / -e AGENTDESK_TEST_TIMEOUT_S=0 /, 'no limit of scripts/test.js inside: TIMEOUT_S is the only one');
+  assert.match(testRun, /"\$\{shard_env\[@\]\}" -v "\$run\/src:\/src:ro" "\$IMAGE"/, 'the shard\'s variable and the mount stay separate arguments');
   assert.doesNotMatch(testRun, /--rm\b/, 'kept until it has been read');
   const status = gate.indexOf('echo $? >"$run/logs/shard-$i.status"');
   const inspect = gate.indexOf(`docker inspect -f '{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$name-$i" >"$run/logs/shard-$i.state"`);

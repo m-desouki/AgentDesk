@@ -32,6 +32,19 @@ test('phrase is one line of at most 200 characters, and nothing is opened otherw
   assert.equal(readJson(file)['say-yes'].phrase, 'yes, rename them', 'as it will be pasted');
 });
 
+test('opening a step says what the push guard reads in a phrase that names a publishing action (TASK-701)', () => {
+  const project = makeProject();
+  const said = (phrase) => {
+    const res = open(project, { phrase });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout;
+  };
+  assert.match(said('ارفع release/3.2.0-beta وافتح الـ PR'), /reads this phrase as approving: pr, push\./);
+  assert.match(said('yes, merge the two cards'), /reads this phrase as approving: nothing\./);
+  assert.match(said('اعمل الـ بوش'), /reads this phrase as approving: nothing\./);
+  assert.doesNotMatch(said('yes, rename them'), /push guard/);
+});
+
 test('a phrase card is served with its words, waits like a step, and cannot be handed over', async (t) => {
   const project = makeProject({ config: { port: freshPort() } });
   assert.equal(open(project, { phrase: PHRASE }).status, 0);

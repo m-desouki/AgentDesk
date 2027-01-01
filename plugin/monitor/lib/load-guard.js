@@ -6,6 +6,8 @@
 //   step 2, still danger PAUSE_AFTER_MS (2 min) later: the trees are paused (SIGSTOP), and resumed (SIGCONT) on leaving.
 //   step 3, still danger STOP_AFTER_MS (5 min) after entering: the heaviest TASK gate is stopped through verify.js's own SIGTERM path
 //           and put back in the queue: it starts again, on its lane, when the danger ends.
+//   steps 2 and 3 do not start while the load is under the leave line (0.8 x the danger line); one whose time has come runs when the
+//           load is at or above that line again with the guard still active. What is paused stays paused until the guard lets go.
 //   leaving danger: everything paused resumes, priorities come back, the stopped gates start again.
 // NEVER touched: a MAIN gate (nor anything in its tree, such as the `npm test` its lane runs), a merge, a deploy, a credit run, an
 // agent itself, anything outside this project. Only the runs in lib/test-runs.js are candidates, and each must prove itself: the
@@ -16,7 +18,7 @@
 // server killed outright leaves nothing stopped for long. Every step writes one feed line. The process tools come in as `deps`.
 const fs = require('fs');
 const path = require('path');
-const { limitsOf, createTracker, levelOf, SLEEP_GAP_MS } = require('./load-level');
+const { limitsOf, createTracker, levelOf, SLEEP_GAP_MS, LEAVE_MS } = require('./load-level');
 const testRuns = require('./test-runs');
 const { sameStart } = require('./platform/posix');
 
@@ -40,9 +42,10 @@ const gateIdOf = (command) => {
 const isFresh = (updatedAt, now) => { const age = now - Date.parse(updatedAt || ''); return age >= 0 && age < STALE_MS; };
 
 // For the readers (the agent hook, verify.js, scripts/test.js): { active, step, since } — active only while a live server keeps it fresh.
+// releasesAt: set while the load is under the leave line, the time the guard lets go if it stays there; '' otherwise.
 const readGuard = (stateDir, now = Date.now()) => {
   const state = readFileState(stateDir);
-  return { active: Boolean(state.active && isFresh(state.updatedAt, now)), step: state.step || 0, since: state.since || '', one: state.one, danger: state.danger };
+  return { active: Boolean(state.active && isFresh(state.updatedAt, now)), step: state.step || 0, since: state.since || '', one: state.one, danger: state.danger, releasesAt: state.releasesAt || '' };
 };
 
 // For a run's owner: its tree is marked paused but no live server holds it any more (killed outright): resume it now and stop leaving
@@ -208,29 +211,35 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
     for (const t of found) lower(t);
     d.feed('warn', d.translate(d.language, 'lguard.feed.step1', { load: one.toFixed(1), limit: limits.danger, n: found.length }));
   };
+  // when the guard lets go if the load stays under the leave line (the tracker's own count), or ''
+  const releasesAt = () => {
+    const { belowSince } = tracker.state();
+    return state.active && belowSince !== null ? new Date(belowSince + LEAVE_MS).toISOString() : '';
+  };
   const step2 = () => {
     const found = targets();
     for (const t of found) { state.weights[t.entry.file] = t.cpu; pause(t); }
-    d.feed('warn', d.translate(d.language, 'lguard.feed.step2', { n: found.length }));
+    d.feed('warn', d.translate(d.language, 'lguard.feed.step2', { load: lastOne.toFixed(1), n: found.length }));
   };
   const step3 = () => {
     const gates = targets().filter((t) => t.entry.kind === 'gate');
     const weight = (t) => state.weights[t.entry.file] ?? t.cpu;
     const heaviest = gates.sort((a, b) => weight(b) - weight(a) || b.tree.length - a.tree.length)[0];
-    if (!heaviest) { d.feed('warn', d.translate(d.language, 'lguard.feed.step3none', {})); return; }
+    if (!heaviest) { d.feed('warn', d.translate(d.language, 'lguard.feed.step3none', { load: lastOne.toFixed(1) })); return; }
     const { file, task, target, lane, owner } = heaviest.entry;
     resumeFile(file); // its tests must be able to end cleanly
     state.stopped.push(file); // ending now: never paused again
     try { d.signal(owner, 'SIGTERM'); } catch { /* ended by itself meanwhile */ }
     const again = { task, target: target || '', ...(LANES.includes(lane) ? { lane } : {}) };
     if (validRequeue(again) && !state.requeue.some((r) => r.task === task)) state.requeue.push(again);
-    d.feed('warn', d.translate(d.language, 'lguard.feed.step3', { id: task }));
+    d.feed('warn', d.translate(d.language, 'lguard.feed.step3', { load: lastOne.toFixed(1), id: task }));
   };
-  // While in danger: a run that appeared, or a process a paused tree started, gets the same treatment as the rest.
-  const maintain = () => {
+  // While in danger: a run that appeared, or a process a paused tree started, gets the same treatment as the rest. With the load under
+  // the leave line (hasFallen) no run is newly paused; one already paused is kept paused.
+  const maintain = (hasFallen) => {
     for (const t of targets().filter((x) => !state.stopped.includes(x.entry.file))) {
       lower(t);
-      if (state.step >= 2) pause(t);
+      if (state.step >= 2 && (!hasFallen || state.held[t.entry.file]?.paused)) pause(t);
     }
   };
   // Resumes and restores; returns how many runs it resumed. A run `ps` could not answer for stays held, and the next tick tries again.
@@ -265,12 +274,13 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
 
   let lastOne = 0;
   let lastTickAt = null;
-  const persist = (at, danger) => writeFileState(stateDir, { v: 2, active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '', updatedAt: new Date(at).toISOString(), one: lastOne, danger, held: state.held, requeue: state.requeue });
+  const persist = (at, danger) => writeFileState(stateDir, { v: 2, active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '', updatedAt: new Date(at).toISOString(), one: lastOne, danger, releasesAt: releasesAt(), held: state.held, requeue: state.requeue });
 
   const tick = ({ one, cores, loadStart = null, at = Date.now() }) => {
     const limits = limitsOf({ cores, loadStart });
     const load = Number(one) || 0;
     lastOne = load;
+    const hasFallen = load < limits.leave;
     if (recovering) {
       // a server that stopped during a danger left runs paused: they resume now; its stopped gates start once the load is under 3n
       recovering = false;
@@ -288,13 +298,13 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
     if (!state.active && !r.danger && state.requeue.length && levelOf(load, limits) !== 'danger') { restartQueued(); persist(at, limits.danger); }
     if (r.change === 'enter') { state = { ...state, active: true, step: 1, since: at }; step1(load, limits); }
     if (state.active) {
-      if (state.step < 2 && at - state.since >= pauseAfterMs) { state.step = 2; step2(); }
-      if (state.step < 3 && at - state.since >= stopAfterMs) { state.step = 3; step3(); }
-      if (r.change !== 'enter') maintain();
+      if (!hasFallen && state.step < 2 && at - state.since >= pauseAfterMs) { state.step = 2; step2(); }
+      if (!hasFallen && state.step < 3 && at - state.since >= stopAfterMs) { state.step = 3; step3(); }
+      if (r.change !== 'enter') maintain(hasFallen);
     }
     if (r.change === 'leave') leave();
     if (state.active || r.change === 'leave' || state.requeue.length) persist(at, limits.danger);
-    return { level: r.level, limits, guard: { active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '' } };
+    return { level: r.level, limits, guard: { active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '', releasesAt: releasesAt() } };
   };
 
   // The server is stopping: nothing it paused may stay paused. The gates waiting for their restart stay in the file for the next server.

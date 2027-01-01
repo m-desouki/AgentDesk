@@ -55,7 +55,7 @@ test('in its own folders the monitor removes only old plain files with names of 
 
 test('a link in the place of a state file is refused although it stays inside the project; a linked folder and a file of the user are not', () => {
   const load = (project) => loadConfig({ cwd: project.root, env: {} });
-  for (const name of ['run/server.pid', 'logs/MAIN.log', 'logs/MAIN.log.gz.tmp', 'usage-seen.txt', 'agents.json.prev', 'run/agents/a1.log', 'run/asked/s1.json', 'archive/feed-2026-12.jsonl']) {
+  for (const name of ['run/server.pid', 'logs/MAIN.log', 'logs/MAIN.log.gz.tmp', 'usage-seen.txt', 'agents.json.prev', 'run/agents/a1.log', 'run/asked/s1.json', 'run/coordinator/s1.now', 'archive/feed-2026-12.jsonl']) {
     for (const to of ['victim.js', 'not-there.js']) {
       const project = makeProject(); write(path.join(project.root, 'victim.js'));
       link(project, `.monitor/state/${name}`, path.join(project.root, to));

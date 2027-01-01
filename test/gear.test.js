@@ -31,6 +31,7 @@ test('the notifications switch keeps the wish: a click while the browser blocks 
 const NUMBER = "[$('set-agents').textContent, ['set-agents-less', 'set-agents-more'].map((id) => ($(id).disabled ? '-' : 'x')).join(''), Number(getComputedStyle($('set-agents-row')).opacity) < 1, $('set-agents-sub').textContent]";
 const RAISED = 'More agents use up the limit and computer faster.';
 const COUNTS = 'This many agents can work at the same time.';
+const TURN_ON = 'Turn on “Work in parallel” above to change this number.'; // under the greyed number
 
 test('plus and minus go through the numbers the server takes, and stop at both ends', () => {
   const walk = (numbers, from, by) => { const seen = [from]; for (let next = logic.stepIn(numbers, from, by); next !== seen.at(-1); next = logic.stepIn(numbers, next, by)) seen.push(next); return seen; };
@@ -84,9 +85,9 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   await run("document.getElementById('gear').focus()");
   await key('Enter', 13, { text: '\r' });
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear').getAttribute('aria-expanded')]"), ['gear-menu', 'true']);
-  assert.deepEqual(await run(NUMBER), ['2', '--', true, COUNTS], 'off by default: the number is there, faded, and cannot be changed');
+  assert.deepEqual(await run(NUMBER), ['2', '--', true, TURN_ON], 'off by default: the number is there, faded, and cannot be changed');
   await run(click('set-agents-more')); await run("$('set-agents').focus()"); await key('ArrowUp', 38);
-  assert.deepEqual([await run(NUMBER), saved().isSet], [['2', '--', true, COUNTS], undefined]);
+  assert.deepEqual([await run(NUMBER), saved().isSet], [['2', '--', true, TURN_ON], undefined]);
   await run("$('set-pause').focus()");
   await key('Tab', 9);
   assert.equal(await run('document.activeElement.id'), 'set-parallel');

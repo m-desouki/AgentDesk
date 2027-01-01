@@ -380,23 +380,25 @@ const MAIN_BRANCH = config.mainBranch;
 const PERMANENT_WORKTREES = config.permanentWorktrees; // checkouts that live forever (a deploy checkout, say)
 const WORKTREE_REMOVE_IDLE_SECONDS = 2 * 3600;
 const WORKTREE_ASK_IDLE_SECONDS = 24 * 3600;
-const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w])/;
-// `git worktree add worktrees/task-620 -b task-620`: the lowercase name the coordinator gives. task-86-7 is TASK-86.7 only when the
-// backlog has that sub-task (taskExists); otherwise it has no task id. Only the whole name: task-620-wake or task-620b say nothing
-// sure about their task (TASK-667).
-const LOWER_TASK_WORKTREE_NAME = /^task-(\d+(?:-\d+)*)$/;
-// task-86.3, task-86-7-win: the task it is most likely for, read only to keep it (TASK-691), never to remove it: the longest start of
-// the name that is a task the backlog has. A wrong guess here can only keep a worktree longer; for removal they have no task id.
+// TASK-620, TASK-86.7-cap. Numbers that follow the match (TASK-9-2-port) make it no sure name: the guess below, as for task-9-2-port.
+const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w]|[-.]\d)/;
+// `git worktree add worktrees/task-620 -b task-620`: the lowercase name the coordinator gives (TASK-86-7 in capitals reads the same). task-86-7 is TASK-86.7 only when the
+// backlog has that sub-task (taskExists); otherwise it has no task id here. Only the whole name is sure: a word after the number
+// (task-620-wake) leaves only the guess below (TASK-667).
+const LOWER_TASK_WORKTREE_NAME = /^(?:task|TASK)-(\d+(?:-\d+)*)$/;
+// task-86.3, task-9-port: the task it is most likely for, the longest start of the name that is a task the backlog has. It keeps the
+// worktree (TASK-691, its agents and gate too). Being a guess, it removes one only when it took every number of that start, nothing
+// else holds the worktree, the task is Done and it was idle for 24h, not 2h (TASK-725); the branch stays. A guess that left numbers
+// out (task-9-2-port read as TASK-9: TASK-9.2, a version, a date) only keeps.
 const TASK_WORKTREE_PREFIX = /^task-(\d+(?:[-.]\d+)*)(?=$|[-_.][a-z])/i;
 
 const ENDED_STATUSES = ['done', 'failed', 'stopped'];
 
-const keepingTask = (name, taskExists) => {
-  const start = TASK_WORKTREE_PREFIX.exec(name);
-  if (!start || !taskExists) return '';
-  const parts = start[1].split(/[-.]/);
-  for (let n = parts.length; n > 0; n -= 1) {
-    const id = `TASK-${parts.slice(0, n).join('.')}`;
+const numbersOf = (name) => TASK_WORKTREE_PREFIX.exec(name)?.[1].split(/[-.]/) || [];
+const idFrom = (numbers) => (numbers.length ? `TASK-${numbers.join('.')}` : '');
+const keepingTask = (numbers, taskExists) => {
+  for (let n = taskExists ? numbers.length : 0; n > 0; n -= 1) {
+    const id = idFrom(numbers.slice(0, n));
     if (taskExists(id)) return id;
   }
   return '';
@@ -409,6 +411,16 @@ const worktreeTask = (name, taskExists = null) => {
     return !lower[1].includes('-') || (taskExists && taskExists(id)) ? id : '';
   }
   return (TASK_IN_WORKTREE_NAME.exec(name) || CREDIT_WORKTREE_NAME.exec(name) || [])[1] || '';
+};
+
+// The tasks a worktree's folder name can stand for. task: what the name says for sure. ownTask: that, or the guess the checks go by.
+// all: every task whose agent or gate keeps the folder, so also the one with every number of the name, in the backlog or not.
+const worktreeTasks = (name, taskExists = null) => {
+  const task = worktreeTask(name, taskExists);
+  const numbered = task ? '' : idFrom(numbersOf(name));
+  const ownTask = task || keepingTask(numbersOf(name), taskExists);
+  const shortened = !task && Boolean(ownTask) && ownTask !== numbered;
+  return { task, ownTask, shortened, all: [...new Set([ownTask, numbered].filter(Boolean))] };
 };
 
 // Why the run behind a credit worktree keeps it, '' when it does not (also for any other worktree). The run's row in agents.json is
@@ -439,21 +451,25 @@ const finishedLater = (row, rows, task) => {
 // wt = { name, branch ('' when detached), locked, unmergedCount, changedCount (null = git could not tell), lastActivityMs,
 //        ignoredFiles: what keepWorthyIgnored names (git removes ignored files without a word) }
 // REMOVE needs everything at once: merged into main, clean, nothing ignored worth keeping, on a branch, no agent or gate on its
-// TASK, idle for 2h.
+// TASK, idle for 2h (24h when the task is only guessed from the name, never when the guess left numbers out: TASK_WORKTREE_PREFIX).
 // Anything else is never removed; after 24h idle it becomes ASK so the coordinator can decide.
 // taskStatus(id): the status of the task's file, null when the backlog has none (janitor.js); not given, the status is not looked at.
 const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTasks = [], now = Date.now(), boundWork = '', taskStatus = null } = {}) => {
   const folder = path.basename(String(wt.name)); // a worktree outside worktrees/ is named by its path (janitor.js); the rules read its folder
-  const task = worktreeTask(folder, taskStatus && ((id) => taskStatus(id) !== null));
-  const taskAgents = task ? agentRows(agents).filter((a) => worksOn(a, task)) : [];
+  const taskExists = taskStatus && ((id) => taskStatus(id) !== null);
+  const { task, ownTask, shortened, all } = worktreeTasks(folder, taskExists);
+  const guessed = !task && Boolean(ownTask);
+  const taskAgents = agentRows(agents).filter((a) => all.some((id) => worksOn(a, id)));
   const lastAgentMs = Math.max(0, ...taskAgents.map((a) => Date.parse(a.updatedAt || a.startedAt || 0) || 0));
   const idleSec = Math.max(0, Math.floor((now - Math.max(wt.lastActivityMs || 0, lastAgentMs)) / 1000));
   const verdict = (action, why) => ({ action, why, task, idleSec });
   if (PERMANENT_WORKTREES.includes(wt.name) || PERMANENT_WORKTREES.includes(folder)) return verdict('PROTECTED', 'permanent worktree');
   if (wt.locked) return verdict('PROTECTED', 'locked with git worktree lock');
-  if (task && isGateFor(runningGateTasks, task)) return verdict('KEEP', `gate running for ${task}`);
+  const gated = all.find((id) => isGateFor(runningGateTasks, id));
+  if (gated) return verdict('KEEP', `gate running for ${gated}`);
   const { active, open } = agentSets(agents, now);
-  if (task && active.some((a) => worksOn(a, task))) return verdict('KEEP', `active agent on ${task}`);
+  const busy = all.find((id) => active.some((a) => worksOn(a, id)));
+  if (busy) return verdict('KEEP', `active agent on ${busy}`);
   const runKeeps = creditRunKeeps(folder, agents, agentsUnknown);
   if (runKeeps) return verdict('KEEP', runKeeps);
   // (0.2.42) ignoredFiles null: `git status --ignored` failed, so what a removal would delete is not known
@@ -467,15 +483,16 @@ const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTas
   if (wt.changedCount > 0) blockers.push({ kind: 'changed', n: wt.changedCount, why: `${wt.changedCount} uncommitted or untracked files` });
   if (ignoredFiles.length) blockers.push({ kind: 'ignored', n: ignoredFiles.length, files: shownFiles, why: `${ignoredFiles.length} ignored files would be lost (${shownFiles})` });
   if (!wt.branch) blockers.push({ kind: 'detached', why: 'detached HEAD' });
-  if (!task) blockers.push({ kind: 'noTask', why: 'no TASK id in its name' });
-  const unfinishedAgent = task && open.find((a) => worksOn(a, task) && !endedJob(a) && !finishedLater(a, agentRows(agents), task));
+  // noTask: no number to read at all. A number with no task of its own in the backlog is said as that (TASK-725).
+  if (!all.length) blockers.push({ kind: 'noTask', why: 'no TASK id in its name' });
+  else if (!ownTask || shortened) blockers.push({ kind: 'noNumberTask', why: 'no task in the backlog with the number in its name' });
+  const unfinishedAgent = open.find((a) => !endedJob(a) && all.some((id) => worksOn(a, id) && !finishedLater(a, agentRows(agents), id)));
   if (unfinishedAgent) blockers.push({ kind: 'agent', id: named(unfinishedAgent.id), status: named(unfinishedAgent.status), why: `agent ${named(unfinishedAgent.id)} is ${named(unfinishedAgent.status)}, not done` });
   if (blockers.length) {
     const why = blockers.map((b) => b.why).join('; ');
     if (idleSec <= WORKTREE_ASK_IDLE_SECONDS) return { ...verdict('KEEP', why), blockers };
     // a worktree of a task that is not Done is its work, however long it waits (TASK-691: TASK-86.7 In Progress, waiting on a tester,
     // was carded as leftovers after a day): no question while the backlog says the task goes on
-    const ownTask = task || keepingTask(folder, taskStatus && ((id) => taskStatus(id) !== null));
     const status = taskStatus && ownTask ? taskStatus(ownTask) : null;
     if (status !== null && status !== undefined && !/^done$/i.test(String(status).trim())) {
       return { ...verdict('KEEP', `${ownTask} is ${status ? named(status) : 'unreadable'}, not Done; ${why}`), blockers };
@@ -483,14 +500,17 @@ const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTas
     return { ...verdict('ASK', why), blockers };
   }
 
-  if (idleSec < WORKTREE_REMOVE_IDLE_SECONDS) return verdict('KEEP', 'merged and clean, active in the last 2h');
+  const removeIdleSec = guessed ? WORKTREE_ASK_IDLE_SECONDS : WORKTREE_REMOVE_IDLE_SECONDS;
+  const idleHours = removeIdleSec / 3600;
+  if (idleSec < removeIdleSec) return verdict('KEEP', `merged and clean, active in the last ${idleHours}h`);
   if (boundWork) return verdict('KEEP', boundWork);
   // merged into main is not finished: a fresh worktree of a task in progress sits exactly on main (TASK-667: task-651, task-666)
   if (taskStatus) {
-    const status = taskStatus(task);
-    if (!/^done$/i.test(String(status || '').trim())) return verdict('KEEP', `${task} is ${status ? named(status) : 'not in the backlog'}, not Done`);
+    const status = taskStatus(ownTask);
+    if (!/^done$/i.test(String(status || '').trim())) return verdict('KEEP', `${ownTask} is ${status ? named(status) : 'not in the backlog'}, not Done`);
   }
-  return verdict('REMOVE', `merged into ${named(MAIN_BRANCH)}, clean, no agent or gate, idle 2h+`);
+  const remove = verdict('REMOVE', `merged into ${named(MAIN_BRANCH)}, clean, no agent or gate, idle ${idleHours}h+`);
+  return guessed ? { ...remove, keepBranch: true } : remove; // a guessed task removes the folder only (janitor.js)
 };
 
 // Ignored paths (`git status --porcelain --ignored`, the "!! path" lines) that are worth a question before a worktree goes:
@@ -554,4 +574,4 @@ const shutdownSim = (udid, run) => {
   return 'simctl shutdown';
 };
 
-module.exports = { gateMaxSeconds, machineWaitSecondsOf, onMissingVolume, shutdownSim, runningGates, SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, MERGE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };
+module.exports = { gateMaxSeconds, machineWaitSecondsOf, onMissingVolume, shutdownSim, runningGates, SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, worktreeTasks, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, MERGE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };

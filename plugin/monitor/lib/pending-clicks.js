@@ -128,6 +128,14 @@ const pickedText = (waits, now = Date.now()) => [
 // After a BLOCKED end (the watcher could not reach the server from the command sandbox) a re-arm inside would only end the same way.
 const WATCH_OUTSIDE = 'the last one ended BLOCKED: it cannot reach the monitor from the command sandbox (sandboxed network), so run the same command outside the sandbox this time; it only reads the state folder and talks to 127.0.0.1';
 const watcherText = (status) => `The button watcher is NOT running (${status.ageMs === null ? 'no heartbeat from it' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}), so the owner's clicks on the monitor are not reaching you. Re-arm it now: ${WATCH_HOW}${status.blocked ? `; ${WATCH_OUTSIDE}` : ''}.`;
+// TASK-703: the Stop hook holds a turn end for a BLOCKED end only once (a re-arm inside the sandbox would only end the same way again).
+const BLOCKED_ONCE = 'This turn end is held once for that BLOCKED end, not again: if the command cannot run outside the sandbox, tell the owner that clicks on the monitor do not reach this session until a watcher runs.';
+const watcherStopText = (status) => `${watcherText(status)}${status.blocked ? ` ${BLOCKED_ONCE}` : ''}`;
+// TASK-703: the prompt that brings the watcher's own exit (its batch is in that task's output file).
+// Only for a watcher whose task id this session noted: its output file then holds the batch.
+const watcherExitText = (status) => `This prompt brings the button watcher's own exit: read its lines in that task's output file and pick each click, then re-arm it now: ${WATCH_HOW}${status.blocked ? `; ${WATCH_OUTSIDE}` : ''}. Until it runs again, no click reaches you.`;
+// TASK-703: after monitor_request_close, while no watcher runs.
+const watcherAfterCloseText = (status) => `No button watcher runs (${status.ageMs === null ? 'no heartbeat from it' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}): the owner's next click will not reach you. Re-arm it now: ${WATCH_HOW}${status.blocked ? `; ${WATCH_OUTSIDE}` : ''}.`;
 
 // These two commands ask for one answer, not for a watcher; the next turn is checked as always.
 const NO_WATCHER_NEEDED = /^\/agentdesk:(?:status|stop)$/;
@@ -143,4 +151,4 @@ const serverListening = (port) => new Promise((resolve) => {
 // `stop` removes the server's record and a crash leaves it: no record and no listener is a monitor nobody expects to run.
 const monitorExpected = async (config) => fs.existsSync(path.join(config.stateDir, 'run', 'server.json')) || serverListening(config.port);
 
-module.exports = { SERVER_CHECK_MS, FRESH_CLICK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedRequests, aboutOf, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected };
+module.exports = { SERVER_CHECK_MS, FRESH_CLICK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedRequests, aboutOf, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, watcherStopText, watcherExitText, watcherAfterCloseText, serverListening, monitorExpected };

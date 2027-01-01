@@ -163,6 +163,19 @@ const tr = i18n.translate;
 const loadTitle = (id) => tr('ar', 'lcard.title', { id, waited: '31 دقيقة' });
 const OPTIONS = [tr('ar', 'lcard.start'), tr('ar', 'lcard.wait')];
 
+test('the words for a fallen load and for the later steps are in both languages, with the same values', () => {
+  const { translate } = require('../plugin/monitor/lib/i18n-safe');
+  const keys = { 'alert.loadFallen': ['load', 'time'], 'load.releases': ['time'], 'sched.idle.loadFallen': ['time'], 'lguard.feed.step2': ['load', 'n'], 'lguard.feed.step3': ['load', 'id'], 'lguard.feed.step3none': ['load'] };
+  for (const [key, names] of Object.entries(keys)) {
+    const vars = Object.fromEntries(names.map((name) => [name, `<${name}>`]));
+    for (const language of ['ar', 'en']) {
+      const text = translate(language, key, vars);
+      assert.notEqual(text, key, `${language} ${key}`);
+      for (const name of names) assert.ok(text.includes(`<${name}>`), `${language} ${key} ${name}`);
+    }
+  }
+});
+
 test('a forged load-card file never closes the owner\'s card: {card: decision-218, task: TASK-1, pid: 2} only loses its file', (t) => {
   const { backlogDir, stateDir } = backlogWith(t, [{ id: 'decision-218', title: 'Gate start line', date: '2026-12-26 09:00', options: ['A', 'B'] }]);
   rememberCard(stateDir, { card: 'decision-218', task: 'TASK-1', pid: 2 });

@@ -93,7 +93,7 @@
  "hook-texts.test.js": 4,
  "hooks.test.js": 113,
  "i18n.test.js": 3,
- "icon-legend.test.js": 1,
+ "row-icons.test.js": 1,
  "idea-clicks.test.js": 24,
  "idea-to-decision.test.js": 8,
  "idle-stop.test.js": 12,

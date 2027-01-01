@@ -19,7 +19,7 @@ const { jobHost, isJob } = require('./lib/job-host');
 const { OPTION_KINDS } = require('./lib/option-kind');
 const { isPostponed } = require('./lib/rejected-card');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
-const { startOverlap } = require('./lib/start-overlap');
+const { startOverlap, behindEach } = require('./lib/start-overlap');
 const { watchTree } = require('./lib/watch-tree');
 const { repeatTick } = require('./lib/repeat-tick');
 const { pidSpace } = require('./lib/file-lock');
@@ -111,13 +111,14 @@ const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
 const { isTakeoverPending } = require('./lib/takeover');
 const { finishedSince, SEEN_FILE } = require('./lib/finished-since');
+const { coordinatorNow, dirOf: coordinatorDir } = require('./lib/coordinator-now');
 const { undeliveredByTask, sourcesOf: resultSourcesOf } = require('./lib/result-delivery');
 const { ownCheckouts, gitTrouble, otherBacklog, gitFolderOf } = require('./lib/checkouts');
 const { isCreditFolder, safeArgs } = require('./lib/credit-folder');
 const { settleTask } = require('./lib/task-copies');
 const { LEDGER: TASK_STATUS_LEDGER, statusNotesOf } = require('./lib/task-status-events');
 const { blobIdOf, taskIdOfFile, createTaskBases } = require('./lib/task-bases');
-const { keyOf } = require('./lib/task-id');
+const { keyOf, sameTask, taskIn } = require('./lib/task-id');
 const { FILE: TASK_WAITS_FILE, waitsIn, splitWaits, forgetEnded } = require('./lib/task-waits');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
@@ -1974,6 +1975,8 @@ const collectState = async () => {
     remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR), paused || countAgents(workers) >= (parallel ? limit : 1));
   }
 
+  const startWaits = startWaitsOf({ tasks, saidByTask, taskWaits: waitsByStoredId });
+
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
   const cardWords = (id) => {
@@ -1997,7 +2000,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: branchOfTask(t), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: branchOfTask(t), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(startWaits.has(t.id) ? { startWait: startWaits.get(t.id) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
@@ -2064,6 +2067,21 @@ const currentNet = () => netFake || (netProbe && netProbe.snapshot()) || undefin
 const HEALTH_EVERY_MS = 15 * 1000;
 const health = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader ? require('./lib/health').createHealth({ stateDir: STATE_DIR, language: config.language, everyMs: HEALTH_EVERY_MS }) : null;
 const healthOf = () => ({ items: health ? health.items() : [] });
+// What the coordinator does now (lib/coordinator-now.js, TASK-702): merged at serve time like the machine load, so a tool call of the
+// coordinator costs no rebuild. Read again only when a file of <state>/run/coordinator changed.
+let coordCache = { key: null, value: null };
+const coordKey = () => {
+  try { const dir = coordinatorDir(STATE_DIR); return fs.readdirSync(dir).map((name) => { try { const st = fs.lstatSync(path.join(dir, name)); return `${name}:${st.size}:${st.mtimeMs}`; } catch { return name; } }).sort().join('|'); } catch { return ''; }
+};
+const coordNowOf = () => {
+  const key = coordKey();
+  if (key !== coordCache.key) {
+    let value = null;
+    try { value = key ? coordinatorNow({ stateDir: STATE_DIR, root: config.root }) : null; } catch (e) { console.error('coordinator line failed', e && e.message); }
+    coordCache = { key, value };
+  }
+  return coordCache.value;
+};
 let workWatch = null; // lib/work-watch.js, made below with the scheduler; told after a rebuild that saw the files of the running work change
 // Those files (not ready-tasks.json, which the work watch's own look at «Ready now» may rewrite), by their size and time.
 const WORK_FILES = ['agents.json', 'checks.json', 'task-waits.json', 'auto-gate.json', 'role-line.json'];
@@ -2106,10 +2124,12 @@ const currentJson = () => {
   const netKey = JSON.stringify(net || null);
   const healthNow = healthOf();
   const healthKey = JSON.stringify(healthNow);
-  if ((machineCache && snapshot.machineAt !== machineAt) || snapshot.netKey !== netKey || snapshot.healthKey !== healthKey) {
+  const coordNow = coordNowOf();
+  if ((machineCache && snapshot.machineAt !== machineAt) || snapshot.netKey !== netKey || snapshot.healthKey !== healthKey || snapshot.state.coordNow !== coordNow) {
     if (machineCache) snapshot.state.machine = machineCache;
     snapshot.state.net = net;
     snapshot.state.health = healthNow;
+    snapshot.state.coordNow = coordNow;
     snapshot.json = JSON.stringify(wireState(snapshot.state));
     snapshot.machineAt = machineAt;
     snapshot.netKey = netKey;
@@ -2357,7 +2377,7 @@ const sendState = (res, since, acceptEncoding = '') => {
   const unchanged = Boolean(since && since === snapshot.rev);
   const packed = !unchanged && acceptsGzip(acceptEncoding) ? gzipState(json) : null;
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Monitor-Page': page, 'Vary': 'Accept-Encoding', ...(packed ? { 'Content-Encoding': 'gzip' } : {}) });
-  if (unchanged) return res.end(JSON.stringify({ unchanged: true, rev: snapshot.rev, machine: snapshot.state.machine, net: currentNet(), health: snapshot.state.health, generatedAt: snapshot.state.generatedAt }));
+  if (unchanged) return res.end(JSON.stringify({ unchanged: true, rev: snapshot.rev, machine: snapshot.state.machine, net: currentNet(), health: snapshot.state.health, coordNow: snapshot.state.coordNow, generatedAt: snapshot.state.generatedAt }));
   res.end(packed || json);
 };
 
@@ -2533,8 +2553,26 @@ const validateAction = (a, state) => {
 // build, so the click is refused at once and the page says why (lib/start-overlap.js, the rule of the card and of the hook). Only a row with a
 // sign of an agent at work holds, and a record that cannot be read refuses nothing.
 const START_BEHIND_ERROR = 'task waits on a task that is being worked on';
+const overlapConfig = () => ({ ...config, stateDir: STATE_DIR, backlogDir: BACKLOG_DIR });
 const isBehindRunning = (id) => {
-  try { return Boolean(startOverlap({ ...config, stateDir: STATE_DIR, backlogDir: BACKLOG_DIR }, [id])); } catch { return false; }
+  try { return Boolean(startOverlap(overlapConfig(), [id])); } catch { return false; }
+};
+// The To Do tasks the page offers no Start for, as state.tasks[].startWait = { waitingOn, waitingMore } (a row's own fields). The running task
+// behind one comes from the rule of the click's refusal above (lib/start-overlap.js), so the two cannot disagree; then the open tasks it
+// waits on with nothing running: a recorded wait on a task, what the coordinator said, the backlog dependencies (as «Remaining»).
+const startWaitsOf = ({ tasks, saidByTask, taskWaits }) => {
+  const toDo = [...tasks.values()].filter((t) => t.status === 'To Do');
+  let behind = new Map();
+  try { behind = behindEach(overlapConfig(), toDo.map((t) => t.id)); } catch { /* a record that cannot be read refuses nothing */ }
+  const tasksById = new Map([...tasks.values()].map((t) => [taskRefOf(t.id), t]));
+  const isOpen = (ref, own) => Boolean(ref) && !sameTask(ref, own) && Boolean(taskIn(tasksById, ref)) && taskIn(tasksById, ref).status !== 'Done';
+  return new Map(toDo.map((t) => {
+    const id = taskRefOf(t.id);
+    const recorded = taskWaits[t.id]?.on === 'task' ? taskRefOf(taskWaits[t.id].target) : '';
+    const waits = [taskRefOf(behind.get(t.id)), isOpen(recorded, id) ? recorded : '',
+      ...waitsOf({ row: { id, state: 'wait' }, said: saidByTask.get(id) || '', dependencies: t.dependencies, tasks: tasksById })].filter(Boolean);
+    return [t.id, waitFieldsOf(waits.filter((one, i) => waits.findIndex((other) => sameTask(one, other)) === i))];
+  }).filter(([, fields]) => fields.waitingOn));
 };
 
 const DETAILS_FILE = path.join(STATE_DIR, 'details.json');

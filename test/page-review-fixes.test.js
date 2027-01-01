@@ -246,7 +246,7 @@ test('a task of the owner\'s group with no card the page names draws its row (P1
 
 test('a side agent whose time runs out while the table is drawn leaves no error (P1-17)', () => {
   const ctx = { loosePhase: () => 'gone', LOOSE_LOOK: { run: ['run', 'run'] } };
-  vm.runInNewContext(`${defOf('looseRow')}; this.looseRow = looseRow;`, ctx);
+  vm.runInNewContext(`${defOf('cutLine')}${defOf('looseRow')}; this.looseRow = looseRow;`, ctx);
   assert.equal(ctx.looseRow({ id: 'side-1', endedAt: new Date().toISOString() }), '');
 });
 
@@ -319,7 +319,7 @@ test('the recommendation note on a card follows a new read: other advice replace
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   t.after(() => ws.close());
   let next = 0; const waiting = new Map();
-  ws.onmessage = (event) => { const msg = JSON.parse(event.data); waiting.get(msg.id)?.(msg); waiting.delete(msg.id); };
+  ws.onmessage = (event) => { const msg = JSON.parse(event.data); const done = waiting.get(msg.id); if (typeof done === 'function') done(msg); waiting.delete(msg.id); };
   const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
   await send('Page.navigate', { url: `file://${page}` });

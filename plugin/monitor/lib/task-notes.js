@@ -22,10 +22,15 @@ const noteOf = (block) => {
   const own = block.split('</task-notification>')[0];
   const taskId = (/<task-id>([\w-]+)<\/task-id>/.exec(own) || [])[1];
   const status = (/<status>(\w+)<\/status>/.exec(own) || [])[1];
-  return taskId && status ? { taskId, status, exitCode: exitCodeOf(own) } : null;
+  // the job's own description, between the summary's first and last quote (TASK-703: the button watcher's exit is told by it as a fallback)
+  const summary = (/<summary>([\s\S]*?)<\/summary>/.exec(own) || [])[1] || '';
+  const description = summary.includes('"') ? summary.slice(summary.indexOf('"') + 1, summary.lastIndexOf('"')) : '';
+  // shell: a background shell command's block ("Background command …"), not an agent's or a workflow's
+  const shell = /^\s*Background command\b/.test(summary);
+  return taskId && status ? { taskId, status, exitCode: exitCodeOf(own), description, shell } : null;
 };
 
-// task id -> { taskId, status, exitCode }; the last one of a task wins. Empty for a text that is not itself such a
+// task id -> { taskId, status, exitCode, description, shell }; the last one of a task wins. Empty for a text that is not itself such a
 // report: a message that quotes one is not one.
 const taskNotifications = (text) => {
   const said = String(text || '').replace(REMINDERS, '');

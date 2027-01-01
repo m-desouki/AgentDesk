@@ -156,9 +156,10 @@ test('two watchers started where the server cannot be reached both end with BLOC
   const project = makeProject({ config: { port } });
   writeServerRecord(project.stateDir);
   appendRequest(project, pendingClick('abcdef0123456789'));
-  const first = startScript(project, 'watch-buttons.js', ['--once'], QUICK_WATCH);
+  // two sessions: two watchers of one session are one too many and the second ends ALREADY (test/watcher-rearm.test.js, TASK-703)
+  const first = startScript(project, 'watch-buttons.js', ['--once'], { ...QUICK_WATCH, env: { ...QUICK_WATCH.env, CLAUDE_CODE_SESSION_ID: 'sess-one' } });
   await sleep(300);
-  const second = startScript(project, 'watch-buttons.js', ['--once'], QUICK_WATCH);
+  const second = startScript(project, 'watch-buttons.js', ['--once'], { ...QUICK_WATCH, env: { ...QUICK_WATCH.env, CLAUDE_CODE_SESSION_ID: 'sess-two' } });
   const ended = await Promise.race([Promise.all([first.exited, second.exited]), sleep(10000).then(() => null)]);
   for (const watcher of [first, second]) if (watcher.child.exitCode === null) watcher.child.kill('SIGTERM');
   assert.ok(ended, 'both end by themselves');

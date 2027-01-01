@@ -94,13 +94,13 @@ test('the server: a closed note takes the card off the owner\'s count until some
   await counted(1, 'the card was rewritten');
 });
 
-test('the card in the page: muted, with the answer and its options, and not counted', { skip: !CHROME }, async (t) => {
+test('the card in the page: in its place with «Your note is with the coordinator», the coordinator\'s words, its options, and not counted', { skip: !CHROME }, async (t) => {
   const { base, sendNote, run, counted, writeCard, written } = await serve(t);
   writeCard('Two layouts.');
   await written();
   const sent = await sendNote('لا يعجبني، اكتب وصفا لأداة رسم تجهز لنا النموذج');
-  run('request-close', { id: sent.id, status: 'done', message: 'العمل جار على الوصف.' });
-  await counted(0, 'the muted card');
+  run('request-close', { id: sent.id, status: 'picked', message: 'أجهز صورتين أوضح للخيارين' });
+  await counted(0, 'the held card');
 
   const dir = tmpDir('agentdesk-chrome-');
   const profile = path.join(dir, 'profile');
@@ -118,12 +118,27 @@ test('the card in the page: muted, with the answer and its options, and not coun
   ws.onmessage = (event) => { const msg = JSON.parse(event.data); const handler = waiting.get(msg.id); if (typeof handler === 'function') handler(msg); waiting.delete(msg.id); };
   const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
   const run_ = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
-  await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 700, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: base });
-  await waitFor(() => run_(`!!document.querySelector('#decisions .row.with-coord')`), { what: 'the muted card', timeoutMs: 20000 });
-  const seen = await run_(`(() => { const row = document.querySelector('#decisions .row.with-coord'); return [row.querySelector('.rtag').textContent, row.querySelector('.qa-t').textContent, row.querySelectorAll('[data-type="decide"], .opts button').length > 1, /^\\(\\d+\\)/.test(document.title)]; })()`);
-  // with its new answer it is a line of the «Needs you» box (Read the answer); the tab title does not count it
-  assert.deepEqual(seen, ['عند المنسق', 'العمل جار على الوصف.', true, false]);
+  // decision-494: picked up with a message, the card keeps its place among «Waits on your reply», marked, and is counted nowhere
+  const line = `document.querySelector('#decisions .ny-it[data-item="decision-1"]')`;
+  await waitFor(() => run_(`!!${line}?.querySelector('.ny-coord')`), { what: 'the held card in its place', timeoutMs: 20000 });
+  const held = await run_(`(() => { const it = ${line}; const head = it.previousElementSibling; return [it.querySelector('.ny-coord').textContent, it.querySelector('.ny-s').textContent.includes('المنسق: أجهز صورتين أوضح للخيارين'), head.dataset.group, head.querySelector('.num')?.textContent ?? 'no number', head.querySelector('.gh-coord')?.textContent, document.getElementById('dec-cnt').textContent, !!document.querySelector('#working [data-item="decision-1"]'), /^\\(\\d+\\)/.test(document.title)]; })()`);
+  assert.deepEqual(held, ['ملاحظتك عند المنسق', true, 'reply', 'no number', '· 1 عند المنسق', '0', false, false], 'a group of held cards alone says no «0»');
+  await run_(`setNeedOpen(${line}, true)`);
+  const opened = await run_(`(() => { const row = ${line}.querySelector('.row'); return [row.querySelector('.qa-progress .pill')?.textContent, row.querySelector('.qa-progress .qa-t')?.textContent, !!row.querySelector('.qa-wait, .rtag'), row.querySelectorAll('[data-type="decide"], .opts button').length > 1]; })()`);
+  assert.deepEqual(opened, ['يعمل عليها', 'أجهز صورتين أوضح للخيارين', false, true], 'the coordinator\'s words in place of «its answer shows here»; the buttons stay live');
+  if (process.env.SHOT) {
+    await run_(`document.getElementById('waitbox').scrollIntoView()`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    fs.writeFileSync(process.env.SHOT.replace(/\.png$/, '-held.png'), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'));
+  }
+
+  run('request-close', { id: sent.id, status: 'done', message: 'العمل جار على الوصف.' });
+  await waitFor(() => run_(`${line}?.querySelector('.row .qa-t')?.textContent === 'العمل جار على الوصف.'`), { what: 'the answer', timeoutMs: 20000 });
+  const seen = await run_(`(() => { const it = ${line}; const row = it.querySelector('.row'); return [!!it.querySelector('.ny-coord'), row.querySelectorAll('[data-type="decide"], .opts button').length > 1, /^\\(\\d+\\)/.test(document.title)]; })()`);
+  // with its new answer it is a plain line of the «Needs you» box (Read the answer); the tab title does not count it
+  assert.deepEqual(seen, [false, true, false]);
   if (process.env.SHOT) {
     await run_(`document.querySelectorAll('#decisions .ny-it').forEach((it) => setNeedOpen(it, true)); document.getElementById('waitbox').scrollIntoView()`);
     await new Promise((resolve) => setTimeout(resolve, 600));

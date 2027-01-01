@@ -90,12 +90,14 @@ test('every plural set has each category its language uses', () => {
 });
 
 test('Arabic text: Arabic letters, no diacritics, Western digits; English text has no Arabic', () => {
-  assert.equal(DIACRITIC.test('حارسـ'.replace(/لـ(?= [A-Za-z])/g, 'ل')), true, 'a tatweel elsewhere still fails');
+  // One tatweel is allowed: «الـ» / «لـ» before an English term (decision-368: «حارس الـ push», «مطابق لـ main»).
+  // One word keeps its shadda: «نفّذتها», the step's button (decision-496), so that it is not read as an order.
+  const allowed = (text) => String(text).replace(/لـ(?= [A-Za-z])/g, 'ل').replace(/(?<![؀-ۿ])نفّذتها(?![؀-ۿ])/g, 'نفذتها');
+  assert.equal(DIACRITIC.test(allowed('اضغط «نفّذتها» في حارس الـ push')), false, 'the two exceptions');
+  for (const other of ['حارسـ', 'نفّذها', 'نفّذ', 'نفَّذتها', 'نفّذتهاَ', 'ونفّذتها', 'سلّم', 'نفّذتها ثم سلّم']) assert.equal(DIACRITIC.test(allowed(other)), true, `a diacritic or tatweel elsewhere still fails: ${other}`);
   for (const [key, value] of Object.entries(ar)) {
     for (const text of leaves(value)) {
-      // One tatweel is allowed: «الـ» / «لـ» before an English term (decision-368: «حارس الـ push», «مطابق لـ main»).
-      const bare = String(text).replace(/لـ(?= [A-Za-z])/g, 'ل');
-      assert.equal(DIACRITIC.test(bare), false, `${key}: no diacritics or tatweel in "${text}"`);
+      assert.equal(DIACRITIC.test(allowed(text)), false, `${key}: no diacritics or tatweel in "${text}"`);
       assert.equal(NON_WESTERN_DIGIT.test(text), false, `${key}: Western digits only in "${text}"`);
       assert.equal(/"/.test(text), false, `${key}: no double quote (the text goes into attributes)`);
     }

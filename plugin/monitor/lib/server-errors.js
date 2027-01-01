@@ -13,7 +13,7 @@ const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/;
 // [how the line starts, the label]. What follows the match is the message.
 const LABELS = [
   ...['could not write the action token file', 'could not read the gate locks', 'worktree sweep failed', 'could not create deploy.json',
-    'agent activity sweep failed', 'ended-agents sweep failed', 'background jobs sweep failed', 'stall notice failed', 'plan limit check failed', 'agents archive failed', 'gate counter start failed', 'usage scan failed', 'usage start failed',
+    'agent activity sweep failed', 'coordinator line failed', 'ended-agents sweep failed', 'background jobs sweep failed', 'stall notice failed', 'plan limit check failed', 'agents archive failed', 'gate counter start failed', 'usage scan failed', 'usage start failed',
     'usage summary failed', 'net probe failed', 'worktree copies failed', 'state build failed', 'could not create details.json', 'could not close handed-over steps', 'could not close a finished click', 'could not read the running test files',
     'action failed', 'action check failed', 'could not record request', 'could not write the click on the idea', 'could not record the end of the write', 'could not mark the answer as read', 'could not save the setting', 'could not put the setting back',
     'the request is recorded, but applying it here failed', 'safety rebuild failed',

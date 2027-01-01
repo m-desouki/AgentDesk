@@ -50,12 +50,14 @@ test('the page wires the rule in: the box and the tab title count only the waiti
   for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
   assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
   assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ askingDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
-  // the box: the answered cards, the decisions that ask, the tasks to sort, the questions, the steps and the test runs; a card the coordinator holds is in the working fold
-  assert.match(script, /needCards = \[\.\.\.s\.decisions\.filter\(isAnswered\)\.map\(decisionItem\), \.\.\.askingDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionItem\), \.\.\.toTriage\.map\(triageItem\), \.\.\.questions\.map\(questionItem\), \.\.\.stepItems\(steps\), \.\.\.\(s\.orphanTests \|\| \[\]\)\.filter\(\(r\) => !stopAsked\(String\(r\.pid\)\)\)\.map\(orphanItem\)\];/);
-  assert.match(script, /const workingRows = \[\.\.\.coordRequests\.filter\(\(r\) => !r\.writing\)\.map\(coordRow\), \.\.\.openDecisions\.filter\(\(d\) => d\.withCoordinator && !isAnswered\(d\)\)\.map\(decisionRow\)\];/);
+  // the box: the answered cards, the open decisions (one whose note the coordinator holds stays in its place, not counted: decision-494),
+  // the tasks to sort, the questions, the steps and the test runs; the working fold holds only the owner's clicks
+  assert.match(script, /needCards = \[\.\.\.s\.decisions\.filter\(isAnswered\)\.map\(decisionItem\), \.\.\.openDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionItem\), \.\.\.toTriage\.map\(triageItem\), \.\.\.questions\.map\(questionItem\), \.\.\.stepItems\(steps\), \.\.\.\(s\.orphanTests \|\| \[\]\)\.filter\(\(r\) => !stopAsked\(String\(r\.pid\)\)\)\.map\(orphanItem\)\];/);
+  assert.match(script, /const workingRows = coordRequests\.filter\(\(r\) => !r\.writing\)\.map\(coordRow\);/);
   assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
   assert.match(html, /<div id="working"><\/div>/);
-  assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
+  assert.match(script, /setHtml\('working', workingRows\.length \? `<p class="ny-fold-hint">\$\{esc\(tx\('working\.hint'\)\)\}<\/p>\$\{workingRows\.join\(''\)\}` : ''\);/, 'the fold says what it holds, as visible text');
+  assert.match(html, /<div class="ny-fold" id="ny-fold-working" hidden><div class="ny-gh"><span data-i18n="working\.title"><\/span>/, 'a fold of «Needs you», opened from its head toggle (TASK-714)');
   assert.match(script, /const coordRequests = \[\.\.\.requestsByTarget\.values\(\)\]\.filter\(\(r\) => coordKinds\[r\.type\] && openFreshRequest\(r, freshness\.now, freshness\.staleAfterMs\)\);/);
   // the request line of those rows carries the stale tag
   assert.match(script, /r\.status === 'picked' && Date\.now\(\) - Date\.parse\(r\.updatedAt \|\| r\.createdAt \|\| 0\) >= staleRequestHours \* 3600 \* 1000 \? ` <span class="req stale">\$\{tx\('req\.stale'\)\}<\/span>`/);
@@ -408,7 +410,7 @@ test('stage bar: steps before the current one are done, the current one carries 
 // Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
 const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
 const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${['ST_ICON', 'stIcon', 'waitingIds', 'saysRecord', 'clockOf', 'untilWords', 'recordedWords', 'reviewStepWords', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
+${['ST_ICON', 'stIcon', 'waitingIds', 'saysRecord', 'clockOf', 'untilWords', 'recordedWords', 'reviewStepWords', 'pipeWhat', 'waitChipWords', 'waitingOnChip'].map(pageLine).join('\n')}
 ; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
   txn: (key, n, vars) => i18n.plural(language, key, n, vars), plainText: (text) => text, sinceC: () => i18n.translate(language, 'ago.s.min', { n: 4 }), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
@@ -427,7 +429,9 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.match(waitingOnChip(waiting), /data-icon="hourglass"/);
   assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
   assert.equal(rowLook('en').pipeWhat({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
-  assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), />Waiting on TASK-9 and 1 more<\/span>$/);
+  // the words stand apart from the id, so a narrow table can show only «⌛ TASK-9» (decision-501)
+  assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), /><span class="wo-l">Waiting on <\/span><span class="en">TASK-9 and 1 more<\/span><\/span>$/);
+  assert.match(waitingOnChip(waiting), /><span class="wo-l">تنتظر <\/span><span class="en">TASK-9<\/span><\/span>$/);
   // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: a recorded wait for a review)
   const released = { id: 'TASK-12', step: 1, state: 'wait', recordedWait: { on: 'review' } };
   assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
@@ -448,7 +452,7 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
-  assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{resultTagOf\(r\.id\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
+  assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{resultTagOf\(r\.id\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{cutLine\(esc\(r\.title\)\)\}<\/bdi>/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
   assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
 });
@@ -613,7 +617,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   assert.equal(script.match(/computeAlerts\(\{/g).length, 1, 'one call, so the clock and the strip cannot differ');
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
   assert.match(script, /stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);\n  stripRows = stripNow;\n  paintStrip\(\);\n  needAlerts = needs\.map\(alertItem\);\n  paintNeeds\(\);\n  tickClocks\(\);/, 'with no alert the strip has no rows: its top line says healthy');
-  assert.match(script, /const \{ needs, strip: stripNow \} = splitNeeds\(\[\.\.\.stripAlerts\(alertsNow\), \.\.\.\[netAlertOf\(s\.net, now\)\]\.filter\(Boolean\)\]\);/, 'what asks the owner goes to the box');
+  assert.match(script, /const \{ needs, strip: stripNow \} = splitNeeds\(\[\.\.\.stripAlerts\(alertsNow\), \.\.\.\[netAlertOf\(s\.net, now\)\]\.filter\(\(alert\) => alert && alert\.down\)\]\);/, 'what asks the owner goes to the box; the slow connection is only the header icon (TASK-706)');
   // the cards that wait on the owner are the «Needs you» box at the top of the Work page (TASK-685); the suggestions open from the bulb
   assert.doesNotMatch(html, /id="inbox-sec"|id="inbox-btn"|id="inbox-badge"/, 'no waiting panel and no hand button');
   const work = html.slice(html.indexOf('<div class="view" data-view="now">'), html.indexOf('<div class="view" data-view="feed">'));
@@ -790,7 +794,7 @@ const at = (minute) => new Date(NOW + minute * MIN).toISOString();
 const phaseOf = (agent) => agent.phase;
 const orderOf = (rows, loose = [], others = []) => Array.from(orderOps(rows, loose, others, phaseOf), (entry) => `${entry.tier}:${entry.item.id || entry.item.name}`);
 
-test('live operations: running rows first by start time, then waiting and failed stages, then what ended with the latest end first', () => {
+test('live operations: running rows first, then waiting and failed stages, then what ended; the latest first in each group', () => {
   const rows = [
     { id: 'TASK-1', state: 'done', since: at(-30) },
     { id: 'TASK-2', state: 'wait', since: at(-9) },
@@ -809,20 +813,31 @@ test('live operations: running rows first by start time, then waiting and failed
   ];
   const others = [{ name: 'second-agent', startedAt: at(-15) }];
   assert.deepEqual(orderOf(rows, loose, others), [
-    'run:TASK-6', 'run:second-agent', 'run:side-run', 'run:TASK-3',
-    'held:TASK-4', 'held:TASK-2',
+    'run:TASK-3', 'run:side-run', 'run:second-agent', 'run:TASK-6',
+    'held:TASK-2', 'held:TASK-4',
     'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:TASK-7', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1',
   ]);
   const kinds = Array.from(orderOps(rows, loose, others, phaseOf), (entry) => entry.kind);
-  assert.deepEqual([kinds[0], kinds[1], kinds[2]], ['task', 'agent', 'side']);
+  assert.deepEqual([kinds[1], kinds[2], kinds[3]], ['side', 'agent', 'task']);
 });
 
-test('live operations: a row with no usable time keeps its place after the dated rows of its group, and the inputs are left as they were', () => {
+test('live operations: a row with no usable time comes after the dated rows of its group, and the inputs are left as they were', () => {
   const rows = [{ id: 'TASK-1', state: 'run' }, { id: 'TASK-2', state: 'run', since: 'not a date' }, { id: 'TASK-3', state: 'run', since: at(-1) }, { id: 'TASK-4', state: 'done' }, { id: 'TASK-5', state: 'done', since: at(-1) }];
   const before = JSON.stringify(rows);
-  assert.deepEqual(orderOf(rows), ['run:TASK-3', 'run:TASK-1', 'run:TASK-2', 'ended:TASK-5', 'ended:TASK-4']);
+  assert.deepEqual(orderOf(rows), ['run:TASK-3', 'run:TASK-2', 'run:TASK-1', 'ended:TASK-5', 'ended:TASK-4']);
   assert.equal(JSON.stringify(rows), before);
   assert.deepEqual(orderOf([]), []);
+});
+
+test('live operations: rows with equal times, or none, keep one order whatever order the server lists them in: the newest task first, rows with no task last', () => {
+  for (const time of [at(-5), undefined]) {
+    const rows = ['run', 'wait'].flatMap((state) => [9, 10, 2].map((n) => ({ id: `TASK-${state === 'run' ? n : n + 20}`, state, since: time })));
+    const others = [{ name: 'b-agent', startedAt: time }, { name: 'on-task', taskId: 'TASK-11', startedAt: time }, { name: 'a-agent', startedAt: time }];
+    const loose = [{ id: 'side-b', phase: 'run', startedAt: time }, { id: 'side-a', phase: 'run', startedAt: time }];
+    const wanted = ['run:on-task', 'run:TASK-10', 'run:TASK-9', 'run:TASK-2', 'run:a-agent', 'run:b-agent', 'run:side-a', 'run:side-b', 'held:TASK-30', 'held:TASK-29', 'held:TASK-22'];
+    assert.deepEqual(orderOf(rows, loose, others), wanted, String(time));
+    assert.deepEqual(orderOf([...rows].reverse(), [...loose].reverse(), [...others].reverse()), wanted, `reversed, ${time}`);
+  }
 });
 
 test('the page draws the table in that order and marks the first ended row only when rows sit above it', () => {
@@ -953,7 +968,7 @@ test('a running gate has one number, and it is never 100% before the gate ends',
   const running = script.slice(script.indexOf('const runningGate = '), script.indexOf('const GATE_HEAD'));
   assert.match(running, /const pct = gatePct\(g, Date\.now\(\)\);/);
   assert.doesNotMatch(running, /Math\.min\(100/, 'the old tests-only share could say 100% minutes before the end');
-  assert.match(running, /\$\{pct === null \? ico\('play'\) : num\(`\$\{pct\}%`\)\}/);
+  assert.match(running, /\$\{pct === null \? '' : `<span class="num gpct"[\s\S]*?>\$\{pct\}%<\/span>`\}<\/span><span class="ox-end run">\$\{ico\('play'\)\}<\/span>/, 'the number stands with the progress; the «Time» column has the play icon');
 });
 
 test('high load turns its cell amber or red and is a row of the alert strip: high is info, danger is critical', () => {
@@ -963,7 +978,7 @@ test('high load turns its cell amber or red and is a row of the alert strip: hig
   assert.deepEqual(Array.from(opsLogic.computeAlerts({ now: NOW, machine: { one: 40, level: 'danger' } }), (alert) => `${alert.level}:${alert.kind}`), ['bad:load']);
   const script = scriptOf(html);
   assert.deepEqual(Array.from(pane.splitNeeds([{ level: 'warn', kind: 'load', load: 14.1 }]).strip, (alert) => alert.level), ['info'], 'high load asks nothing: info (TASK-685)');
-  assert.match(script, /const \{ needs, strip: stripNow \} = splitNeeds\(\[\.\.\.stripAlerts\(alertsNow\), \.\.\.\[netAlertOf\(s\.net, now\)\]\.filter\(Boolean\)\]\);\n  noteAlertsSeen\(\[\.\.\.needs, \.\.\.stripNow\], now\);\n  for \(const level of STRIP_LEVELS\) keepingFocus\(\$\(`alerts-\$\{level\}`\), \(\) => setHtml\(`alerts-\$\{level\}`, stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);/, 'each row under its level of the one strip');
+  assert.match(script, /const \{ needs, strip: stripNow \} = splitNeeds\(\[\.\.\.stripAlerts\(alertsNow\), \.\.\.\[netAlertOf\(s\.net, now\)\]\.filter\(\(alert\) => alert && alert\.down\)\]\);\n  noteAlertsSeen\(\[\.\.\.needs, \.\.\.stripNow\], now\);\n  for \(const level of STRIP_LEVELS\) keepingFocus\(\$\(`alerts-\$\{level\}`\), \(\) => setHtml\(`alerts-\$\{level\}`, stripNow\.filter\(\(alert\) => alert\.level === level\)\.map\(alertLineHtml\)\.join\(''\)\)\);/, 'each row under its level of the one strip');
   assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', `\$\{OPS\.load\} \$\{oneMinute\.toFixed\(1\)\} · \$\{loadState\}`, /, 'the screen-reader name says the level');
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
@@ -985,7 +1000,7 @@ test('feed lines: the emoji a line starts with is dropped (the kind icon says it
   assert.equal(pane.plainFeedText('44px على 390'), '44px على 390', 'a digit is not an emoji');
   assert.equal(pane.plainFeedText(null), '');
   const script = scriptOf(html);
-  assert.match(script, /<span class="ox-t"\$\{lineDir\(f\.text\)\}>\$\{esc\(plainFeedText\(f\.text\)\)\}<\/span><span class="\$\{f\.ref === 'scheduler' \? 'ox-ref' : 'en ox-ref'\}">\$\{esc\(feedRefLabel\(f\.ref\)\)\}<\/span>/);
+  assert.match(script, /<span class="ox-t"\$\{lineDir\(f\.text\)\}>\$\{cutLine\(esc\(plainFeedText\(f\.text\)\)\)\}<\/span><span class="\$\{f\.ref === 'scheduler' \? 'ox-ref' : 'en ox-ref'\}">\$\{esc\(feedRefLabel\(f\.ref\)\)\}<\/span>/);
   assert.match(script, /<div class="feed-text">\$\{esc\(plainFeedText\(f\.text\)\)\}<\/div>/, 'the Feed tab: the page direction, not dir="auto"');
   assert.doesNotMatch(script, /clockTime|% 12 \|\| 12|time\.am|time\.pm/, 'no 12-hour clock is left on the page');
   assert.match(html, /\.ox-feed \.ox-tr \{ grid-template-columns: 40px 14px minmax\(0, 1fr\) auto; \}/);
@@ -1076,8 +1091,10 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), keyOff, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
-  assert.doesNotMatch(html, /mlegend|model-legend/, 'the model key is in the icon key row, not in the heading line');
-  assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
+  assert.doesNotMatch(html, /mlegend|model-legend/, 'no model key in the heading line');
+  assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*stroke-width='3\.6' stroke-linecap='round'[^}]*border-radius: 0; \}/, 'the model mark is the thick star');
+  assert.doesNotMatch(html, /mask: url\([^)]*M17\.5 19/, 'no cloud mask is left');
+  for (const m of ['fable', 'opus', 'sonnet', 'haiku']) assert.ok(html.includes(`.mdot.m-${m} { background: var(--m-${m}); }`), `${m} keeps its colour`);
   const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
   assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);
   // stats strip: label and value both start on the cell's start edge (right in RTL); the number is isolated LTR inside, never the box
@@ -1963,7 +1980,7 @@ test('the open drawer marks the recommended option as the card does; a drawer of
   assert.deepEqual(picks.map((b) => b.on), [true, false]);
   run('decision-8');
   assert.deepEqual(picks.map((b) => b.on), [false, false]);
-  assert.match(html.slice(html.indexOf('const renderDrawerActions')).slice(0, 1200), /answerLine\(drawerId\)\);\n  markDrawerPick\(\);/, 'marked again whenever the buttons are redrawn');
+  assert.match(html.slice(html.indexOf('const renderDrawerActions')).slice(0, 1200), /answerLine\(drawerId\)\)\);\n  markDrawerPick\(\);/, 'marked again whenever the buttons are redrawn');
 });
 
 test('a title in Agents keeps its words whole at 390 px, and the person tile shows on its amber row in the light theme', () => {
@@ -1982,28 +1999,58 @@ test('an agent on several tasks: the row names them, and in a narrow one-line ro
   assert.match(html, /\(min-width: 561px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
 });
 
-// TASK-659: an agent launched on the subscription past Console credit first shows a small mark with its reason, in both languages
-test('an agent started past the credit shows a small sparkle and person mark with its reason; others show none', () => {
-  const src = html.slice(html.indexOf('const subMark'), html.indexOf('// The work of a run on Console credit that has ended'));
+// TASK-659, decision-511: an agent launched on the subscription past Console credit first has no mark on its row; its reason is read
+// when the task is opened, in both languages
+test('an agent started past the credit has no mark on its row: its reason is read in the task\'s details', () => {
+  const words = html.slice(html.indexOf('const subWords'), html.indexOf('// The work of a run on Console credit that has ended'));
+  const lines = html.slice(html.indexOf('const drawerSubReasons'), html.indexOf('const renderDrawerActions'));
+  const reason = 'browser: mockup <pictures>';
   for (const language of ['en', 'ar']) {
-    const mark = vm.runInNewContext(`${src}; subMark`, { esc: String, ico: (name) => `<svg data-ico="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars) });
+    const lastState = {
+      pipeline: { rows: [{ id: 'TASK-9', state: 'run', agent: { id: 'a', creditReason: reason }, also: [{ id: 'b', creditReason: 'ssh: reads a host' }] }] },
+      workers: [{ name: 'a', taskId: 'TASK-9', active: true, creditReason: reason }, { name: 'c', taskId: 'TASK-10', active: true, credit: true, creditReason: 'x' }, { name: 'd', taskId: 'TASK-11', active: false, creditReason: 'x' }],
+    };
+    const context = { lastState, esc: (s) => String(s).replace(/</g, '&lt;'), isolated: (s) => s, tx: (key, vars) => i18n.translate(language, key, vars) };
+    const { subWords, drawerSubReasons } = vm.runInNewContext(`${words}\n${lines}; ({ subWords, drawerSubReasons })`, context);
+    assert.equal(subWords(undefined), '');
+    assert.equal(subWords({ id: 'a' }), '');
+    assert.equal(subWords({ credit: true, creditReason: 'x' }), '', 'a run on the credit is no bypass');
+    const said = (r) => i18n.translate(language, 'credit.subReason', { reason: r });
+    assert.ok(said(reason).includes(reason) && !said(reason).includes('{reason}'), language);
+    assert.equal(drawerSubReasons('TASK-9'), [reason, 'ssh: reads a host'].map((r) => `<div class="sub dn-past">${said(r).replace(/</g, '&lt;')}</div>`).join(''), 'each reason once, escaped');
+    for (const id of ['TASK-10', 'TASK-11', 'TASK-12']) assert.equal(drawerSubReasons(id), '', id);
+  }
+  assert.doesNotMatch(html, /subMark|cr-sub/, 'no sparkle and person badge is left');
+  assert.match(html, /setHtml\('drawer-now', drawerNow\(drawerId\) \+ drawerSubReasons\(drawerId\)\)/, 'filled with the state now');
+  assert.match(html.slice(html.indexOf('const agentRow ='), html.indexOf('const OPS_HEAD')), /!w\.taskId && subWords\(w\)/, 'a row that cannot be opened says it in its tooltip');
+  assert.match(html, /\.cr-mark \{[^}]*background: var\(--amber-bg\); color: var\(--amber\)/, 'the amber pill of the credit badge');
+  assert.doesNotMatch(html.match(/\.cr-mark \{[^}]*\}/)[0], /direction/, 'it follows the page\'s reading order');
+  for (const name of ['sparkle', 'user', 'key']) assert.match(html, new RegExp(`^  ${name}: '<`, 'm'), `${name} is an icon of the page`);
+});
+
+// decision-496 (TASK-713 f06): «I did it» on a step is a neutral button, not one that already looks done
+test('the step\'s «I did it» button has no green and no tick: it turns green only once pressed, through its request line', () => {
+  const script = scriptOf(html);
+  const calls = script.match(/actButton\(tx\('btn\.done'\)[^)]*\)/g);
+  assert.equal(calls.length, 4, 'the box line, the card, the step opened in place and the details');
+  for (const call of calls) assert.match(call, /^actButton\(tx\('btn\.done'\), 'user_done', (u\.)?id\)$/, `no class of its own: ${call}`);
+  assert.deepEqual(['ar', 'en'].map((language) => i18n.translate(language, 'btn.done')), ['نفّذتها', 'I did it']);
+  for (const language of ['ar', 'en']) assert.doesNotMatch(`${i18n.translate(language, 'btn.done')} ${i18n.translate(language, 'help.r3.see')} ${i18n.translate(language, 'help.r3.do')}`, /✓|تم التنفيذ|Done/, language);
+});
+
+// decision-498 (TASK-713 f18), decision-511: the credit badge is the key alone, with no «API» word
+test('a run on the credit shows the key alone, with no word; its words are in the tooltip and the name', () => {
+  const src = html.slice(html.indexOf('const creditMark'), html.indexOf('// An agent started on the subscription past Console credit first'));
+  for (const language of ['en', 'ar']) {
+    const mark = vm.runInNewContext(`${src}; creditMark`, { esc: String, ico: (name) => `<svg data-ico="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars) });
     assert.equal(mark(undefined), '');
-    assert.equal(mark({ id: 'a' }), '');
-    assert.equal(mark({ credit: true, creditReason: 'x' }), '', 'a run on the credit is no bypass');
-    const out = mark({ creditReason: 'needs a browser' });
-    const words = i18n.translate(language, 'credit.subMark', { reason: 'needs a browser' });
-    assert.ok(words.includes('needs a browser') && !words.includes('{reason}'), language);
-    assert.match(out, /^<span class="cr-mark cr-sub" role="img"/);
+    assert.equal(mark({ creditReason: 'x' }), '', 'a bypass is no run on the credit');
+    const out = mark({ credit: true });
+    const words = i18n.translate(language, 'credit.mark');
+    assert.match(out, /^<span class="cr-mark" role="img"/);
     assert.ok(out.includes(`title="${words}"`) && out.includes(`aria-label="${words}"`), language);
-    assert.match(out, /"><svg data-ico="sparkle"><\/svg><svg data-ico="user"><\/svg><\/span>$/, 'the two icons only: no key, no text');
+    assert.match(out, /"><svg data-ico="key"><\/svg><\/span>$/, 'the key alone: no star and no text');
   }
-  for (const at of ['const agentRow =', 'const opsRow =', 'const alsoRow =']) {
-    const from = html.indexOf(at);
-    assert.match(html.slice(from, html.indexOf('</div>', from)), /subMark\(/, `${at} shows it`);
-  }
-  assert.match(html, /\.cr-mark \{[^}]*background: var\(--amber-bg\); color: var\(--amber\)/, 'the pill of the API mark');
-  assert.deepEqual(html.match(/[^\n]*\.cr-sub\b[^\n]*\{[^}]*\}/g).map((rule) => rule.trim()), ['.cr-mark.cr-sub { direction: inherit; }'], 'no look of its own: only the reading order follows the page');
-  for (const name of ['sparkle', 'user']) assert.match(html, new RegExp(`^  ${name}: '<`, 'm'), `${name} is an icon of the page`);
 });
 
 // ---- A background job that ended by itself with its result unknown: neutral, with its own words; stopped and failed stay red ----
@@ -2023,7 +2070,7 @@ for (const language of ['en', 'ar']) {
       const workerRow = ${between('const workerRow = ', '// Live first, then')}; ({ looseRow, loosePhase, workerRow, sinceRow, deployRow, archiveRow })`, {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
       iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), WIDE_WALL: () => true, OPS: {}, 
-      num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
+      num: String, bdiDir: () => '', cutLine: String, textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
       stIcon: (kind, label) => `<icon ${kind} ${label}>`, taskSign: (kind, label) => `<icon ${kind} ${label}>`, bugBefore: () => '', idCell: () => '', barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
       workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', NO_MODEL: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
@@ -2084,4 +2131,17 @@ test('the open decision cards are listed newest first: by their date, then by th
   const script = scriptOf(html);
   assert.match(script, /const allOpenDecisions = newestDecisionsFirst\(s\.decisions\.filter\(\(d\) => d\.open !== false\)\);/);
   assert.match(script, /const items = orderNeeds\(\[\.\.\.needCards, \.\.\.needAlerts\]\);/, 'decision-445: in each group the oldest first');
+});
+
+test('keepingFocus: a focused element with a key and no task that the redraw takes away is no error', () => {
+  const start = html.indexOf('const keepingFocus = (box, draw) => {');
+  const keepingFocus = vm.runInNewContext(`${html.slice(start, html.indexOf('\n};', start) + 3)}; keepingFocus`, {
+    document: { activeElement: { dataset: { key: 'ny:decision-1:chev' } } },
+    CSS: { escape: (text) => text },
+  });
+  let drawn = false;
+  // the focused element is in the box before the redraw and gone after it, and nothing has its key
+  const box = { contains: () => !drawn, querySelector: () => null };
+  assert.doesNotThrow(() => keepingFocus(box, () => { drawn = true; }));
+  assert.equal(drawn, true);
 });

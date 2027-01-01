@@ -149,7 +149,8 @@ const buildSnapshot = (state, extra = {}) => {
     // the work is there and nobody has looked at it: the review is next, however the run ended
     const isCreditResult = creditResults.has(id) && where.step <= 1;
     const action = isCreditResult ? 'start-review' : actionOf(where, gates);
-    if (!action) continue;
+    // a result the owner never got: offered to nobody to start again (the page's chip, TASK-712)
+    if (!action || (action === 'start-build' && task.resultUndelivered)) continue;
     const deps = depsOf(task).filter((d) => byId.has(d));
     const openDeps = openDepsOf(task, byId, saidByTask.get(id));
     // Ready since: its last step ended, it was merged, or (not started yet) it was last written or its last dependency was finished.

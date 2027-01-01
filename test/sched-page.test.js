@@ -14,7 +14,7 @@ const escHtml = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '
 const usedIcons = new Set();
 const pageIn = (language) => vm.runInNewContext(
   `${between('/* sched-logic:begin */', '/* sched-logic:end */')}; ({ schedRowHtml, schedBodyHtml, schedMetaText, schedStartable })`,
-  { esc: escHtml, lineDir: () => '', textDir: () => 'auto', ico: (name) => { usedIcons.add(name); return `<svg data-icon="${name}"></svg>`; }, num: (value) => `<span class="num">${value}</span>`, tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars) },
+  { isolated: (text) => `\u2068${text}\u2069`, clockOf: (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, esc: escHtml, lineDir: () => '', textDir: () => 'auto', ico: (name) => { usedIcons.add(name); return `<svg data-icon="${name}"></svg>`; }, num: (value) => `<span class="num">${value}</span>`, tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars) },
 );
 const PAGES = { ar: pageIn('ar'), en: pageIn('en') };
 const count = (markup, piece) => markup.split(piece).length - 1;
@@ -53,7 +53,7 @@ test('the line is calm when nothing is fresh and free, hidden when there is no o
   assert.equal(textOf(PAGES.en.schedRowHtml(calm, NOW)), '|Ready now|Nothing is ready now · 1 waiting on other work · 1 not moving|Open|');
   assert.equal(PAGES.en.schedRowHtml(scheduleOf([]), NOW), '');
   assert.equal(PAGES.en.schedRowHtml({ status: 'off', ready: [], idle: [], waiting: [] }, NOW), '');
-  assert.match(html, /const markup = schedData \? schedRowHtml\(schedData, Date\.now\(\), state\) : '';\s+box\.hidden = !markup;/, 'no gap or border when it is empty');
+  assert.match(html, /const markup = schedData \? schedRowHtml\(shownSched\(schedData\), Date\.now\(\), state\) : '';\s+box\.hidden = !markup;/, 'no gap or border when it is empty');
 });
 
 test('the drawer in Arabic and in English: ready in order, the fold, what waits and for what, the room', () => {
@@ -122,6 +122,11 @@ test('a high load is a warning on the line and in the room; the list stays, and 
   assert.match(drawer, /&lt;b&gt;&quot;x&quot;&lt;\/b&gt;/);
   assert.equal(drawer.includes('<b>"x"'), false);
   assert.match(textOf(PAGES.en.schedBodyHtml({ ...high, room: { ...high.room, load: { one: 1, limit: 4, cores: 10, high: false } } }, NOW)), /\|1\|\/ 4\|$/, 'a set limit is not called cores');
+  // the load guard waits out its hold: the level is still danger, the reading is not high
+  const fallen = scheduleOf([item('TASK-1', 'start-build')], { load: { one: 8.5, cores: 10, level: 'danger' } });
+  assert.equal(fallen.room.load.high, true);
+  assert.equal(PAGES.en.schedRowHtml(fallen, NOW).includes('sg-warn'), false);
+  assert.equal(/sd-hot|sd-con hot/.test(PAGES.en.schedBodyHtml(fallen, NOW)), false);
 });
 
 test('a free place and a ready task that nobody started: the line says why in one short sentence', () => {
@@ -150,6 +155,34 @@ test('a free place and a ready task that nobody started: the line says why in on
   assert.doesNotMatch(why('en', {}, 'safe', scheduleOf([item('TASK-1', 'start-build', { readyAt: NOW })])), /ago|now ·/);
   assert.equal(PAGES.en.schedRowHtml(list, NOW).includes('sg-why'), false, 'no state yet: no reason');
   assert.match(PAGES.en.schedRowHtml(list, NOW, stateOf()), /aria-label="[^"]*Free places: 2 of 3/);
+});
+
+test('one sentence about the load: while the guard holds, the drawer, the tooltip and the label say the row\'s; only a plain high load says that work can start', () => {
+  const opens = new Date(2026, 10, 20, 14, 5).toISOString();
+  const at = (one, level, releasesAt = '') => ({
+    list: scheduleOf([item('TASK-1', 'start-build')], { load: { one, cores: 10, level } }),
+    state: { work: { paused: false, parallel: true, agents: 3, running: 1 }, tasks: [{ id: 'TASK-1', status: 'To Do', labels: [] }], taskWaits: {}, machine: { one, level, guard: { active: level === 'danger', releasesAt } } },
+  });
+  for (const [language, page] of Object.entries(PAGES)) {
+    const tr = (key, vars) => i18n.translate(language, key, vars);
+    const fallen = tr('sched.idle.loadFallen', { time: '\u206814:05\u2069' });
+    const cases = [['8.5 held', at(8.5, 'danger', opens), fallen, false], ['22.3 held', at(22.3, 'danger', opens), fallen, true], ['41.2', at(41.2, 'danger'), tr('sched.idle.load'), true], ['plain high', at(12.4, 'high'), tr('sched.ui.loadHigh', { one: 12.4, limit: 10 }), true]];
+    for (const [name, { list, state }, sentence, hasIcon] of cases) {
+      const say = `${language} ${name}`;
+      const row = page.schedRowHtml(list, NOW, state);
+      const drawer = page.schedBodyHtml(list, NOW, state);
+      const isPlain = name === 'plain high';
+      assert.deepEqual([...drawer.matchAll(/<p class="sd-hot">([^<]*)<\/p>/g)].map((m) => m[1]), [sentence], `${say}: one line in the drawer`);
+      assert.equal(drawer.includes(`</h4><p class="sd-hot">`), !isPlain, `${say}: a hold is said above what could start`);
+      assert.equal(row.match(/class="sg-warn" title="([^"]*)"/)?.[1], hasIcon ? sentence : undefined, `${say}: the icon's tooltip`);
+      assert.equal(count(row.match(/aria-label="([^"]*)"/)[1], sentence), 1, `${say}: once in the label`);
+      if (!isPlain) assert.equal(row.match(/class="sg-why" title="([^"]*)"/)[1], sentence, `${say}: the row`);
+      if (!isPlain) assert.equal((row + drawer).includes(tr('sched.ui.loadHigh', { one: state.machine.one, limit: 10 })), false, `${say}: not «work can still start»`);
+      // every agent place is taken: the row gives that reason, the label still says the hold
+      const full = page.schedRowHtml(list, NOW, { ...state, work: { ...state.work, running: 3 } });
+      assert.equal(count(full.match(/aria-label="([^"]*)"/)[1], sentence), 1, `${say}: no place free`);
+    }
+  }
 });
 
 test('ids in a hold are marked whole: TASK-3 beside TASK-31', () => {
@@ -193,7 +226,7 @@ test('view only: the line opens the drawer and nothing else; one GET, no POST, n
   assert.equal(count(PAGES.en.schedBodyHtml(busy, NOW), '<button'), 0);
   assert.match(code, /if \(e\.target\.closest\('#sched-open'\)\) openSched\(\);/);
   // an info row of the alert strip under the header (TASK-665): after the coordinator role, before the last full gate
-  assert.match(html, /id="as-rows-info"><div id="alerts-info"><\/div><div id="roleline" hidden><\/div><div id="sched" hidden><\/div><div id="phase0line" hidden><\/div><\/div>/);
+  assert.match(html, /<div class="as-rows"><div class="as-full" id="coordfull" hidden><\/div><div id="alerts-bad"><\/div><div id="alerts-info"><\/div><div id="roleline" hidden><\/div><div id="sched" hidden><\/div><div id="phase0line" hidden><\/div><\/div>/);
   const drawer = between('<aside class="drawer sched-drawer" id="sched-drawer" role="dialog"', '</aside>');
   assert.equal(/role="tab/.test(drawer), false);
   assert.match(drawer, /class="sd-foot">.*data-i18n="sched\.ui\.foot"/);

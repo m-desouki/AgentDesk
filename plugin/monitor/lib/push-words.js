@@ -18,7 +18,9 @@
 //
 // In what is left, an Arabic action word counts only as an order («انشر», «وارفع», «ادمجه», «ارفعلي») or as a request to "you" («تنشر»)
 // at the start of its clause or in a polite one; never as another person, a future, a noun, a past or a statement («ينشر», «هنشر»,
-// «النشرة», «انت تنشر كتير»). A noun counts after «اعمل» («اعمل ريليز», «اعمل بوش»). An English action word counts at the start of its
+// «النشرة», «انت تنشر كتير»). A noun counts after «اعمل» at the start of an order («اعمل ريليز», «اعمل بوش», «اعمل الـ push»), when nothing
+// after it makes it something else («اعمل الـ release notes», «اعمل push guard», «المطلوب اعمل الـ push» none). Two or more words in quotes
+// are a phrase mentioned, not ordered («اكتب «اعمل الـ push»»). An English action word counts at the start of its
 // clause or after ok, yes, sure, please, now, then, and, lgtm, go ahead, can/could/would you, let's — and not before a noun or a report
 // ("push notifications", "merge order", "release notes", "push ok"). «انشر», «ارفع», push, publish, upload, ship and release need no
 // object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», «لقطة»,
@@ -27,10 +29,10 @@
 // pull request, «طلب الدمج» or «طلب 20», #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم», "merge the two files",
 // "merge them", and two pronouns ("merge this into that", "merge it with that") are no git merge, and neither are two names joined by «و», «مع», and, into, with («ادمج 270 و 271», "merge
 // TASK-1 into TASK-2"). A pull request («طلب الدمج», PR, «بي ار») is asked for only after
-// «افتح», «اعمل», «ابعت», open, create, make, raise.
+// «افتح», «اعمل», «ابعت», open, create, make, raise at the start of an order («الزرار اسمه افتح الـ PR» none).
 //
 // What each word approves: «انشر», «ارفع», publish, push, upload, ship: a push and a pull request; beside a version (1.8.0, v1.9.0),
-// «نسخة» or release a release too; beside npm an npm publish too. «ادمج», merge: a merge. «اصدر», «ريليز», release: a release.
+// «نسخة» or release a release too (in the order's own words, or in the step before it when the order says "it"); beside npm an npm publish too. «ادمج», merge: a merge. «اصدر», «ريليز», release: a release.
 // «أطلق», «إطلاق»: a release, only beside a version («أطلق v1.8.1»; «أطلق النار» none); «أطلق» at the start of its clause or after «و», «ثم»,
 // «إطلاق» at the start of the message, after «اعمل», in a polite clause or after a clause that asked for something. Two actions joined by
 // «و», «ثم», and, then or a comma each count; the words after the later action word are its objects, checked by it, not by the merge
@@ -79,7 +81,15 @@ const ENGLISH_LEAD = new Set(['ok', 'okay', 'yes', 'yeah', 'yep', 'sure', 'pleas
 const ENGLISH_BEFORE = new Set(['go', 'can', 'could', 'would', 'will']);
 const ENGLISH_NOUN_AFTER = new Set(['ok', 'okay', 'notes', 'note', 'order', 'date', 'notification', 'notifications', 'button', 'status', 'time', 'log',
   'logs', 'step', 'job', 'queue', 'list', 'access', 'rights', 'permission', 'is', 'was', 'has', 'had', 'went', 'works', 'worked', 'looks']);
-const OPEN = new Set(['افتح', 'اعمل', 'اعملي', 'ابعت', 'ابعتلي', 'open', 'create', 'make', 'raise', 'cut', 'send']);
+// The words an English noun after «اعمل» may be followed by and stay an order: «اعمل الـ release to npm», «اعمل الـ push now»; not a pronoun
+// («اعمل الـ release it» is no sentence an owner writes).
+const NOUN_FOLLOWERS = new Set(['to', 'now', 'please', 'pls', 'and']);
+// «ابعتلي PR» asks for a link, not a new pull request: «ابعتلي» is no opening word.
+const OPEN = new Set(['افتح', 'اعمل', 'اعملي', 'ابعت', 'open', 'create', 'make', 'raise', 'cut', 'send']);
+// «ابعت الـ PR», "send the PR": sending a pull request that has the article is sending one that is there (its link), not opening one.
+const SEND = new Set(['ابعت', 'send']);
+// The words after a pull request that keep it a new one: «افتح طلب دمج مسودة», "open a draft PR for task-7", "open a PR to main".
+const PR_AFTER = new Set(['draft', 'for']);
 const ARTICLES = new Set(['a', 'an', 'the', 'new', 'draft']);
 
 const ENGLISH_PAST = /^(?:pushed|merged|published|released|uploaded|shipped)$/;
@@ -133,7 +143,9 @@ const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
 
 // A word only git has: a branch, tag or version (ci/nightly-41, task-7, 1.8.0, v1.9.0, #12); not 1M or 403.
-const isGitName = (word) => (/^[A-Za-z0-9][\w./-]*\w$/.test(word) && /[/.-]/.test(word)) || /^v\d+(?:\.\d+)*$/i.test(word) || /^#\d+$/.test(word);
+// A file name (package.json, notes.md) is no git name.
+const FILE_NAME = /\.(?:json|js|cjs|mjs|ts|tsx|jsx|md|txt|png|jpe?g|gif|pdf|ya?ml|html?|css|zip|csv|log|sh|py|lock|toml|xml|env)$/i;
+const isGitName = (word) => (/^[A-Za-z0-9][\w./-]*\w$/.test(word) && /[/.-]/.test(word) && !FILE_NAME.test(word)) || /^v\d+(?:\.\d+)*$/i.test(word) || /^#\d+$/.test(word);
 const isVersion = (word) => /^v?\d+(?:\.\d+)+$/i.test(word);
 
 const LIST_ITEM = /^\s*(?:\d+[.)-]|[-*•])\s+/;
@@ -169,7 +181,12 @@ const voidOf = (words, plain, asks) => {
   return '';
 };
 
-const namesRelease = (raw, plain) => raw.some(isVersion) || plain.some((word) => RELEASE_WORDS.has(word));
+// A release word heading a compound names no release: "release notes", «الـ release date», «اعمل release checklist» (TASK-701).
+const headsCompound = (plain, at) => ENGLISH_NOUN_AFTER.has(plain[at + 1])
+  || (/^[a-z]+$/.test(plain[at]) && /^[a-z]+$/.test(plain[at + 1] || '') && !NOUN_FOLLOWERS.has(plain[at + 1]));
+// skip: where a release word stands that is no order («اعمل الـ release للعميل», refused below)
+const namesRelease = (raw, plain, skip = new Set()) => raw.some(isVersion)
+  || plain.some((word, at) => RELEASE_WORDS.has(word) && !skip.has(at) && !headsCompound(plain, at));
 const isMergeWord = (word) => word === 'merge' || verbOf(word)?.stem === 'دمج';
 const isActionWord = (word) => Boolean(word) && (ENGLISH.has(word) || Boolean(verbOf(word)));
 // «ادمج 18 وبعدين ارفع 1.8.0», «ثم ارفع», "merge 18 then release 1.8.0": an order of steps, not a deferral; read as "and". Only between
@@ -186,28 +203,50 @@ const STEP_JOINERS = new Set(['and', 'then', 'ثم', 'و', 'وبعدين']);
 const IMPERATIVES = new Set(['run', 'rerun', 'fix', 'test', 'retest', 'check', 'recheck', 'rebase', 'review', 'build', 'rebuild', 'update', 'commit', 'squash',
   'go', 'verify', 'lint', 'format', 'finish', 'add', 'pull', 'fetch', 'sync', 'bump', 'tag',
   'اعد', 'راجع', 'صلح', 'شغل', 'افحص', 'اختبر', 'حدث', 'جهز', 'كمل', 'نضف', 'تمام']);
-const stepIsOrder = (words, plain, end) => {
+const stepIsOrder = (words, plain, end, isNoun = () => false) => {
   let lead = 0;
   while (lead < end && FILLER.has(plain[lead])) lead += 1;
   if (lead >= end) return true; // "ok and push it", «تمام وادمجه»
-  return IMPERATIVES.has(plain[lead]) || isActionWord(plain[lead]);
+  return IMPERATIVES.has(plain[lead]) || (isActionWord(plain[lead]) && !isNoun(lead)); // not «الـ release notes وادمجه»
 };
-const orderStart = (words, plain) => {
-  const first = plain.findIndex((word) => isActionWord(word) || MAKE.has(word));
+// isNoun(at): an action word that is a noun there («راجع الـrelease notes وارفع v1.8.4»: «الـ release» is no order, the «ارفع» is)
+const orderStart = (words, plain, isNoun = () => false) => {
+  const first = plain.findIndex((word, at) => (isActionWord(word) && !isNoun(at)) || MAKE.has(word));
   if (first <= 0 || verbOf(plain[first])?.noun) return 0;
   let cut = 0;
   if (words[first] !== plain[first] && /^و/.test(words[first])) cut = first;
   else for (let at = first - 1; at > 0; at -= 1) if (STEP_JOINERS.has(plain[at]) || STEP_JOINERS.has(words[at])) { cut = at + 1; break; }
   if (!cut) return 0;
   const joinerAt = cut === first && words[first] !== plain[first] ? first : cut - 1;
-  return stepIsOrder(words, plain, joinerAt) ? cut : 0;
+  return stepIsOrder(words, plain, joinerAt, isNoun) ? cut : 0;
+};
+
+// «الـ PR», «والـrelease»: the Arabic article before an English word the guard knows, alone or joined to it, is dropped (a «و» stays
+// on the word), so it takes nothing from the order (TASK-701); «فالـ» is left as it is written. articled: where such words stand.
+const isKnownEnglish = (word) => /^[a-z]+$/.test(word) && (ENGLISH.has(word) || OBJECTS.has(word) || ['pr', 'prs', 'pull'].includes(word));
+const withoutArticles = (tokens) => {
+  const written = [];
+  const articled = new Set();
+  let held = null; // the conjunction of an article that stands alone: «وال PR»
+  tokens.forEach((token, at) => {
+    const word = normalized(token);
+    const alone = /^(و?)ال-?$/.exec(word);
+    if (alone && isKnownEnglish(normalized(tokens[at + 1]))) { held = alone[1]; return; }
+    const joined = /^(و?)ال-?([a-z]+)$/.exec(word);
+    const isJoined = Boolean(joined) && isKnownEnglish(joined[2]);
+    if (isJoined || held !== null) articled.add(written.length);
+    written.push(isJoined ? joined[1] + joined[2] : (held || '') + token);
+    held = null;
+  });
+  return { written, articled };
 };
 
 // The kinds one clause asks for (a Set), 'retract', 'void', or null.
 const clauseKinds = (clause, { opening = true } = {}) => {
-  const written = clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean);
+  const { written, articled } = withoutArticles(clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean));
   const writtenWords = written.map(normalized);
-  const writtenPlain = writtenWords.map((word) => word.replace(CONJUNCTION, ''));
+  // «وpr», left of «والـPR», is too short for CONJUNCTION
+  const writtenPlain = writtenWords.map((word, at) => word.replace(articled.has(at) ? /^و/ : CONJUNCTION, ''));
   const releasing = namesRelease(written, writtenPlain);
   const then = writtenPlain.map((word, at) => releasing && isThen(writtenWords, writtenPlain, at));
   const [allRaw, allWords, allPlain] = [written, writtenWords, writtenPlain].map((list) => list.map((word, at) => (then[at] ? 'and' : word)));
@@ -216,7 +255,9 @@ const clauseKinds = (clause, { opening = true } = {}) => {
   if (why) return why;
   // "run the tests and push it", «أعد فحص Linux لطلب 21 ثم ادمجه»: an order after and / then / ثم / و starts a clause of its own, and the
   // words before it are another step, not its objects (TASK-642)
-  const start = orderStart(allWords, allPlain);
+  // «الـ release»: an English action word with the Arabic article is a noun, an order only right after «اعمل»
+  const isArticledNoun = (at) => articled.has(at) && !MAKE.has(allPlain[at - 1]);
+  const start = orderStart(allWords, allPlain, isArticledNoun);
   const [raw, words, plain] = [allRaw, allWords, allPlain].map((list) => list.slice(start));
   const polite = plain.some((word) => POLITE.has(word));
   const firstWord = plain.findIndex((word) => !FILLER.has(word));
@@ -230,6 +271,48 @@ const clauseKinds = (clause, { opening = true } = {}) => {
   const english = []; // [at, kinds] of English action words: decided once the words after them are known
   const actions = []; // where each action word stands, to tell which words belong to which
   const merges = []; // [at, pronouns, plural] of each merge word: its verb ending counts as a pronoun
+  // whether an order starts at a word: only filler, polite and lead words before it ("please", «تمام», «يا باشا»), or a «و», and, then
+  // or ثم before it after an order («انشر الفرع وافتح الـ PR», «راجع الكود واعمل الـ release»); never inside a sentence about something
+  // else («الزرار اسمه افتح الـ PR», «المطلوب اعمل الـ push»)
+  const startsClause = (at) => {
+    if (plain.slice(0, at).every((other, i) => used.has(i) || FILLER.has(other) || POLITE.has(other) || ENGLISH_LEAD.has(other) || ENGLISH_BEFORE.has(other))) return true;
+    const joiner = words[at] !== plain[at] && /^[وف]/.test(words[at]) ? at : (STEP_JOINERS.has(plain[at - 1]) || STEP_JOINERS.has(words[at - 1]) ? at - 1 : -1);
+    return joiner > 0 && (actions.length > 0 || stepIsOrder(words, plain, joiner, (lead) => isArticledNoun(lead + start)));
+  };
+  // Whether the noun after an «اعمل» at `at - 1` is asked for («اعمل الـ push», «اعمل ريليز 1.9.0»), or a word after it makes it something
+  // else: «اعمل الـ release notes», «اعمل الـ push guard», «اعمل الـ release للعميل». After it, up to the next order, only filler, what
+  // git has (a version, a branch name, «الفرع») or another noun after «و», whose words are checked the same way («اعمل الـ push والـ release
+  // notes» asks for nothing); an English noun followed by another English word is a compound («release branch», «push test») unless that
+  // word is a pronoun or a preposition
+  const nounStands = (at) => {
+    let last = at;
+    for (let next = at + 1; next < plain.length; next += 1) {
+      const word = plain[next];
+      if (word === 'يا') { next += 1; continue; } // «اعمل الـ push يا باشا»
+      if (word === 'و') continue;
+      const joined = (words[next] !== word && /^[وف]/.test(words[next])) || plain[next - 1] === 'و';
+      if (joined && NOUNS.has(word)) { last = next; continue; } // «اعمل الـ push والـ release notes»: the second noun's words are checked too
+      if (joined || isActionWord(word) || MAKE.has(word) || OPEN.has(word)) break; // the next step: its own words, read by it
+      if (next === last + 1 && (ENGLISH_NOUN_AFTER.has(word) || (/^[a-z]+$/.test(plain[last]) && /^[a-z]+$/.test(word) && !NOUN_FOLLOWERS.has(word)))) return false;
+      if (!(FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[next]) || isVersion(word))) return false;
+    }
+    return true;
+  };
+  // Whether a pull request whose last word is at `end` is a new one: after it, up to the next order, only filler, what git has (a branch
+  // name, «مسودة», draft, to main) and nothing else. «افتح الـ PR في المتصفح», «افتح الـ PR رقم 20», «افتح الـ PR وشوف التعليقات», "open
+  // the PR to view it" open one that is there.
+  const prStands = (end) => {
+    for (let next = end + 1; next < plain.length; next += 1) {
+      const word = plain[next];
+      if (word === 'يا') { next += 1; continue; }
+      if (isActionWord(word) || MAKE.has(word) || OPEN.has(word)) break; // the next order: its own words, read by it
+      const joined = (words[next] !== word && /^[وف]/.test(words[next])) || plain[next - 1] === 'و';
+      if (joined || !(FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || PR_AFTER.has(word) || isGitName(raw[next]) || isVersion(word))) return false;
+    }
+    return true;
+  };
+  const refusedNouns = new Set(); // where a noun after «اعمل» stands that asks for nothing, in the whole clause
+  let opensPr = false; // a pull request is asked for: a push and a pull request, but never a release by itself («افتح الـ PR ل v1.8.4»)
   plain.forEach((word, at) => {
     if (used.has(at)) return;
     const before = plain[at - 1];
@@ -248,7 +331,11 @@ const clauseKinds = (clause, { opening = true } = {}) => {
       else verb.kinds.forEach((kind) => kinds.add(kind));
       return;
     }
+    // «والـ push»: an English word the article and a «و» are joined to is a noun joined on («اعمل والـ push», «افتح والـ PR»), never an order
+    const joinedOn = articled.has(at + start) && words[at] !== word;
     if (MAKE.has(before) && NOUNS.has(word)) {
+      // «المطلوب اعمل الـ push», «اعمل الـ push guard»: no order, and no English action word either
+      if (joinedOn || !startsClause(at - 1) || !nounStands(at)) { refusedNouns.add(at + start); return; }
       used.add(at); used.add(at - 1); actions.push(at);
       if (NOUNS.get(word).includes('merge')) merges.push([at, 0, false]);
       NOUNS.get(word).forEach((kind) => kinds.add(kind));
@@ -265,11 +352,13 @@ const clauseKinds = (clause, { opening = true } = {}) => {
       if (pair) used.add(at + 1);
       let lead = at - 1;
       while (lead >= 0 && ARTICLES.has(plain[lead])) lead -= 1;
-      if (OPEN.has(plain[lead])) { used.add(lead); PUSH.forEach((kind) => kinds.add(kind)); }
+      const sendsOne = SEND.has(plain[lead]) && (articled.has(at + start) || plain.slice(lead + 1, at).includes('the'));
+      if (OPEN.has(plain[lead]) && !sendsOne && !joinedOn && startsClause(lead) && prStands(pair ? at + 1 : at)) { used.add(lead); opensPr = true; } // not «الزرار اسمه افتح الـ PR»
       return;
     }
     const onlyLeadsBefore = actions.length > 0 || plain.slice(0, at).every((other, i) => used.has(i) || FILLER.has(other) || POLITE.has(other) || ENGLISH_LEAD.has(other) || MAKE.has(other) || ENGLISH_BEFORE.has(other));
-    if (ENGLISH.has(word) && (at === firstWord || ENGLISH_LEAD.has(before) || MAKE.has(before)) && onlyLeadsBefore && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
+    // «الـ push» is a noun: an order only after «اعمل»
+    if (ENGLISH.has(word) && !joinedOn && (!articled.has(at + start) || MAKE.has(before)) && (at === firstWord|| ENGLISH_LEAD.has(before) || MAKE.has(before)) && onlyLeadsBefore && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
       used.add(at);
       actions.push(at);
       english.push([at, ENGLISH.get(word)]);
@@ -284,7 +373,9 @@ const clauseKinds = (clause, { opening = true } = {}) => {
   const pushHasObject = needsObjectAt >= 0 && plain.some((word, at) => at > needsObjectAt && !used.has(at) && !FILLER.has(word) && !POLITE.has(word));
   const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word)
     || ((releasing || pushHasObject) && /^#?\d+$/.test(word) && afterMerge(at));
-  if (needsObject && plain.every(fits) && !plain.some(isForReview)) { needsObject.kinds.forEach((kind) => kinds.add(kind)); passed.add(needsObjectAt); }
+  // «ارفع الـ version», «ارفع النسخة ل 1.8.5», "raise the version to 1.8.5": raising a version number, no push and no release
+  const bumps = needsObject?.stem === 'رفع' && (plain.includes('version') || plain.some((word, at) => isVersion(word) && ['ل', 'لل', 'الي', 'to'].includes(plain[at - 1])));
+  if (needsObject && !bumps && plain.every(fits) && !plain.some(isForReview)) { needsObject.kinds.forEach((kind) => kinds.add(kind)); passed.add(needsObjectAt); }
   if (needsVersion && raw.some(isVersion) && plain.every(fits)) { needsVersion.kinds.forEach((kind) => kinds.add(kind)); passed.add(needsVersionAt); }
   for (const [from, found] of english) {
     // a merge has its own check below; the others: the words after them must be what git has ("push it", "publish to npm", "release 1.9.0")
@@ -320,20 +411,42 @@ const clauseKinds = (clause, { opening = true } = {}) => {
     });
     if (!plain.every(gitObject) || manyPronouns || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
   }
+  // a release or an npm publish only beside a word that pushes («انشر», «ارفع», push …), not beside an opened pull request alone
+  const pushes = kinds.has('push');
+  if (opensPr) PUSH.forEach((kind) => kinds.add(kind));
   if (!kinds.size) return null;
-  if (kinds.has('push')) {
+  if (pushes) {
     // «ارفع 1.8.0», «انشر النسخة», "push the release": a release too; «انشر على npm»: an npm publish too
-    if (releasing) kinds.add('release');
+    // release words of the step before the order count only where the order points back at them with one pronoun: «جهز 1.8.5 وانشرها»,
+    // "tag v1.8.5 and push it"; not «راجع الـ release القديم وارفع الفرع», "review 1.8.5 and push this branch"
+    const pointsBack = (needsObject && SINGULAR_ENDING.test(needsObject.ending)) || english.some(([at, found]) => found === PUSH && plain[at + 1] === 'it');
+    const named = pointsBack ? namesRelease(written, writtenPlain, refusedNouns) : namesRelease(raw, plain, new Set([...refusedNouns].map((at) => at - start)));
+    if (releasing && named) kinds.add('release');
     if (plain.includes('npm')) kinds.add('publish');
   }
   return kinds;
 };
 
+// Words in quotes, two or more of them, are a phrase mentioned, not ordered: «اكتب «اعمل الـ push»», «الجملة «افتح الـ PR» لازم تشتغل».
+// They stand as one word that is nothing git has, so no order around them takes them as its object («ارفع «الملف ده»» approves nothing).
+// One quoted word is still read: a branch or version name («ارفع «release/3.2.0-beta»»).
+// Quotes pair from the start of each line, so a closing quote never opens a span: in «اصدر "v1.8.4"، لا استنى، شوف "main"» the words
+// between the two quoted names are read. Take-backs are read in the text as written, before any quote is put aside (approvalIn).
+const QUOTES = /«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g;
+const MENTION = ' اقتباس ';
+const withoutPhrases = (text) => text.replace(QUOTES, (span) => (/\s/.test(span.slice(1, -1).trim()) ? MENTION : span));
+
 // { kinds } a text approves, sorted. A clause that takes back voids the whole message.
 const approvalIn = (text) => {
+  const written = String(text || '');
+  // a negation or a deferral takes the message back even inside quotes: «انشر الفرع، «لا مش دلوقتي»», "push it. \"no wait\""
+  if (clausesOf(written).some((clause) => clauseKinds(clause) === 'retract')) return { kinds: [] };
   const kinds = new Set();
-  for (const [index, clause] of clausesOf(text).entries()) {
+  for (const [index, clause] of clausesOf(withoutPhrases(written)).entries()) {
     // the noun «إطلاق» opens an order only in the first clause or after a clause that asked for something
+    // a clause that holds a quoted phrase approves nothing: the phrase may hide a question, a report or a choice that voids it
+    // («اصدرها «تمام كده؟»», «اصدرها "الاجنت قال كده"»)
+    if (clause.text.includes(MENTION.trim())) continue;
     const found = clauseKinds(clause, { opening: index === 0 || kinds.size > 0 });
     if (found === 'retract') return { kinds: [] };
     if (found instanceof Set) found.forEach((kind) => kinds.add(kind));
@@ -341,7 +454,12 @@ const approvalIn = (text) => {
   return { kinds: [...kinds].sort() };
 };
 
+// Whether a text names a publishing action at all, in any form (card.js tells the session how the guard reads such a phrase, TASK-701).
+// Marks are taken off first: «انشُرْ».
+const PUBLISHING = /نشر|رفع|دمج|طلق|[إا]طلاق|[أإا]صدر|[إا]صدار|ريليز|بوش|ميرج|بي\s+[أا]ر|\b(?:push|merge|publish|upload|ship|release|prs?|pull\s+request)\b/i;
+const namesPublishing = (text) => PUBLISHING.test(String(text || '').replace(/[\u064B-\u065F\u0670\u0640]/g, ''));
+
 // How the guard's message to the session shows a go-ahead it can ask the owner for.
 const ASK_EXAMPLE = '«انشر <branch>» or "push <branch>"';
 
-module.exports = { approvalIn, ASK_EXAMPLE };
+module.exports = { approvalIn, namesPublishing, ASK_EXAMPLE };

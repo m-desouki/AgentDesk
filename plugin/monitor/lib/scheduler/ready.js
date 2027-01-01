@@ -1,7 +1,7 @@
 // The list "Ready now": what can start, what waits and for what, and how much room is left. Pure, no I/O.
 // It starts nothing and picks nothing: the coordinator decides. The load and the heavy agents are shown, and never shorten the list.
 const { HEAVY_MODELS, PRIORITIES } = require('./rules');
-const { limitsOf, levelOf, LEVELS } = require('../load-level');
+const { limitsOf, levelOf, LEVELS, LEAVE_FACTOR } = require('../load-level');
 
 const IDLE_MS = 6 * 60 * 60 * 1000; // ready this long and nobody moved it: listed under a fold
 const FALLBACK_LOAD_LIMIT = 8; // only when the machine does not say how many cores it has
@@ -86,6 +86,13 @@ const stepText = (line) => [
 const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
 const capped = (lines, toText) => [...lines.slice(0, MAX_LINES).map(toText), ...(lines.length > MAX_LINES ? [`+${lines.length - MAX_LINES} more`] : [])];
 
+// The words beside the load. The level stays `danger` while the load guard waits out its hold, so a load that has fallen has its own.
+const loadNote = (load) => {
+  if (load.level === 'danger' && load.one < LEAVE_FACTOR * load.danger) return ' (fallen from the danger level: new agents, gates and full test suites wait until it has stayed low for 2 minutes)';
+  if (load.level === 'danger') return ` (danger, above ${load.danger}: the monitor intervenes on this project's tests and no new agent starts; gates and full test suites wait)`;
+  return load.high ? ' (high: gates and full test suites wait, tasks still start)' : '';
+};
+
 const compactList = (list) => {
   if (list.status === 'off') return { off: 'scheduler.mode is "off"' };
   const { heavy, load, main } = list.room;
@@ -93,7 +100,7 @@ const compactList = (list) => {
     ready: capped(list.ready, (line) => `${line.item}: ${stepText(line)}, ${line.priority} priority${line.dependents ? `, ${line.dependents} waiting on it` : ''}`),
     waiting: capped(list.waiting, (line) => `${line.item}: ${stepText(line)} waits on ${holdText(line.hold)}`),
     ...(list.idle.length ? { idleOver6h: capped(list.idle, (line) => `${line.item}: ${stepText(line)}`) } : {}),
-    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: load.one === null ? 'not known on this system' : `${load.one} of ${load.limit}${load.level === 'danger' ? ` (danger, above ${load.danger}: the monitor intervenes on this project's tests and no new agent starts; gates and full test suites wait)` : load.high ? ' (high: gates and full test suites wait, tasks still start)' : ''}`, mainGate: main.waiting ? 'waiting for its turn' : main.running ? 'running' : 'free' },
+    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: load.one === null ? 'not known on this system' : `${load.one} of ${load.limit}${loadNote(load)}`, mainGate: main.waiting ? 'waiting for its turn' : main.running ? 'running' : 'free' },
   };
 };
 
