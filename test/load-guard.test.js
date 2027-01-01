@@ -80,7 +80,7 @@ test('steps: nothing before 20 s above 3n; then background priority, pause at +2
   drive(guard, [[320, 40]]);
   // TASK-8 weighed more when it was paused: it is resumed so it can end cleanly, then its verify.js gets SIGTERM
   assert.deepEqual(m.calls.filter((c) => /^SIG(TERM|CONT)/.test(c)), ['SIGCONT 201', 'SIGCONT 202', 'SIGTERM 200']);
-  assert.ok(m.calls.some((c) => c === 'feed lguard.feed.step3 {"id":"TASK-8"}'));
+  assert.ok(m.calls.some((c) => c === 'feed lguard.feed.step3 {"load":"40.0","id":"TASK-8"}'));
 
   m.calls.length = 0;
   drive(guard, steady(325, 440, 20));
@@ -262,6 +262,109 @@ test('a heavy process group of a throwaway project is paused in danger and resum
   }
 });
 
+test('releasesAt: empty while the load is high, set when it has fallen, empty again when it rises and after the release', () => {
+  const dir = tempDir();
+  const m = fakeMachine([]);
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  const at = (second) => new Date(second * 1000).toISOString();
+
+  assert.equal(drive(guard, steady(0, 20, 40)).guard.releasesAt, '', 'high reading');
+  assert.equal(drive(guard, [[25, 8.5]]).guard.releasesAt, at(145), 'fallen reading: 2 minutes from the first low one');
+  assert.equal(readGuard(dir, 26000).releasesAt, at(145));
+  drive(guard, steady(30, 140, 8.5));
+  assert.equal(drive(guard, [[142, 40]]).guard.releasesAt, '', 'risen again');
+  assert.equal(readGuard(dir, 143000).releasesAt, '');
+  const view = drive(guard, steady(145, 265, 8.5));
+  assert.equal(view.guard.active, false, 'released');
+  assert.equal(view.guard.releasesAt, '');
+  assert.equal(readGuard(dir, 266000).releasesAt, '');
+});
+
+// The load has fallen (under 0.8 x the danger line, 24 here) while the guard waits out its 2 minutes: nothing is paused and nothing is
+// stopped then; what was paused before stays paused until the guard lets go. Danger starts at 20 s, so the steps are due at 140 and 320 s.
+const guardedGate = (options = {}) => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  const file = record(dir, 'gate', 'TASK-7', 100, 101);
+  const signals = () => m.calls.filter((c) => c.startsWith('SIG'));
+  return { dir, m, file, signals, guard: createGuard({ stateDir: dir, deps: m.deps(dir), ...options }) };
+};
+
+test('the load falls before 2 minutes: nothing is paused, also on the tick the guard lets go; a new danger starts over', () => {
+  const { dir, m, signals, guard } = guardedGate();
+  drive(guard, steady(0, 95, 40));
+  let view = drive(guard, steady(100, 215, 8.5));
+  assert.deepEqual([view.guard.active, view.guard.step], [true, 1], 'the guard still holds, at step 1');
+  assert.equal(readGuard(dir, 216000).active, true, 'new agents, gates and test runs still wait');
+  view = drive(guard, [[220, 8.5]]);
+  assert.equal(view.guard.active, false, 'released 2 minutes after the fall');
+  assert.deepEqual(signals(), []);
+  assert.ok(m.calls.includes('fg 101,102'), 'the priority comes back');
+
+  view = drive(guard, steady(225, 360, 40)); // above the line from 225 s: danger from 245 s, so step 2 is due at 365 s
+  assert.equal(view.guard.step, 1);
+  assert.deepEqual(signals(), []);
+  assert.equal(drive(guard, [[365, 40]]).guard.step, 2);
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102']);
+});
+
+test('a step due on the very tick the guard lets go does not run', () => {
+  const { m, signals, guard } = guardedGate({ pauseAfterMs: 125000, stopAfterMs: 125000 }); // the load falls at 25 s: both are due at 145 s
+  assert.equal(drive(guard, [...steady(0, 20, 40), ...steady(25, 145, 8.5)]).guard.active, false);
+  assert.deepEqual(signals(), []);
+  assert.equal(m.calls.some((c) => /^feed lguard\.feed\.step[23]/.test(c)), false);
+});
+
+test('the load falls between 2 and 5 minutes: nothing is stopped, and the paused run stays paused until the guard lets go', () => {
+  const { m, file, signals, guard } = guardedGate();
+  drive(guard, steady(0, 205, 40));
+  const view = drive(guard, steady(210, 325, 8.5));
+  assert.deepEqual([view.guard.active, view.guard.step], [true, 2]);
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102'], 'past 5 minutes, and no stop');
+  assert.ok(testRuns.isPaused(file));
+  assert.equal(drive(guard, [[330, 8.5]]).guard.active, false);
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102', 'SIGCONT 101', 'SIGCONT 102']);
+  assert.equal(testRuns.isPaused(file), false);
+  assert.equal(m.calls.some((c) => c.startsWith('spawn')), false, 'no gate was stopped, so none starts again');
+});
+
+test('the load rises again after a step\'s time has passed: the step runs on that reading, from the leave line up', () => {
+  const { m, signals, guard } = guardedGate();
+  drive(guard, steady(0, 95, 40));
+  drive(guard, steady(100, 195, 23.9));
+  assert.deepEqual(signals(), [], 'step 2 is due since 140 s and waits');
+  assert.equal(drive(guard, [[200, 24]]).guard.step, 2, 'at the line itself');
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102']);
+  assert.ok(m.calls.includes('feed lguard.feed.step2 {"load":"24.0","n":1}'));
+  drive(guard, steady(205, 320, 8.5));
+  assert.equal(signals().includes('SIGTERM 100'), false, 'step 3 is due at 320 s and waits');
+  assert.equal(drive(guard, [[324, 40]]).guard.step, 3);
+  assert.ok(signals().includes('SIGTERM 100'));
+  assert.ok(m.calls.includes('feed lguard.feed.step3 {"load":"40.0","id":"TASK-7"}'));
+});
+
+test('a run that appears at step 2 while the load has fallen is not paused; it is when the load rises again', () => {
+  const { dir, m, signals, guard } = guardedGate({ stopAfterMs: 60 * 60 * 1000 });
+  drive(guard, steady(0, 145, 40));
+  m.procs.push(...gateTree(200, 201, 'TASK-8'));
+  const late = record(dir, 'gate', 'TASK-8', 200, 201);
+  drive(guard, steady(150, 200, 8.5));
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102']);
+  assert.ok(m.calls.includes('bg 201,202'), 'background priority as before');
+  assert.equal(testRuns.isPaused(late), false);
+  drive(guard, [[205, 40]]);
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102', 'SIGSTOP 201', 'SIGSTOP 202']);
+});
+
+test('a run paused before the load fell, and resumed by its owner meanwhile, is paused again until the guard lets go', () => {
+  const { file, signals, guard } = guardedGate({ stopAfterMs: 60 * 60 * 1000 });
+  drive(guard, steady(0, 145, 40));
+  testRuns.setPaused(file, false); // healIfStale in the owner
+  drive(guard, [[150, 8.5]]);
+  assert.deepEqual(signals(), ['SIGSTOP 101', 'SIGSTOP 102', 'SIGSTOP 101', 'SIGSTOP 102']);
+  assert.ok(testRuns.isPaused(file));
+});
+
 // --- step 1 in the agent hook: a fresh danger file refuses a new launch and leaves no row; a stale one refuses nothing ---
 test('the agent hook refuses a launch while the load guard holds the project, and only then', (t) => {
   const { makeProject, runScript, tmpDir, PLUGIN_DIR } = require('./helpers');
@@ -274,6 +377,10 @@ test('the agent hook refuses a launch while the load guard holds the project, an
   assert.match(start('toolu_a'), /"permissionDecision":"deny".*load is in danger \(1-minute load 41\.2, above 30\)/);
   const launches = path.join(project.stateDir, 'hook-launches.json');
   assert.equal(fs.existsSync(launches) && Object.keys(JSON.parse(fs.readFileSync(launches, 'utf8'))).includes('toolu_a'), false, 'no row for the refused launch');
+  fs.writeFileSync(guardFile(project.stateDir), JSON.stringify({ active: true, step: 1, one: 8.5, danger: 30, releasesAt: new Date(Date.now() + 60000).toISOString(), updatedAt: new Date().toISOString() }));
+  const fallen = start('toolu_c');
+  assert.match(fallen, /"permissionDecision":"deny".*load has fallen to 8\.5, and the load guard lets go at about \d\d:\d\d if it stays low/);
+  assert.doesNotMatch(fallen, /load is in danger/);
   fs.writeFileSync(guardFile(project.stateDir), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() - 2 * STALE_MS).toISOString() }));
   assert.doesNotMatch(start('toolu_b'), /deny/, 'the file of a server that is gone holds nothing');
 });

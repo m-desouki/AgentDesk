@@ -240,8 +240,8 @@ test('the clicks on ideas that wait for the coordinator are listed with them', {
   await press('suggestion_to_decision', 'DRAFT-1');
   await press('dismiss_suggestion', 'DRAFT-2');
   await press('undefer_suggestion', 'DRAFT-3');
-  await page.eventually("document.querySelectorAll('#wait-working .row').length === 3", 'the three clicks');
-  const rows = await page.run("[...document.querySelectorAll('#wait-working .row')].map((r) => [r.dataset.item, r.querySelector('.rtag').textContent, r.querySelector('.title').textContent.trim()]).sort()");
+  await page.eventually("document.querySelectorAll('#working .row').length === 3", 'the three clicks');
+  const rows = await page.run("[...document.querySelectorAll('#working .row')].map((r) => [r.dataset.item, r.querySelector('.rtag').textContent, r.querySelector('.ny-t').textContent.trim()]).sort()");
   assert.deepEqual(rows, [['DRAFT-1', 'Suggestion', 'Idea 1'], ['DRAFT-2', 'Suggestion', 'Idea 2'], ['DRAFT-3', 'Suggestion', 'Idea 3']]);
 });
 

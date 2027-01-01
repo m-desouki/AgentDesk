@@ -38,6 +38,9 @@
 //   WORK <kind> <text> / WORK info|settled|folded … / WORK now …     not a click: a change in the running work (lib/work-told.js); nothing to close
 //   BLOCKED the watcher cannot reach the monitor server … (why): …   the server runs but this command cannot reach it (a Linux command
 //                                                                  sandbox has its own network): the watcher ends with exit 3 (lib/watch-blocked.js)
+//   ALREADY a button watcher of this session runs (pid N) …          --once only: another live watcher of the same session; this one ends at
+//                                                                  once with exit 0 and never writes the heartbeat (TASK-703)
+//   REFUSED … /dev/null … (on stderr)                              --once only: its output is discarded; ends with exit 2, no heartbeat
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
 // a line that another process appended to the file is shown as UNVERIFIED. The server answers with what each request WAS (type,
@@ -257,5 +260,27 @@ const waitForBatch = async () => {
   process.exitCode = 0;
 };
 
-beatNow();
-if (ONCE) waitForBatch(); else stream();
+// TASK-703: two refusals of --once, both before the first heartbeat, so that neither can look like a live watcher to the session hooks.
+// Output to /dev/null (`watch --once > /dev/null &` in a foreground shell): no session would ever read its lines, yet the hooks would count it
+// alive and stop asking for a real one. Another live watcher of the same session (lib/watcher-heartbeat.js otherLiveWatcher): a second one
+// would only print the same clicks twice. A stale heartbeat, a dead pid or another session's watcher refuses nothing.
+const NULL_OUTPUT_EXIT = 2;
+const outputIsDiscarded = () => {
+  if (process.platform === 'win32') return false;
+  try { const out = fs.fstatSync(1); return out.isCharacterDevice() && out.rdev === fs.statSync('/dev/null').rdev; } catch { return false; }
+};
+const refusedStart = () => {
+  if (!ONCE) return false;
+  if (outputIsDiscarded()) {
+    console.error('REFUSED the watcher\'s output goes to /dev/null, so no session would read its lines while the hooks counted it as a live watcher. Run it with Bash run_in_background: true, not with & in a foreground shell.');
+    process.exitCode = NULL_OUTPUT_EXIT;
+    return true;
+  }
+  const other = heartbeat.otherLiveWatcher(config.stateDir, { session: process.env.CLAUDE_CODE_SESSION_ID });
+  if (!other) return false;
+  console.log(`ALREADY a button watcher of this session runs (pid ${other.pid}); this one ends without watching. Nothing to re-arm: that one's batch comes as its own notification. If it is not among this session's background tasks, stop pid ${other.pid} and run this again.`);
+  process.exitCode = 0;
+  return true;
+};
+
+if (!refusedStart()) { beatNow(); if (ONCE) waitForBatch(); else stream(); }

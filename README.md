@@ -180,14 +180,14 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 | On the page | What it tells you |
 | --- | --- |
-| **Needs you** | One box at the top of the Work page with everything that asks you: decisions, questions, steps, permission waits, a stopped click watcher, a lost internet connection, a refused key. See [Cards that wait for you](#cards-that-wait-for-you) |
-| **The alert strip** | One strip under the header with the alerts that ask nothing of you: two counts, Critical (red) and Info (grey), the most important alert, and **All (N)**, which opens every row under its level: a failed gate or agent, a run far past its usual time, a result that has not reached you, each with when it began |
+| **Needs you** | One box at the top of the Work page with everything that asks you: decisions, questions, steps, permission waits, a stopped click watcher, a lost internet connection, a refused key. The arrow at the end of its heading folds it away. See [Cards that wait for you](#cards-that-wait-for-you) |
+| **The status bar** | One bar under the five cells: what the coordinator does now, then "Healthy" or the first critical alert with its count. **Details N** opens the alerts that ask nothing of you, the critical ones first: a failed gate or agent, a run far past its usual time, a result that has not reached you, each with when it began |
 | **The top of the page** | Five cells: agents at work, the gate, the deploy, the machine's load and what the project has used |
-| **The role line** | An Info row of the strip: how many agents the coordinator handed work to, and how many times it edited files itself; **Show files** lists the edits |
-| **The status line** | An Info row of the strip: when the full gate last passed (point at it to see the commit), and how many tasks are open, against your cap when you set one |
-| **Ready now** | An Info row of the strip: what could start now, in order, and what each other task waits for. A click opens the whole list |
+| **The role line** | An information row of the opened bar: how many agents the coordinator handed work to, and how many times it edited files itself; **Show files** lists the edits |
+| **The status line** | An information row of the opened bar: when the full gate last passed (point at it to see the commit), and how many tasks are open, against your cap when you set one |
+| **Ready now** | An information row of the opened bar: what could start now, in order, and what each other task waits for. A click opens the whole list |
 | **Finished since your last message** | What ended while you were away, the failed ones first |
-| **Live operations** | Each running task: its progress and stage, its model, and the elapsed time against the usual time. A task that does not run shows what it waits for. ≈ marks an estimate |
+| **Live operations** | Each running task, the newest first: its progress and stage, its model (a star in the model's colour), and the elapsed time against the usual time. A task that does not run shows what it waits for. ≈ marks an estimate |
 | **Remaining** | Open tasks that are not running, and what each one waits for |
 | **Gates** | Test runs, live and past |
 | **Deploys and recent changes** | The last release and a feed of short updates |
@@ -203,9 +203,9 @@ Also on the page:
 
 ### Cards that wait for you
 
-<img src="docs/images/panel-waiting-en.webp" width="860" alt="The Needs you box: a question and a stopped watcher under The work stops now, decisions and a step under Waits on your answer, a git warning under When you are free">
+<img src="docs/images/panel-waiting-en.webp" width="860" alt="The Needs you box: a question and a stopped watcher under The work stops now, decisions, a task and steps under Waits on your answer, and the arrow that folds the box">
 
-When Claude needs you, a line appears in the **Needs you** box at the top of the Work page. The box is in three groups, oldest first in each: **The work stops now** (a question, a permission wait, a stopped watcher, the internet down), **Waits on your answer** (decisions, tasks that need one, steps) and **When you are free** (a stale guard, git, a slow connection). Each line has its main button; open it for every option, the recommendation, the pictures, a note, Defer and Skip. The first 5 show, **All (N)** shows the rest, and the box is gone when nothing waits. The browser tab's title counts them, with a sound and a notification when you turn those on. A line can be:
+When Claude needs you, a line appears in the **Needs you** box at the top of the Work page. The box is in three groups, oldest first in each: **The work stops now** (a question, a permission wait, a stopped watcher, the internet down), **Waits on your answer** (decisions, tasks that need one, steps) and **When you are free** (a stale guard, git). A slow connection shows only as the amber network icon in the header. Each line has its main button; open it for every option, the recommendation, the pictures, a note, Defer and Skip. The first 5 show, **All (N)** shows the rest, and the box is gone when nothing waits. The browser tab's title counts them, with a sound and a notification when you turn those on. A line can be:
 
 - **A decision**, with the options, what each one does and a recommendation.
 - **A question** to answer in your own words.
@@ -275,9 +275,9 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 
 <img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $14.20 of the $50 limit for this key is spent, at most 2 tasks at once, and 3 of every 10 tasks go to the credit (Share)">
 
-While tasks run on your credit, a bar under the five cells says how many run and how many results wait for review, with **Stop all**. The runs show under Live operations with an "API" badge and their cost.
+While tasks run on your credit, a bar under the **Needs you** box says how many run and how many results wait for review, with **Stop all**. The runs show under Live operations with a credit badge (a key) and their cost.
 
-<img src="docs/images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all, and API rows under Live operations">
+<img src="docs/images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all, and the rows that run on credit with a key under Live operations">
 
 ### What keeps you safe
 
@@ -293,7 +293,7 @@ In a project you set up, these guards act by themselves. Each reads what Claude 
 | **Push guard** | Checks a push, pull request, release or publish of Claude's against your last message: it must ask for that kind of action in your own words. Warns by default; refuses only once set to block | Always | **Push guard** under the gear (on or off; disabled while block); block: `agentdesk push-guard block` |
 | **Task cap** | Refuses a new task once as many tasks as your cap are open | Only with `taskCap.open` | Leave it unset |
 | **End-of-turn checks** | Hold the coordinator's turn when a click or a question without a card would be missed, a result has not reached you (up to twice), ready work waits while nothing runs, a closing line calls a task done or merged against the record, or the reply is not in the monitor's language | Coordinator session | `coordinatorReminders`, `resultGuard`, `replyLanguage`: `false`; all with `AGENTDESK_SESSION_GUARD=0` |
-| **Load guard** | When the load stays above three times the core count: refuses new agents, holds new gates, then slows, pauses and requeues this project's task test runs | Machine load in danger | `AGENTDESK_LOAD_GUARD=off` |
+| **Load guard** | When the load stays above three times the core count: refuses new agents, holds new gates, then slows, pauses and requeues this project's task test runs. Once the load has fallen it pauses and stops nothing more, and the page says when new work starts | Machine load in danger | `AGENTDESK_LOAD_GUARD=off` |
 | **Machine lock** | One heavy test run at a time on this computer, across projects | Full gates and AgentDesk's own `npm test` | `gate.lanes.<lane>.machineLock` |
 | **Janitor** | Closes leftover dev servers, headless browsers and test runs of this project, and removes merged, idle worktrees | With the monitor | `"janitor": { "enabled": false }` |
 

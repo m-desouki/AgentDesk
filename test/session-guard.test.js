@@ -255,7 +255,7 @@ test('a question an open card already asks is not flagged; a closed card does no
   assert.equal(fire(project, { hook_event_name: 'Stop', turn: closed }).output.decision, 'block', 'decision-4 is closed');
 });
 
-test('the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
+test('the watcher warning: none for 2 minutes after a normal --once exit, then at every prompt of the coordinator (0.2.1, TASK-703)', () => {
   const project = makeProject();
   serverRecord(project);
   const record = (exitedMinutesAgo) => {
@@ -266,7 +266,7 @@ test('the watcher warning: none for 2 minutes after a normal --once exit, then o
   assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null, 'just exited: the coordinator is re-arming it');
   record(3);
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /button watcher is NOT running/);
-  assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null, 'said once, not at every prompt');
+  assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /NOT running/, 'the coordinator: at every prompt (another session: test/watcher-rearm.test.js)');
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', session_id: 's2' }).output), /NOT running/, 'per session');
 });
 
@@ -296,7 +296,7 @@ test('/agentdesk:status and /agentdesk:stop are not held for a watcher; the next
   } finally { server.close(); }
 });
 
-test('Stop asks to re-arm a dead watcher only while the server runs, at most once per 30 minutes', async () => {
+test('Stop asks to re-arm a dead watcher only while the server runs, at every turn end of the coordinator (TASK-703)', async () => {
   const server = net.createServer((socket) => socket.destroy());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -305,7 +305,8 @@ test('Stop asks to re-arm a dead watcher only while the server runs, at most onc
     const first = fire(project, { hook_event_name: 'Stop' }).output;
     assert.equal(first.decision, 'block');
     assert.match(first.reason, /Re-arm it now/);
-    assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null);
+    assert.match(fire(project, { hook_event_name: 'Stop' }).output.reason, /Re-arm it now/, 'the next turn end too, with no heartbeat record at all');
+    assert.equal(fire(project, { hook_event_name: 'Stop', stop_hook_active: true }).output, null, 'never twice in one turn');
   } finally { await new Promise((resolve) => server.close(resolve)); }
   const noServer = makeProject({ config: { port: await quietPort() } });
   assert.equal(fire(noServer, { hook_event_name: 'Stop' }).output, null, 'no server: nothing to watch');

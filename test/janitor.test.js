@@ -459,8 +459,84 @@ test('TASK-667: a worktree named task-N or task-N-M is the task TASK-N or TASK-N
   assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-620', 'working') } }).action, 'KEEP', 'its agent works');
   assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-620', 'stopped', '', 60 * 30) } }).action, 'ASK', 'its agent stopped, not done');
   assert.equal(verdict({ lastActivityMs: hoursAgo(1) }).action, 'KEEP', 'active in the last 2h');
-  // a name that is still no task id is asked about as before
-  assert.match(verdict({ name: 'task-620-wake', branch: 'task-620-wake' }).why, /no TASK id in its name/);
+  // a name where no task is found is asked about as before
+  assert.match(verdict({ name: 'task-999-wake', branch: 'task-999-wake' }).why, /no task in the backlog with the number in its name/);
+});
+
+test('TASK-725: a word after the number: removed only when clean, merged, its task Done and idle 24h', () => {
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const wt = (o) => ({ name: 'task-9-port', branch: 'task-9-port', locked: false, unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: hoursAgo(25), ...o });
+  const withStatus = (status) => (id) => (id === 'TASK-9' ? status : null);
+  const verdict = (o, ctx = {}) => rules.decideWorktree(wt(o), { agents: {}, runningGateTasks: [], now: NOW, taskStatus: withStatus('Done'), ...ctx });
+  assert.equal(verdict({}).action, 'REMOVE');
+  assert.equal(verdict({}).keepBranch, true, 'the folder only, the branch stays');
+  assert.equal(verdict({ name: 'task-9', branch: 'task-9' }).keepBranch, undefined, 'a sure name: its branch goes as before');
+  assert.equal(verdict({ lastActivityMs: hoursAgo(3) }).action, 'KEEP');
+  assert.equal(verdict({}, { taskStatus: withStatus('In Progress') }).action, 'KEEP');
+  for (const o of [{ changedCount: 1 }, { ignoredFiles: ['notes.txt'] }, { unmergedCount: 1 }, { branch: '' }]) {
+    const v = verdict(o);
+    assert.equal(v.action, 'ASK', JSON.stringify(o));
+    assert.doesNotMatch(v.why, /no TASK id/, JSON.stringify(o));
+  }
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'working') } }).action, 'KEEP', 'a live agent on it');
+  const stopped = verdict({}, { agents: { a: agent('a', 'TASK-9', 'stopped', '', 60 * 30) } });
+  assert.equal(stopped.action, 'ASK', 'an unfinished agent on it');
+  assert.doesNotMatch(stopped.why, /no TASK id/);
+  assert.equal(verdict({}, { runningGateTasks: ['TASK-9'] }).action, 'KEEP');
+  assert.equal(verdict({}, { boundWork: 'work is bound to it' }).action, 'KEEP');
+  const unknown = verdict({ name: 'task-8-port' });
+  assert.deepEqual([unknown.action, unknown.why], ['ASK', 'no task in the backlog with the number in its name']);
+  assert.equal(verdict({ name: 'scratch' }).why, 'no TASK id in its name', 'no number at all');
+});
+
+test('TASK-725: a guess that leaves numbers out of the name never removes; an agent or gate for the full number keeps', () => {
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const known = { 'TASK-9': 'Done', 'TASK-1': 'Done', 'TASK-86': 'Done', 'TASK-86.7': 'Done' };
+  const taskStatus = (id) => (Object.hasOwn(known, id) ? known[id] : null);
+  const verdict = (name, o = {}, ctx = {}) => rules.decideWorktree({ name, branch: name, locked: false, unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: hoursAgo(25), ...o },
+    { agents: {}, runningGateTasks: [], now: NOW, taskStatus, ...ctx });
+  for (const [name, full] of [['task-9-2-port', 'TASK-9.2'], ['task-9-2', 'TASK-9.2'], ['task-1.8-port', 'TASK-1.8'], ['task-9-2026-12-31-x', 'TASK-9.2026.12.31']]) {
+    const alone = verdict(name);
+    assert.deepEqual([alone.action, alone.why, alone.task], ['ASK', 'no task in the backlog with the number in its name', ''], name);
+    assert.equal(verdict(name, { lastActivityMs: hoursAgo(3) }).action, 'KEEP', name);
+    const working = verdict(name, {}, { agents: { a: agent('a', full, 'working') } });
+    assert.deepEqual([working.action, working.why], ['KEEP', `active agent on ${full}`], name);
+    const gated = verdict(name, {}, { runningGateTasks: [full] });
+    assert.deepEqual([gated.action, gated.why], ['KEEP', `gate running for ${full}`], name);
+    const stopped = verdict(name, {}, { agents: { a: agent('a', full, 'stopped', '', 60 * 30) } });
+    assert.match(stopped.why, /agent "?a"? is "?stopped"?, not done/, name);
+  }
+  // the guessed task is not Done: kept, without a question
+  const notDone = verdict('task-9-2-port', {}, { taskStatus: (id) => (id === 'TASK-9' ? 'In Progress' : null) });
+  assert.equal(notDone.action, 'KEEP');
+  assert.match(notDone.why, /^TASK-9 is "?In Progress"?, not Done/);
+  // two files for TASK-9.2: its status is null (unknown), so TASK-9 is only a shortened guess
+  assert.equal(verdict('task-9-2', {}, { taskStatus: (id) => (id === 'TASK-9' ? 'Done' : null) }).action, 'ASK');
+  // every number used: removed, the branch stays
+  for (const name of ['task-9-port', 'task-86-7-port']) {
+    const v = verdict(name);
+    assert.deepEqual([v.action, v.keepBranch], ['REMOVE', true], name);
+  }
+  // in capitals the same: numbers left out only keep (TASK-9-2 read as TASK-9 was removed with its branch after 2h)
+  for (const [name, full] of [['TASK-9-2-port', 'TASK-9.2'], ['TASK-9-2', 'TASK-9.2'], ['TASK-9-2026-12-31-x', 'TASK-9.2026.12.31'], ['TASK-9-2b', '']]) {
+    const alone = verdict(name);
+    assert.deepEqual([alone.action !== 'REMOVE', alone.task], [true, ''], name);
+    if (full) assert.deepEqual(verdict(name, {}, { agents: { a: agent('a', full, 'working') } }).why, `active agent on ${full}`, name);
+  }
+  assert.deepEqual([verdict('TASK-86-7').action, verdict('TASK-86-7').task], ['REMOVE', 'TASK-86.7']);
+  // a sure name as before: removed after 2h, its branch too; a credit run's id may begin with digits
+  for (const [name, task] of [['TASK-9', 'TASK-9'], ['TASK-86.7', 'TASK-86.7'], ['TASK-9-cap', 'TASK-9'], ['credit-TASK-9-12ab34cd', 'TASK-9'], ['credit-TASK-9-12345678', 'TASK-9']]) {
+    const v = verdict(name, { lastActivityMs: hoursAgo(3) });
+    assert.deepEqual([v.action, v.task, v.keepBranch], ['REMOVE', task, undefined], name);
+  }
+  const reasons = require('../plugin/monitor/lib/janitor-reasons');
+  const i18n = require('../plugin/monitor/i18n');
+  for (const language of ['en', 'ar']) {
+    const text = (key, vars) => i18n.translate(language, `server.janitor.${key}`, vars);
+    const said = reasons.askReason(verdict('task-9-2-port'), text);
+    assert.equal(said, text('noNumberTask'), language);
+    assert.match(said, language === 'en' ? /^no task in the backlog with the number/ : /[\u0600-\u06FF]/, language);
+  }
 });
 
 test('TASK-691: task-86.3 keeps the worktree of TASK-86.3 (never removes it), and a worktree of a task not Done is never asked about', () => {
@@ -475,13 +551,13 @@ test('TASK-691: task-86.3 keeps the worktree of TASK-86.3 (never removes it), an
   // the night of decision-449: unmerged work of a task In Progress, a day idle, was carded as leftovers
   const kept = verdict({});
   assert.deepEqual([kept.action, kept.task], ['KEEP', '']);
-  assert.match(kept.why, /^TASK-86\.3 is "?In Progress"?, not Done; 145 commits not in main; no TASK id in its name/);
+  assert.match(kept.why, /^TASK-86\.3 is "?In Progress"?, not Done; 145 commits not in main$/);
   assert.equal(verdict({ lastActivityMs: hoursAgo(24 * 30) }).action, 'KEEP', 'however long it waits');
   assert.equal(verdict({ name: 'task-152', branch: 'task-152' }).action, 'KEEP', 'To Do is not Done either');
-  // a name with a word after the number keeps its task's worktree, and only keeps: it is still no task id
+  // a name with a word after the number keeps its task's worktree: the task is a guess, not reported as its task
   const win = verdict({ name: 'task-86-7-win', branch: 'task-86-7-win', unmergedCount: 21 });
   assert.deepEqual([win.action, win.task], ['KEEP', '']);
-  assert.match(win.why, /^TASK-86\.7 is "?In Progress"?, not Done; 21 commits not in main; no TASK id in its name/);
+  assert.match(win.why, /^TASK-86\.7 is "?In Progress"?, not Done; 21 commits not in main$/);
   assert.match(verdict({ name: '../my-app-wt/task-86-7-win', branch: 'x', unmergedCount: 21 }).why, /^TASK-86\.7 is/, 'a worktree outside worktrees/ by its folder');
   assert.match(verdict({ name: 'task-86-9-win', branch: 'x' }).why, /^TASK-86 is/, 'the longest start the backlog has');
   // still asked: a Done task, a task the backlog does not have, a name with no task, no backlog to look in
@@ -490,16 +566,11 @@ test('TASK-691: task-86.3 keeps the worktree of TASK-86.3 (never removes it), an
   assert.equal(verdict({ name: 'scratch', branch: 'scratch' }).action, 'ASK');
   assert.equal(verdict({ name: 'task-220-win', branch: 'x' }).action, 'ASK', 'its task is Done');
   assert.equal(verdict({}, { taskStatus: null }).action, 'ASK');
-  // never removed because of it: a merged, clean worktree whose name only starts like the task is not the task's
-  assert.equal(verdict({ name: 'task-220-win', branch: 'x', unmergedCount: 0 }).action, 'ASK', 'no task id in its name, as before');
+  // TASK-725: merged, clean and its task Done: removed after a day, not after 2h
+  assert.equal(verdict({ name: 'task-220-win', branch: 'x', unmergedCount: 0 }).action, 'REMOVE');
   assert.equal(verdict({ unmergedCount: 0, lastActivityMs: hoursAgo(3) }).action, 'KEEP', 'merged, its task not Done');
-  // the coordinator's rule: what main called "no task id" never becomes REMOVE because of the dotted name
   const doneStatus = { taskStatus: (id) => (id === 'TASK-86.3' ? 'Done' : null) };
-  for (const hours of [3, 30, 24 * 30]) {
-    const v = verdict({ unmergedCount: 0, lastActivityMs: hoursAgo(hours) }, doneStatus);
-    assert.notEqual(v.action, 'REMOVE', `merged, clean, idle ${hours}h, TASK-86.3 Done`);
-    assert.match(v.why, /no TASK id in its name/);
-  }
+  assert.deepEqual([3, 30].map((hours) => verdict({ unmergedCount: 0, lastActivityMs: hoursAgo(hours) }, doneStatus).action), ['KEEP', 'REMOVE']);
 });
 
 test('TASK-691: every service ASK carries a reason the card can say in the project language', () => {
@@ -690,6 +761,62 @@ test('end to end (TASK-667): a merged and clean worktree named task-N is removed
   assert.deepEqual(isThere(), [true, true], 'a dry run touches nothing');
   const said = janitor('{}');
   assert.deepEqual(isThere(), [false, false], said);
+});
+
+test('end to end (TASK-725): the last gate of a guessed task counts as activity; without it the folder goes and the branch stays', () => {
+  const { janitor, isThere, project } = creditTrial({ worktree: `${OWN_TASK.toLowerCase()}-port` });
+  const checks = path.join(project.stateDir, 'checks.json');
+  const finishedAt = new Date(Date.now() - 3600 * 1000).toISOString();
+  fs.writeFileSync(checks, JSON.stringify({ gate: { task: OWN_TASK, status: 'passed', startedAt: finishedAt, finishedAt } }));
+  const kept = janitor('{}');
+  assert.match(kept, /KEEP .*active in the last 24h/);
+  assert.deepEqual(isThere(), [true, true], kept);
+  fs.rmSync(checks);
+  const said = janitor('{}');
+  assert.deepEqual(isThere(), [false, true], said);
+});
+
+test('end to end (TASK-725): a name whose further numbers were left out keeps its folder; the gate of the full number counts', () => {
+  const { git, makeProject, runScript } = require('./helpers');
+  const done = { [`backlog/tasks/${OWN_TASK.toLowerCase()} - trial.md`]: `---\nid: ${OWN_TASK}\ntitle: trial\nstatus: Done\n---\n` };
+  const project = makeProject({ config: { language: 'en' }, withGit: true, files: done });
+  const number = OWN_TASK.slice('TASK-'.length);
+  // (names that differ by more than case: macOS holds them in one folder otherwise)
+  const names = [`task-${number}-2-port`, `TASK-${number}-2-cap`, `task-${number}-port`];
+  const then = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  process.env.GIT_COMMITTER_DATE = then.toISOString();
+  try { git(project.root, 'commit', '-q', '--amend', '--no-edit'); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  for (const name of names) {
+    const dir = path.join(project.root, 'worktrees', name);
+    git(project.root, 'worktree', 'add', '-q', '-b', name, dir);
+    const gitDir = git(dir, 'rev-parse', '--absolute-git-dir');
+    // the files before the index: one no older than its files is written again by the janitor's `git status`, which is activity
+    const older = new Date(then.getTime() - 3600 * 1000);
+    for (const file of fs.readdirSync(dir, { recursive: true })) fs.utimesSync(path.join(dir, file), older, older);
+    git(dir, 'status', '--porcelain');
+    for (const file of [dir, ...['HEAD', 'index', 'logs/HEAD'].map((part) => path.join(gitDir, part))]) fs.utimesSync(file, then, then);
+  }
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const checks = path.join(project.stateDir, 'checks.json');
+  const run = (...args) => {
+    const said = runScript(project, 'janitor.js', args);
+    assert.equal(said.status, 0, said.stdout + said.stderr);
+    return said.stdout;
+  };
+  const there = () => names.map((name) => fs.existsSync(path.join(project.root, 'worktrees', name)));
+  // a gate of TASK-n.2 that just ended is activity in the folders whose names hold that number, not in task-n-port
+  const now = new Date().toISOString();
+  fs.writeFileSync(checks, JSON.stringify({ [`${OWN_TASK}.2`]: { task: `${OWN_TASK}.2`, result: 'pass', startedAt: now, finishedAt: now } }));
+  const fresh = run();
+  for (const name of names.slice(0, 2)) assert.match(fresh, new RegExp(`KEEP +${name} `), fresh);
+  assert.match(fresh, new RegExp(`would remove [^;\\n]*${names[2]}`), fresh);
+  fs.rmSync(checks);
+  const dry = run();
+  for (const name of names.slice(0, 2)) assert.match(dry, new RegExp(`ASK +${name} `), dry);
+  assert.deepEqual(there(), [true, true, true], 'a dry run touches nothing');
+  const applied = run('--apply');
+  assert.deepEqual(there(), [true, true, false], applied);
+  for (const name of names) assert.ok(git(project.root, 'branch', '--list', name).includes(name), `${name}: its branch stays`);
 });
 
 test('end to end: an agents.json that cannot be read stops the round, nothing is closed or removed; only a missing one means nobody works', () => {

@@ -31,7 +31,7 @@ What happened: the close command (`backlog decision edit decision-N -s accepted`
 
 What the investigation found in the plugin:
 
-- No general lag. The server watches the backlog folder and rebuilds 300 ms after a change; the page asks every 5 seconds. Measured on a test instance: a status edit reaches `/api/state` in about 0.4 seconds, so the page shows it within about 5 seconds. If a file-watch event is lost, a full refresh runs every 30 seconds.
+- No general lag. The server watches the backlog folder and rebuilds 300 ms after a change; the page asks every 5 seconds (every second while a note sent in the last 2 minutes, or a click sent or changed in the last 2 minutes, waits on the coordinator; a click picked up later starts a new 2 minutes). Measured on a test instance: a status edit reaches `/api/state` in about 0.4 seconds, so the page shows it within about 5 seconds. If a file-watch event is lost, a full refresh runs every 30 seconds.
 - A real hole in the file cache: a backlog file was re-read only when its mtime or size changed. "proposed" and "accepted" have the same length, so an edit that also kept the mtime (a coarse clock, a restored timestamp) was never seen, not even by the 30-second refresh. The cache now also compares the change time and the inode.
 - A real hole in the rule: the backlog CLI accepts any text as a status, and only exactly `accepted`, `rejected` or `superseded` counted as closed. "Accepted in chat" or "done" left the card open. A status that starts with a closing word (accepted, approved, rejected, declined, superseded, done, closed, resolved, answered, cancelled, withdrawn) now closes it. The page no longer has its own copy of the rule; it uses `decision.open` from the server.
 

@@ -213,10 +213,17 @@ run() {
 
 # beat <start|end|fail>: the agent's sign of life, as on-agent-tool.sh writes it for every other tool. It runs in a subshell of this shell,
 # with the event on its stdin: its exits, its LC_ALL and its stderr stay there. Its stdout is dropped: a word printed there would stand in
-# front of a check's JSON, and a deny that is no JSON lets the call run. A call of the main session has no "agent_id" anywhere, and
-# on-agent-tool.sh would end at its first test: nothing starts then
+# front of a check's JSON, and a deny that is no JSON lets the call run. A call of the main session starts nothing, unless it is the
+# coordinator's and hooks/session-guard.js left the pointer to its «Now» file (<AgentDesk home>/coordinator/<session>, TASK-702)
 beat() {
-  case "$event" in *'"agent_id":"'*) ;; *) return 0 ;; esac
+  case "$event" in
+    *'"agent_id":"'*) ;;
+    *'"session_id":"'*)
+      lead=${event#*\"session_id\":\"}; lead=${lead%%\"*}
+      case "$lead" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+      [ -f "${home:-$HOME}/.agentdesk/coordinator/$lead" ] || { [ -n "$AGENTDESK_HOME" ] && [ -f "$AGENTDESK_HOME/coordinator/$lead" ]; } || return 0 ;;
+    *) return 0 ;;
+  esac
   [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh" ] || return 0
   ( set -- "$1"; . "${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh" ) >/dev/null <<EOF
 $event

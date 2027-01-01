@@ -175,8 +175,8 @@ const staleAfterHours = (raw, file) => {
 // place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
 // itself and the subfolders the monitor writes in; a project's own subfolders there (reports and the like) are never written by it. A link to
 // a folder inside the project is the user's choice; what is deleted there is checked again (own-folder.js).
-const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', path.join('run', 'agents'), path.join('run', 'asked'), path.join('run', 'permission'), 'archive'];
-const STATE_FILE_NAME = /^action-token|\.(?:json|jsonl|geojson|txt|log|lock|break|pid|prev|gz|tmp|wake|unsure|listed)$|\.log\.1$/;
+const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', path.join('run', 'agents'), path.join('run', 'asked'), path.join('run', 'permission'), path.join('run', 'coordinator'), 'archive'];
+const STATE_FILE_NAME = /^action-token|\.(?:json|jsonl|geojson|txt|log|lock|break|pid|prev|gz|tmp|wake|unsure|listed|now)$|\.log\.1$/;
 const leadsToFolder = (link) => { try { return fs.statSync(link).isDirectory(); } catch { return false; } };
 const leakingEntry = (root, store) => {
   for (const dir of [store, ...WRITTEN_SUBFOLDERS.map((name) => path.join(store, name))]) {

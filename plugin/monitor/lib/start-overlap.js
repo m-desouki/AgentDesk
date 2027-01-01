@@ -30,18 +30,23 @@ const plainWaits = (waits) => Object.fromEntries(Object.entries(waits).map(([id,
 // { running, chain, how }, or null: chain is the ids from the asked task to the running one, how the kinds of its first link ('wait',
 // 'said', 'dependency'). Null also for a task that is unknown, Done, or has an agent of its own.
 // counts: which working rows are agents at work. isOwn: which of those on the asked task itself make it one that has its agent.
-const pathBehind = (asked, { tasks, agents = {}, waits = {}, now = Date.now(), counts = () => true, isOwn = () => true }) => {
-  const id = plainId(asked);
+const viewOf = ({ tasks, agents = {}, waits = {}, now = Date.now(), counts = () => true, isOwn = () => true }) => {
   const rows = Object.values(agents || {}).filter((row) => row && typeof row === 'object').map(plainRow);
   const statusOf = (task) => String(tasks.get(task)?.status || '');
   const isOpen = (task) => tasks.has(task) && statusOf(task) !== 'Done';
   const atWork = Object.values(liveView(rows, { isDone: (task) => statusOf(task) === 'Done' }))
     .filter((row) => row && row.status === 'working' && !isJob(row) && counts(row));
   const running = new Set(atWork.flatMap(tasksOf));
-  if (!isOpen(id) || atWork.filter(isOwn).flatMap(tasksOf).includes(id)) return null;
+  const own = new Set(atWork.filter(isOwn).flatMap(tasksOf));
   // a background job is no agent on its task, so it does not end a wait (the page reads it the same way)
   const agentRows = rows.filter((row) => !isJob(row));
   const { live } = splitWaits(plainWaits(waitsIn(waits)), { now, agents: agentRows, statusOf, ownStatusOf: statusOf, tags: null });
+  return { tasks, rows, isOpen, running, own, live };
+};
+
+const behindIn = ({ tasks, rows, isOpen, running, own, live }, asked) => {
+  const id = plainId(asked);
+  if (!isOpen(id) || own.has(id)) return null;
   const linksOf = (task) => {
     const said = saidWaitOf(rows.filter((row) => tasksOf(row).includes(task)));
     const dependencies = saysNone(said) ? [] : [].concat(tasks.get(task).dependencies || []).map(plainId);
@@ -59,7 +64,20 @@ const pathBehind = (asked, { tasks, agents = {}, waits = {}, now = Date.now(), c
   }
   return null;
 };
+const pathBehind = (asked, state) => behindIn(viewOf(state), asked);
 const runningTaskBehind = (asked, state) => pathBehind(asked, state)?.running || null;
+
+// The frontmatter of each task file, parsed again only when the file changed: the page's state asks on every build, and hundreds of
+// files read and parsed each time hold up the server. path -> { stamp, fields }. The stamp is of the file a link leads to, so a link put
+// in a file's place is checked by readFolderFile again. A file that cannot be read is not kept.
+const parsed = new Map();
+const taskFields = (tasksDir, name) => {
+  const file = path.join(tasksDir, name);
+  const stat = fs.statSync(file);
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  if (parsed.get(file)?.stamp !== stamp) parsed.set(file, { stamp, fields: parseFrontmatter(readFolderFile(tasksDir, name) || '') });
+  return parsed.get(file).fields;
+};
 
 // The tasks of the main checkout; of two files of one task the one written last counts.
 const readTasks = (tasksDir) => {
@@ -72,7 +90,7 @@ const readTasks = (tasksDir) => {
     const id = keyOf(storedId);
     if (!id) continue;
     let task;
-    try { task = parseFrontmatter(readFolderFile(tasksDir, name) || ''); } catch { continue; }
+    try { task = taskFields(tasksDir, name); } catch { continue; }
     if (!tasks.has(id) || stampOf(task) > stampOf(tasks.get(id))) tasks.set(id, { ...task, storedId });
   }
   return tasks;
@@ -114,13 +132,29 @@ const isCreditRun = (row) => Boolean(row) && row.credit === true;
 // one on the owner's Console credit. As in the launch hook, only a row with a sign of an agent at work holds (a doubt refuses nothing).
 // session: the asking session (a quiet row of its own inside a tool call is given longer).
 const startOverlap = (config, ids, { session = '', now = Date.now() } = {}) => {
-  if (!ids.length) return null;
+  const read = ids.length ? overlapState(config, { session, now }) : null;
+  if (!read) return null;
+  const { record, atWork, state } = read;
+  const found = firstBehind(ids, state);
+  return found && { task: shownId(record.tasks, plainId(found.task)), running: shownId(record.tasks, found.running), credit: isCreditRun(rowOn(atWork, found.running)) };
+};
+
+// What the rule reads, or null when agents.json cannot be read as rows.
+const overlapState = (config, { session = '', now }) => {
   const record = readRecord(config);
   const agents = readStateJsonOr(path.join(config.stateDir, 'agents.json'), {});
   if (!agents || typeof agents !== 'object' || Array.isArray(agents)) return null;
   const { atWork, rows } = liveRows({ config, agents, session, now });
-  const found = firstBehind(ids, { ...record, now, agents: rows, counts: (row) => atWork.has(row.id), isOwn: isOwnBuild });
-  return found && { task: shownId(record.tasks, plainId(found.task)), running: shownId(record.tasks, found.running), credit: isCreditRun(rowOn(atWork, found.running)) };
+  return { record, atWork, state: { ...record, now, agents: rows, counts: (row) => atWork.has(row.id), isOwn: isOwnBuild } };
+};
+
+// The same rule for many tasks, the record read once (the page's state): Map of each asked id that is behind a running task -> that task.
+const behindEach = (config, ids, { now = Date.now() } = {}) => {
+  const read = ids.length ? overlapState(config, { now }) : null;
+  if (!read) return new Map();
+  const view = viewOf(read.state);
+  const found = ids.map((id) => [id, behindIn(view, id)?.running]).filter(([, running]) => running);
+  return new Map(found.map(([id, running]) => [id, shownId(read.record.tasks, running)]));
 };
 
 // How the coordinator takes one kind of link from `task` to `next` off the record.
@@ -232,4 +266,4 @@ const dependencyRefusal = ({ config, launch, agents }) => {
   return notes.length ? { refusal: '', note: notes.join('\n') } : none;
 };
 
-module.exports = { runningTaskBehind, startOverlap, overlapRefusal, dependencyRefusal, dependenciesOf, readDependencyRecord, hasBuild, plainId };
+module.exports = { runningTaskBehind, startOverlap, behindEach, overlapRefusal, dependencyRefusal, dependenciesOf, readDependencyRecord, hasBuild, plainId };

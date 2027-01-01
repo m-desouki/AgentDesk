@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { PLUGIN_DIR, makeProject, pageCookie, readJson, runScript, startScript, tmpDir, waitFor, freshPort } = require('./helpers');
-const { startOverlap, overlapRefusal } = require('../plugin/monitor/lib/start-overlap');
+const { startOverlap, behindEach, overlapRefusal } = require('../plugin/monitor/lib/start-overlap');
 
 const isoAgo = (ms = 0) => new Date(Date.now() - ms).toISOString();
 const taskFile = (n, status = 'To Do', dependencies = []) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: ${status}\ndependencies: [${dependencies.join(', ')}]\ncreated_date: '2026-11-01 10:00'\n---\n`;
@@ -158,7 +158,8 @@ const startServer = async (agents) => {
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   const click = async (body) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://localhost:${port}`, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(body) });
-  return { project, click, stop: async () => { server.child.kill('SIGTERM'); await server.exited; } };
+  const startWaits = async () => Object.fromEntries((await (await fetch(`${base}/api/state`)).json()).tasks.filter((t) => t.startWait).map((t) => [t.id, t.startWait]));
+  return { project, click, startWaits, stop: async () => { server.child.kill('SIGTERM'); await server.exited; } };
 };
 
 test('the Start click on a task behind a running one is refused with the reason, and one with a dead row or none ahead is not', async (t) => {
@@ -171,6 +172,37 @@ test('the Start click on a task behind a running one is refused with the reason,
   const dead = await startServer([deadRow('TASK-1')]);
   t.after(dead.stop);
   assert.equal((await dead.click({ type: 'start_task', target: 'TASK-2' })).status, 200);
+});
+
+// TASK-710: the page offers no Start for a task with startWait, so every task whose click is refused must have it
+test('the state says which To Do tasks wait, and on which task: behind a running one by the click\'s own rule, else an open dependency', async (t) => {
+  // TASK-7 has no dependency: only what the coordinator said holds it, behind the running TASK-1
+  const live = await startServer([atWork('TASK-1'), atWork('TASK-7', { role: 'reviewer', status: 'done', waitingOn: 'TASK-2' })]);
+  fs.writeFileSync(path.join(live.project.root, 'backlog/tasks/task-7 - T.md'), taskFile(7));
+  t.after(live.stop);
+  await waitFor(async () => (await live.startWaits())['TASK-7'], { what: 'TASK-7 in the state', timeoutMs: 15000 });
+  assert.deepEqual(await live.startWaits(), { 'TASK-2': { waitingOn: 'TASK-1' }, 'TASK-7': { waitingOn: 'TASK-1', waitingMore: 1 } });
+  for (const target of ['TASK-2', 'TASK-7']) assert.equal((await live.click({ type: 'start_task', target })).status, 400, target);
+  const dead = await startServer([deadRow('TASK-1')]);
+  t.after(dead.stop);
+  assert.deepEqual(await dead.startWaits(), { 'TASK-2': { waitingOn: 'TASK-1' } }, 'nobody works on TASK-1, and TASK-2 still depends on it');
+});
+
+// TASK-710: the parsed task files are kept between state builds
+test('a task file is read again only when it changed', (t) => {
+  const project = projectOf({ agents: [atWork('TASK-1')] });
+  const file = path.join(project.root, 'backlog/tasks/task-2 - T.md');
+  const behind = () => [...behindEach(configOf(project), ['TASK-2', 'TASK-5'])];
+  const reads = t.mock.method(fs, 'readFileSync');
+  const readsOfTask = () => reads.mock.calls.filter((call) => call.arguments[0] === file).length;
+  assert.deepEqual(behind(), [['TASK-2', 'TASK-1']]);
+  assert.deepEqual(behind(), [['TASK-2', 'TASK-1']]);
+  assert.equal(readsOfTask(), 1, 'not read a second time');
+  // the same size, so only the time of the write tells
+  fs.writeFileSync(file, taskFile(2, 'To Do', ['TASK-9']));
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual(behind(), []);
+  assert.equal(readsOfTask(), 2);
 });
 
 test('the page has the words of the new answer in both languages', () => {

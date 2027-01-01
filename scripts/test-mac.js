@@ -31,7 +31,7 @@ const MAC_TESTS = [
   ['test/agents-tile.test.js', 'the strip is one row or the phone layout'],
   ['test/credit-page.test.js', 'how to make the key: closed at first'],
   ['test/gear.test.js', 'the menu in a browser: saved by the server'],
-  ['test/icon-legend.test.js', 'the key stands under the counts of the operations list'],
+  ['test/row-icons.test.js', 'every icon of the operations table says its meaning'],
 ];
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');

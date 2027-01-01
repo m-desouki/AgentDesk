@@ -7,8 +7,11 @@
 //                     typed it and which actions and branches it names, never its text);
 //                     adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
 //                     when no button watcher is alive (no heartbeat from the CLI's `watch`, streaming or --once, for 2 minutes,
-//                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session; not for a monitor
-//                     that was stopped: no <state>/run/server.json and nothing listens), and
+//                     and no normal --once exit in the last 2 minutes; at every prompt of the coordinator session (TASK-703), at most
+//                     once per 30 minutes in any other; not for a monitor that was stopped: no <state>/run/server.json and nothing
+//                     listens); at the prompt that brings the watcher's own exit, in the exit grace too: for a task id noted at its
+//                     start "read its output file, pick, re-arm it now"; for a background shell job (no agent report) whose description
+//                     names "button watcher" or "watch --once", the plain "NOT running, re-arm it now", and
 //                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
 //                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
@@ -32,8 +35,11 @@
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
 //                         click within seconds, so blocking on it only raced the watcher);
-//                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session; not in a
-//                         turn that is only /agentdesk:status or /agentdesk:stop: the first only reads, the second turns it off);
+//                       - no button watcher is alive while the monitor server runs: in the coordinator session at every turn end
+//                         (TASK-703), also in the exit grace when the heartbeat names this session (another session's just-ended
+//                         watcher keeps its grace), unless Claude Code lists a watcher among the session's background tasks; in any
+//                         other session at most once per 30 minutes and not in the grace; after a BLOCKED end once for that end, saying
+//                         so; not in a turn that is only /agentdesk:status or /agentdesk:stop: the first only reads, the second turns it off);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
 //                         AskUserQuestion call, or an ask in the host app's wrap-up box, mcp__ccd_turn__wrap_up "ask") and no card
 //                         covers it (each question once; lib/question-cards.js cardCovers: same title, a quoted phrase in a
@@ -75,10 +81,16 @@
 //                       made in this turn, a wake-up of the session's own (session_crons), or a fact cannot be read. The same situation at most twice a session. Off with
 //                       "coordinatorReminders": false (TASK-549).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
+//   UserPromptSubmit, Stop, SessionEnd and PostToolUse(Bash, Monitor) of the main session also keep the page's «Now» line: the turn started,
+//                     it waits for the owner, the session ended, and each background command as a wait until its notification
+//                     (<state>/run/coordinator, lib/coordinator-now.js, TASK-702; the tool calls themselves come from hooks/on-agent-tool.sh).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit closes it with the result, Stop when it no longer runs.
 //                     One started by a subagent is noted in that agent's trail too, whatever it is (lib/agent-beat.js).
 //   PostToolUse(monitor_decision_create, monitor_user_action_open) who made the card: another session's or an agent's is not this turn's own.
+//   PostToolUse(monitor_request_close) by the coordinator session while no watcher is alive and the monitor runs: "re-arm it now", once
+//                     for each time the watcher is gone (keyed on its last heartbeat record), not at every close (TASK-703).
+//   PostToolUse(Bash) of `agentdesk.js watch` with run_in_background: its background task id, for the prompt that brings its exit (TASK-703).
 //   PostToolUse(AskUserQuestion, wrap_up) the question asked, kept until the end of the turn for the check above (lib/asked-question.js).
 //   SessionEnd        drops such a question, and marks the agents that were still at work as ended (lib/ended-agents.js).
 //   PostToolUseFailure(Bash) what the failed command wrote is counted on the role line (lib/role-line.js), nothing more.
@@ -106,7 +118,8 @@ const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing, lastSeenAt } = require('../monitor/lib/watcher-heartbeat');
 const { cardCovers, askCovered, cardsOf, newCardIds, sharesWord } = require('../monitor/lib/question-cards');
-const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
+const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs, startsInBackground } = require('../monitor/lib/background-jobs');
+const coordinatorNow = require('../monitor/lib/coordinator-now');
 const { taskNotifications } = require('../monitor/lib/task-notes');
 const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
 const { noteAsked, readAsked, dropAsked } = require('../monitor/lib/asked-question');
@@ -132,7 +145,7 @@ const { compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMIN
 const { clearOn } = require('../monitor/lib/permission-wait');
 const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf, offLanguage, offLanguageText } = require('../monitor/lib/reply-language');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
-const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
+const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, pickedWaits, pickedText, describePending, leftToWatcher, pendingText, watcherText, watcherStopText, watcherExitText, watcherAfterCloseText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
 const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
 const { idleStopOf, idleStopText, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
 const { askStopFacts, readOrMissing, isPlanReached, modelLimitNote, tasksAtWork, placesLine } = require('../monitor/lib/places-line');
@@ -169,7 +182,10 @@ const takeNudges = (config, sessionId, wanted) => {
     const session = nudges.sessions[sessionId] || { questions: [] };
     const at = new Date(nowMs).toISOString();
     for (const id of wanted.requests) if (!nudges.requests[id]) { nudges.requests[id] = at; given.requests.push(id); }
-    if (wanted.watcher && nowMs - Date.parse(session.watcherAt || 0) > NUDGE_EVERY_MS) { session.watcherAt = at; given.watcher = true; }
+    // TASK-703: the coordinator's every turn end (no 30 minutes, whose ever the last watcher was); a BLOCKED end once per end; any other
+    // session at most every 30 minutes
+    if (wanted.watcher && wanted.watcher.blockedKey) { if (session.watcherBlocked !== wanted.watcher.blockedKey) { session.watcherBlocked = wanted.watcher.blockedKey; given.watcher = true; } }
+    else if (wanted.watcher && (wanted.watcher.everyTurn || nowMs - Date.parse(session.watcherAt || 0) > NUDGE_EVERY_MS)) { session.watcherAt = at; given.watcher = true; }
     for (const question of wanted.questions) {
       const key = hashOf(question);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.questions.push(question); }
@@ -235,8 +251,37 @@ const statusTexts = (config, sessionId) => {
 };
 
 // A background shell the session still waits on (`gh run watch`), recorded as a job or not. The button watcher always runs: not one.
-const BUTTON_WATCHER = /agentdesk(?:\.js)?["']?\s+watch(?![\w-])|watch-buttons\.js/;
+const { BUTTON_WATCHER } = coordinatorNow;
 const stillWaits = (event) => (runningTasks(event) || []).some((task) => !BUTTON_WATCHER.test(String(task.command || '')));
+// TASK-703: a button watcher this session runs in the background, as Claude Code lists it at a Stop: alive even before its first heartbeat.
+const watcherListed = (event) => (runningTasks(event) || []).some((task) => BUTTON_WATCHER.test(String(task.command || '')));
+
+// TASK-703: the background task ids of the watchers this session started (PostToolUse of Bash run_in_background), so that the prompt that
+// brings one's exit can be told. The last KEEP_WATCHER_TASKS are kept.
+const KEEP_WATCHER_TASKS = 10;
+const noteWatcherTask = (config, event) => {
+  const command = String((event.tool_input || {}).command || '');
+  const taskId = taskIdOf(event.tool_response);
+  if (event.agent_id || event.tool_name !== 'Bash' || !startsInBackground(event) || !BUTTON_WATCHER.test(command) || !taskId) return;
+  updateJson(nudgesFile(config), (nudges) => {
+    nudges.sessions = nudges.sessions || {};
+    const session = nudges.sessions[event.session_id || 'session'] || { questions: [] };
+    const watcherTasks = [...(Array.isArray(session.watcherTasks) ? session.watcherTasks : []).filter((id) => id !== taskId), taskId].slice(-KEEP_WATCHER_TASKS);
+    nudges.sessions[event.session_id || 'session'] = { ...session, watcherTasks, at: new Date().toISOString() };
+  }, {}, { onCorrupt: 'reset' });
+};
+// The prompt brings the exit of a watcher: 'noted' for one whose task id was noted above (its output file holds the batch), 'named' for a
+// background shell job (never an agent's report) whose own description names it (in English: the plugin holds no Arabic outside its
+// dictionary), '' otherwise.
+const WATCHER_WORDS = /\bbutton watcher\b|\bwatch --once\b/i;
+const watcherExitOf = (config, sessionId, prompt) => {
+  const notes = [...taskNotifications(prompt).values()];
+  if (!notes.length) return '';
+  const noted = ((readStateJsonOr(nudgesFile(config), {}).sessions || {})[sessionId] || {}).watcherTasks;
+  const known = new Set(Array.isArray(noted) ? noted : []);
+  if (notes.some((note) => known.has(note.taskId))) return 'noted';
+  return !agentResultIn(prompt) && notes.some((note) => note.shell && WATCHER_WORDS.test(note.description || '')) ? 'named' : '';
+};
 
 // The question after hand-backs (lib/status-reminder.js): each hand-back once. A task asked about here is not said again as idle.
 const handbackAsk = (config, sessionId, turnAt) => {
@@ -481,6 +526,10 @@ const settleGoneJobs = (config, event) => {
   }
 };
 
+// The «Now» line of the page (lib/coordinator-now.js, TASK-702): the main session's turns and background waits. Never costs the hook more.
+// The coordinator session's only: no other session of the project (a worktree's, a second window) takes over the line.
+const nowNote = (config, event, note) => { if (started(config) && isCoordinatorSession(config, event)) roleNote(config, event.hook_event_name, note); };
+
 // A prompt that brings a background agent's result: a <task-notification> block with the agent's report in <result> (a shell job's has none).
 const agentResultIn = (prompt) => taskNotifications(prompt).size > 0 && String(prompt || '').includes('<result>');
 
@@ -489,6 +538,7 @@ const onUserPromptSubmit = async (config, event) => {
   const command = String(event.prompt || '').trim().split(/\s/)[0];
   dropAskedOf(config, event); // left by a turn that was cut off
   settleReportedJobs(config, event);
+  nowNote(config, event, () => { coordinatorNow.noteTurnStart(config, sessionId); coordinatorNow.settleWaits(config, sessionId, taskNotifications(event.prompt).keys()); });
   // Its own failure must not take the reminders below with it.
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
@@ -507,7 +557,11 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders with it.
   try {
     watcher = watcherStatus(config.stateDir);
-    if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && await monitorExpected(config) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
+    // TASK-703: the coordinator is told at every prompt past the exit grace (no 30 minutes), and at the prompt that brings the watcher's
+    // own exit, in its grace too; any other session at most every 30 minutes, as before.
+    const exit = watcher.alive ? '' : watcherExitOf(config, sessionId, event.prompt);
+    const coordinator = isCoordinatorSession(config, event);
+    if ((exit || watcherMissing(watcher)) && !NO_WATCHER_NEEDED.test(command) && await monitorExpected(config) && (coordinator || takeTimedNudge(config, sessionId, 'watcherPromptAt'))) parts.push(exit === 'noted' ? watcherExitText(watcher) : watcherText(watcher));
   } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
@@ -547,6 +601,7 @@ const onStop = async (config, event) => {
   try { noteTurnEnd(config, { beganAt: turn.at, model: event.model }); } catch (error) { logFailure(config, 'Stop', error); }
   // Its own failure must not take the marks and reminders below with it.
   try { settleGoneJobs(config, event); } catch (error) { logFailure(config, 'Stop', error); }
+  nowNote(config, event, () => coordinatorNow.noteTurnEnd(config, sessionId, runningTasks(event)));
   // Its own failure must not take the marks below with it.
   try { adoptListed(config, event); } catch (error) { logFailure(config, 'Stop', error); }
   for (const monitor of [config, ...othersOf(config, event)]) {
@@ -565,7 +620,15 @@ const onStop = async (config, event) => {
   const watcher = step_(() => watcherStatus(config.stateDir), null);
   const pending = step_(() => { const fresh = leftToWatcher(watcher, Date.now()); return pendingRequests(config).filter((row) => !fresh(row)); }, []);
   let watcherWanted = false;
-  try { watcherWanted = Boolean(watcher) && watcherMissing(watcher) && !turn.quiet && await serverListening(config.port); } catch (error) { logFailure(config, 'Stop', error); }
+  // TASK-703: the coordinator's turn ends with no watcher alive are held every time, also in the grace after an exit (the turn end right
+  // after the exit is the one that matters), unless Claude Code lists a watcher running in the background; a BLOCKED end once. The grace
+  // is skipped only for this session's own watcher (the heartbeat names it): another session's just-ended watcher keeps its grace. Any
+  // other session than the coordinator keeps the grace and the 30 minutes.
+  const everyTurn = step_(() => isCoordinatorSession(config, event), false);
+  try {
+    const missing = Boolean(watcher) && (everyTurn ? !watcher.alive && !watcherListed(event) && (watcher.session === sessionId || !(watcher.graceLeftMs > 0)) : watcherMissing(watcher));
+    if (missing && !turn.quiet && await serverListening(config.port)) watcherWanted = watcher.blocked && watcher.exitedAt ? { blockedKey: `${watcher.pid}:${watcher.exitedAt}` } : { everyTurn };
+  } catch (error) { logFailure(config, 'Stop', error); }
   const { questions: found, asks, lastText } = step_(() => turnFacts(event, turn), { questions: [], asks: [], lastText: '' });
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
@@ -614,7 +677,7 @@ const onStop = async (config, event) => {
     const fresh = pending.filter((row) => given.requests.includes(row.id));
     try { reasons.push(pendingText(await describePending(config, fresh), fresh.length)); } catch (error) { logFailure(config, 'Stop', error); }
   }
-  if (given.watcher) reasons.push(watcherText(watcher));
+  if (given.watcher) reasons.push(watcherStopText(watcher));
   reasons.push(...given.questions.map(questionText));
   if (given.step) reasons.push(stepText(wanted.step));
   if (given.asks.length) reasons.push(asksText(given.asks));
@@ -643,14 +706,29 @@ const stashReminder = (config, event) => {
   return sharers && takeSessionNudge(config, event.session_id || 'session', 'stashAt') ? stashText(sharers) : '';
 };
 
+// TASK-703: a request closed (picked, done or rejected) while no watcher runs: the next click would sit unseen. The coordinator only, and
+// once for each time the watcher is gone (its last heartbeat record), not at every close.
+const CLOSE_TOOL = /(?:^|__)monitor_request_close$/;
+const afterClose = async (config, event) => {
+  if (!guardOn(config) || !isCoordinatorSession(config, event)) return;
+  const watcher = watcherStatus(config.stateDir);
+  if (watcher.alive || !(await monitorExpected(config))) return;
+  if (!takeSessionNudge(config, event.session_id || 'session', 'closeWatcherGone', `${watcher.pid || ''}:${watcher.exitedAt || watcher.at || 'none'}`)) return;
+  say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: watcherAfterCloseText(watcher) } });
+};
+
 const onPostToolUse = (config, event) => {
   if (event.tool_name === 'Bash') roleNote(config, 'PostToolUse', () => noteOwnWork(config, event));
   if (CARD_TOOL.test(event.tool_name)) { if (guardOn(config)) noteCardMaker(config, event); return; }
+  if (CLOSE_TOOL.test(event.tool_name)) return afterClose(config, event);
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (ASK_TOOL.test(event.tool_name) || WRAP_UP_TOOL.test(event.tool_name)) { if (!event.agent_id && guardOn(config)) keepAsked(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const taskId = event.agent_id ? taskIdOf(event.tool_response) : '';
   if (taskId) { const monitor = [config, ...othersOf(config, event)].find(({ stateDir }) => has(stateDir, event.agent_id)); if (monitor) addBeat(monitor.stateDir, event.agent_id, `j ${taskId}${event.tool_response.backgroundEndsWithFinalResponse === true ? ' ends' : ''}`); }
+  // Its own failure must not take the job row with it.
+  try { noteWatcherTask(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+  if (!event.agent_id && startsInBackground(event)) nowNote(config, event, () => coordinatorNow.noteWait(config, { session: event.session_id, taskId: taskIdOf(event.tool_response), tool: event.tool_name, input: event.tool_input }));
   const id = recordJob(config, event, (message) => writeFailure(config, 'PostToolUse', { message }));
   const parts = [];
   if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when the job ends; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
@@ -661,6 +739,7 @@ const onPostToolUse = (config, event) => {
 
 const onSessionEnd = (config, event) => {
   dropAskedOf(config, event);
+  nowNote(config, event, () => coordinatorNow.noteSessionEnd(config, event.session_id));
   for (const monitor of [config, ...othersOf(config, event)]) noteSessionEnd(monitor, event);
 };
 

@@ -52,7 +52,7 @@ const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
-const { subTagOf, isExempt, askCredit, creditFirstRefusal } = require('../monitor/lib/credit-first');
+const { subTagOf, isReasonGiven, isExempt, askCredit, creditFirstRefusal, isHeldForCredit } = require('../monitor/lib/credit-first');
 const { readCredit } = require('../monitor/lib/credit-spend');
 const { hasLabel, LABEL } = require('../monitor/lib/scheduler/rules');
 const { dependencyRefusal, overlapRefusal, readDependencyRecord, hasBuild, plainId } = require('../monitor/lib/start-overlap');
@@ -136,8 +136,6 @@ const launchOf = (config, event, rowKey, keyAtStart = false) => {
     description: clip(redact(tagged.description || firstLine(input.prompt)), MAX_NOTE), // masked before it is cut: half a secret is not recognised
     ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
     ...(roleTag.role ? { role: roleTag.role } : {}),
-    // a weak reason that was let through (the credit could not take the task then) is no bypass: the row shows none
-    ...(sub.creditReason && !sub.isWeak ? { creditReason: redact(sub.creditReason) } : {}),
     // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
     task: taskRefOf(input.description, input.prompt),
     ...(alsoTasks.length ? { alsoTasks } : {}),
@@ -169,10 +167,13 @@ const behindRunning = (config, event, launches) => {
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 
-// Why the owner's choice "credit first" refuses this launch (lib/credit-first.js), or ''. credit: what the server said before the lock was
-// taken, null when it was not asked or gave no sure answer. A record that cannot be read refuses nothing.
+// What the owner's choice "credit first" says of this launch (lib/credit-first.js), as { refusal, creditReason }: why it is refused, or '';
+// the [sub: …] reason to keep on its row, only when the reason is taken and the launch would have been refused without it (TASK-716: a
+// launch the credit could not take is no bypass). credit: what the server said before the lock was taken, null when it was not asked or
+// gave no sure answer. A record that cannot be read refuses nothing.
 const pastCredit = (config, event, credit) => {
-  if (!credit) return '';
+  const none = { refusal: '', creditReason: '' };
+  if (!credit) return none;
   try {
     const launch = launchOf(config, event, '');
     const input = event.tool_input || {};
@@ -180,14 +181,17 @@ const pastCredit = (config, event, credit) => {
     const agents = readAgents(config);
     const record = readDependencyRecord(config.backlogDir);
     const sub = subTagOf(input.description);
-    return creditFirstRefusal({
-      credit, agents, isBad: sub.isBad, isWeak: sub.isWeak,
+    const asked = {
+      credit, agents,
       launch: { role: describeLaunch(launch, launch.agentType).role, tasks: tasksOf(launch), text },
       isBuilt: (id) => hasBuild(config, agents, plainId(id)),
       taskOf: (id) => record.tasks.get(plainId(id)),
       isCompleted: (id) => Boolean(plainId(id)) && record.completed.has(plainId(id)),
-    });
-  } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
+    };
+    if (!isHeldForCredit(asked)) return none;
+    if (sub.creditReason) return { refusal: '', creditReason: redact(sub.creditReason) };
+    return { refusal: creditFirstRefusal({ ...asked, sub }), creditReason: '' };
+  } catch (error) { logFailure(config, 'PreToolUse', error); return none; }
 };
 
 // Whether this launch is the start of a build whose recorded dependencies are not Done (lib/start-overlap.js, decision-232), as
@@ -228,14 +232,16 @@ const saveLaunch = (config, event, { credit = null, model = '' } = {}) => {
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || isOver(launch)) delete launches[id];
     const dependencies = behindDependencies(config, event);
-    refusal = behindRunning(config, event, launches) || dependencies.refusal || overLimit(config, event, launches) || pastCredit(config, event, credit);
+    refusal = behindRunning(config, event, launches) || dependencies.refusal || overLimit(config, event, launches);
+    const past = refusal ? { refusal: '', creditReason: '' } : pastCredit(config, event, credit);
+    refusal = refusal || past.refusal;
     note = dependencies.note;
     if (refusal) return;
     rowKey = launchKeyOf(config, launches, event);
     // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
     const held = rowKeyIn(event.tool_input && event.tool_input.prompt);
     keyAtStart = event.permission_mode === 'auto' && (!held || held === rowKey);
-    launches[event.tool_use_id] = { ...launchOf(config, event, rowKey, keyAtStart), ...(model ? { model } : {}) };
+    launches[event.tool_use_id] = { ...launchOf(config, event, rowKey, keyAtStart), ...(past.creditReason ? { creditReason: past.creditReason } : {}), ...(model ? { model } : {}) };
   });
   return { rowKey: keyAtStart ? '' : rowKey, refusal, note };
 };
@@ -701,6 +707,11 @@ const loadDanger = (config) => {
   let guard;
   try { guard = require('../monitor/lib/load-guard').readGuard(config.stateDir); } catch { return ''; }
   if (!guard.active) return '';
+  const release = new Date(guard.releasesAt || '');
+  if (!Number.isNaN(release.getTime())) {
+    const time = [release.getHours(), release.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':');
+    return `AgentDesk: the machine load has fallen to ${Number(guard.one).toFixed(1)}, and the load guard lets go at about ${time} if it stays low. Until then no new agent starts in this project. Launch again after that (monitor_status shows the level).`;
+  }
   const load = Number.isFinite(Number(guard.one)) ? ` (1-minute load ${Number(guard.one).toFixed(1)}, above ${guard.danger || '3 x the cores'})` : '';
   return `AgentDesk: the machine load is in danger${load}, so no new agent starts in this project now; the monitor is easing this project's tests. Wait until the load falls (monitor_status shows the level), then launch again.`;
 };
@@ -721,7 +732,7 @@ const launchNote = (config, event) => {
 // starts nothing. Asked before the launch is saved: its own row would count as a build on record.
 const creditLabelNote = (config, event) => {
   const input = event.tool_input;
-  if (!input || typeof input !== 'object' || event.permission_mode === 'auto' || !config.coordinatorReminders.enabled || isExempt(event) || !isCoordinatorSession(config, event)) return '';
+  if (!input || typeof input !== 'object' || event.permission_mode === 'auto' || !config.coordinatorReminders.enabled || isExempt(event) || isReasonGiven(input.description) || !isCoordinatorSession(config, event)) return '';
   const { enabled, stopped, problem, tried } = readCredit(config.root);
   if (problem || enabled !== true || stopped) return '';
   const launch = launchOf(config, event, '');

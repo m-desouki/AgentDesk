@@ -46,7 +46,7 @@ const markExited = (stateDir, { pid = process.pid, now = Date.now(), blocked = f
   try { writeJsonAtomic(heartbeatFile(stateDir), { ...record, exitedAt: new Date(now).toISOString(), ...(blocked ? { blocked: true } : {}) }); } catch { /* the state folder is unwritable for a moment */ }
 };
 
-// { alive, ageMs, pid, exited, blocked, graceLeftMs } — alive when a running watcher wrote a heartbeat within ALIVE_WITHIN_MS. A missing
+// { alive, ageMs, pid, at, session, exited, exitedAt, blocked, graceLeftMs } — alive when a running watcher wrote a heartbeat within ALIVE_WITHIN_MS. A missing
 // or broken file is "not alive". exited: the last watcher ended normally; graceLeftMs > 0 while that end is recent. blocked: it ended
 // with BLOCKED (it could not reach the server from the command sandbox, lib/watch-blocked.js).
 const watcherStatus = (stateDir, now = Date.now()) => {
@@ -55,8 +55,9 @@ const watcherStatus = (stateDir, now = Date.now()) => {
   if (Number.isNaN(at)) return { alive: false, ageMs: null, exited: false, graceLeftMs: 0 };
   const ageMs = Math.max(0, now - at);
   const exitedAt = Date.parse(record.exitedAt || '');
-  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, blocked: record.blocked === true, graceLeftMs: exitedAt - now > CLOCK_SKEW_MS ? 0 : Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
-  return { alive: ageMs <= ALIVE_WITHIN_MS && at - now <= CLOCK_SKEW_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
+  const session = SESSION.test(String(record.session || '')) ? { session: record.session } : {};
+  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, exitedAt: record.exitedAt, ...session, blocked: record.blocked === true, graceLeftMs: exitedAt - now > CLOCK_SKEW_MS ? 0 : Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
+  return { alive: ageMs <= ALIVE_WITHIN_MS && at - now <= CLOCK_SKEW_MS, ageMs, pid: record.pid, at: record.at, ...session, exited: false, graceLeftMs: 0 };
 };
 
 // Until when a watcher looked (ms): its normal end, else its last heartbeat. null without a record.
@@ -65,7 +66,25 @@ const lastSeenAt = (stateDir) => {
   return Date.parse(record?.exitedAt || record?.at || '') || null;
 };
 
-// Should the coordinator be told to arm a watcher? Not while one runs, nor in the grace after one ended normally.
+// Should the coordinator be told to arm a watcher? Not while one runs, nor in the grace after one ended normally. The prompt path and
+// the page use it; the coordinator's Stop path does not (TASK-703): the one turn end that matters is the one right after an exit.
 const watcherMissing = (status) => !status.alive && !(status.graceLeftMs > 0);
 
-module.exports = { heartbeatFile, beat, watcherSession, clear, markExited, watcherStatus, watcherMissing, lastSeenAt, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };
+// Whether a process with this pid runs. EPERM: it runs, but belongs to someone this process may not signal (a sandbox).
+const isPidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
+
+// TASK-703: another live watcher of the same session, which a second `watch --once` must not double: { pid } or null. Live means a
+// fresh heartbeat with no exit mark AND a pid that still runs, so a stale record, a dead pid or a watcher of another session never refuses.
+// A record with no session counts as the same session only when this watcher has none either.
+const otherLiveWatcher = (stateDir, { pid = process.pid, session = '', now = Date.now() } = {}) => {
+  const record = readRecord(stateDir);
+  if (!record || record.pid === pid || record.exitedAt) return null;
+  if (!watcherStatus(stateDir, now).alive || !isPidAlive(record.pid)) return null;
+  const own = SESSION.test(String(session || '')) ? session : '';
+  return String(record.session || '') === own ? { pid: record.pid } : null;
+};
+
+module.exports = { heartbeatFile, beat, watcherSession, clear, markExited, watcherStatus, watcherMissing, isPidAlive, otherLiveWatcher, lastSeenAt, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };

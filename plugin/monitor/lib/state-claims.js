@@ -17,6 +17,8 @@ const { readChecks, isQueued } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
 const { hasLabel, LABEL } = require('./scheduler/rules');
 const { isHeld } = require('./scheduler/credit-fit');
+const { readReason } = require('./credit-first');
+const { translate } = require('./i18n-safe');
 const { escapeRegExp } = require('./plain-name');
 const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
@@ -76,7 +78,9 @@ const unlabelledText = (config, record) => {
   } catch { return ''; }
 };
 // Of the last ten first builds on the subscription in agents.json (the earliest build row of each task, when it is not a run on the credit), how many were started with
-// [sub: reason] past the credit. Rows already archived are not read. '' when none was.
+// [sub: kind: what] past the credit, and of which kinds, most first (TASK-716): "6 of the last 10 … (3 hooks, 2 browser, 1 release)". A reason
+// kept before the closed list counts as "no kind". In the project's language; the kinds stay as written. Rows already archived are not
+// read. '' when none was.
 const LAST_BUILDS = 10;
 const pastCreditText = (config) => {
   const first = new Map();
@@ -86,8 +90,12 @@ const pastCreditText = (config) => {
   }
   // a task first built on the credit has no first build on the subscription: its later fix rounds are not one
   const last = [...first.values()].filter((row) => row.credit !== true).slice(-LAST_BUILDS);
-  const past = last.filter((row) => typeof row.creditReason === 'string' && row.creditReason).length;
-  return past ? `${past} of the last ${last.length} first builds went past the credit with [sub:]` : '';
+  const kinds = last.filter((row) => typeof row.creditReason === 'string' && row.creditReason).map((row) => readReason(row.creditReason).kind || '');
+  if (!kinds.length) return '';
+  const counts = [...kinds.reduce((all, kind) => all.set(kind, (all.get(kind) || 0) + 1), new Map())]
+    .sort(([one, many], [other, more]) => more - many || (one === '') - (other === '') || one.localeCompare(other));
+  const named = counts.map(([kind, n]) => `${n} ${kind || translate(config.language, 'pastCredit.noKind')}`).join(translate(config.language, 'pastCredit.comma'));
+  return translate(config.language, 'pastCredit.line', { past: kinds.length, total: last.length, kinds: named });
 };
 // '' when the record has nothing under way and nothing from a gate. A part that cannot be read is left out.
 const snapshotOf = (config, now = Date.now()) => {

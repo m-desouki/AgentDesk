@@ -25,6 +25,7 @@
   "monitor/lib/config-keys.js",
   "monitor/lib/config.js",
   "monitor/lib/console-key.js",
+  "monitor/lib/coordinator-now.js",
   "monitor/lib/coordinator-role.js",
   "monitor/lib/credit-changes.js",
   "monitor/lib/credit-claims.js",

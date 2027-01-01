@@ -166,6 +166,7 @@ test('ready tasks not started: a task that waits on something recorded, or is he
   assert.deepEqual(kindsOf(readyFacts({ ready: [readyLine('TASK-43', 5)] })), [], 'ready for only 5 minutes');
   assert.deepEqual(kindsOf(readyFacts({ ready: [readyLine('TASK-43', 30, 'merge')] })), [], 'a merge is not a task "not started"');
   assert.deepEqual(kindsOf(readyFacts({ ready: [readyLine('TASK-77')] })), [], 'a task the state does not know');
+  assert.deepEqual(only({ ...readyTask('TASK-43'), resultUndelivered: { agentId: 'a1', at: at(60) } }), [], 'its result never reached the owner: nobody is offered to start it');
 });
 
 // ---- the sandbox ----
@@ -193,7 +194,7 @@ test('one feed line per new problem, marked as the monitor\'s own; none again af
   const shown = first.run({ ...problem, now: NOW + HOLD_MS });
   assert.deepEqual(shown.map((item) => item.kind), ['watcher', 'undelivered', 'guardOff']);
   assert.deepEqual(feed().map((line) => [line.kind, line.ref, line.text, line.auto]), [
-    ['warn', '', 'The button watcher is down: your clicks on the page do not reach the coordinator', true],
+    ['warn', '', 'The button watcher is down: the coordinator did not re-arm it, so your clicks do not reach it. Type any message to the coordinator; if its session is closed, run /agentdesk:start', true],
     ['warn', 'TASK-41', 'TASK-41: its result came back from the agent and has not reached you', true],
   ], 'a guard off on purpose has no feed line');
   first.run({ ...problem, now: NOW + 2 * MIN });
@@ -286,7 +287,7 @@ test('the page: the health list joins the one alert strip, red first, each with 
   const en = alertTextIn('en');
   assert.deepEqual(JSON.parse(JSON.stringify(alerts.map((alert) => [alert.level, alert.kind, en(alert), alert.since]))), [
     ['bad', 'stepFailed', 'TASK-46 · Failed', at(34)],
-    ['bad', 'watcher', 'The button watcher is down: your clicks on the page do not reach the coordinator', at(12)],
+    ['bad', 'watcher', 'The button watcher is down: the coordinator did not re-arm it, so your clicks do not reach it. Type any message to the coordinator; if its session is closed, run /agentdesk:start', at(12)],
     ['bad', 'undelivered', '2 results not delivered: TASK-41, TASK-42 came back from their agents and have not reached you', at(51)],
     ['warn', 'janitorFailed', 'The janitor is not working: its runs fail', at(1560)],
     ['warn', 'ready', '2 ready tasks have not started: TASK-43, TASK-48', at(42)],
@@ -299,7 +300,7 @@ test('the page: the health list joins the one alert strip, red first, each with 
   assert.equal(countedAlerts(computeAlerts({ now: NOW, health: [items.at(-2), items[6]] })).length, 1, 'nor the number');
   const ar = alertTextIn('ar');
   assert.equal(ar(alerts[2]), 'نتيجتان لم تسلما: TASK-41، TASK-42 عادتا من مساعديهما ولم تصلا إليك');
-  assert.equal(ar(alerts[1]), 'مراقب الأزرار متوقف: نقراتك في الصفحة لا تصل إلى المنسق');
+  assert.equal(ar(alerts[1]), 'مراقب الأزرار متوقف: المنسق لم يعد تشغيله، فنقراتك لا تصل إليه. اكتب أي رسالة للمنسق، وإن كانت جلسته مغلقة شغل /agentdesk:start');
   assert.equal(en(computeAlerts({ now: NOW, health: [items[4]] })[0]), '1 ready task has not started: TASK-43');
   assert.deepEqual(computeAlerts({ now: NOW }).length, 0, 'no list, no line');
 });

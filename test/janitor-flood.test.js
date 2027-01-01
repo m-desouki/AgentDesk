@@ -76,7 +76,7 @@ test('the reason on a card and in the feed is the real one, in the project langu
     const sep = i18n.translate(language, 'list.sep');
     const reason = (o, agents) => askReason(verdict(o, agents), text, sep);
     assert.match(reason({ ignoredFiles: ['backlog/', '.env.local'] }), /backlog\/.*\.env\.local/);
-    assert.match(reason({ name: 'task-635-wake', branch: 'task-635-wake' }), language === 'en' ? /no TASK id/i : /رقم مهمة/);
+    assert.match(reason({ name: 'task-635-wake', branch: 'task-635-wake' }), language === 'en' ? /no task in the backlog/ : /لا مهمة/);
     assert.match(reason({ branch: '' }), /HEAD/);
     const agent = { id: 'exec-task-624-a38bf6', role: 'executor', task: 'TASK-624', status: 'stopped', startedAt: iso(31), updatedAt: iso(31) };
     assert.match(reason({}, { [agent.id]: agent }), /exec-task-624-a38bf6/);

@@ -56,3 +56,21 @@ for (const language of ['en', 'ar']) {
     assert.deepEqual(await cutCells(), {}, 'a wider font');
   });
 }
+
+// TASK-712 (f16): a gate on the server has no log here, its record has the counts; a running gate's percent stands with its progress,
+// not in the «Time» column.
+test('a server gate shows its counts, and the running percent is in the progress column', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { project, run, size, load, eventually } = await openPage(t);
+  const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-9': { task: 'TASK-9', lane: 'remote', result: 'passed', exitCode: 0, commit: 'abc12345', seconds: 1001, startedAt: at(40), finishedAt: at(23),
+    counts: { tests: 3503, pass: 3471, fail: 0, cancelled: 0, skipped: 32, todo: 0 } } }));
+  await size(1400, 900);
+  await load();
+  await eventually("document.querySelector('.ox-gates .gcounts')", 'the counts of the gate');
+  assert.deepEqual(await run(`[...document.querySelectorAll('.ox-gates .gcounts .num')].map((n) => n.textContent)`), ['3471', '0', '32']);
+  await run(`window.fetch = () => new Promise(() => {}); gates = { ...gates, running: [{ id: 'TASK-12', lane: 'full', server: true, commit: 'abc1', startedAt: new Date(Date.now() - 60000).toISOString(), usualMs: 1200000 }] }; renderTests()`);
+  const row = await run(`(() => { const cells = document.querySelector('.ox-gates .ox-tr.run'); return { progress: cells.querySelector('.ox-dur').textContent, time: cells.querySelector('.ox-end').textContent }; })()`);
+  assert.match(row.progress, /\d+%$/);
+  assert.equal(row.time, '');
+});

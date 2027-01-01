@@ -76,7 +76,7 @@ const callsIn = (file) => {
   const text = withoutComments(raw);
   const aliases = [...text.matchAll(new RegExp(`\\b([A-Za-z_$][\\w$]*)\\s*=\\s*(?:${NAMES.join('|')})\\b(?!\\s*\\()`, 'g'))].map((m) => m[1]);
   const names = [...new Set([...NAMES, ...aliases])];
-  const call = new RegExp(`(require\\(\\s*['"](?:node:)?child_process['"]\\s*\\)\\s*\\.\\s*|[^.\\w$]|^)(${names.map((n) => n.replace(/\$/g, '\\$')).join('|')})\\s*\\(`, 'gm');
+  const call = new RegExp(`(require\\(\\s*['"](?:node:)?child_process['"]\\s*\\)\\s*\\.\\s*|[^.\\w$]|^)(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*\\(`, 'gm');
   const calls = [];
   for (const match of text.matchAll(call)) {
     const at = match.index + match[1].length;

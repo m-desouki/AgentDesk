@@ -185,7 +185,8 @@ watch_memory() {
     sleep 2
   done
 }
-# One container per shard, all at once, each with the whole time limit. A short TMPDIR inside: Chrome dies on a socket path over ~100
+# One container per shard, all at once, each with the whole time limit. TIMEOUT_S is the only limit: AGENTDESK_TEST_TIMEOUT_S=0 turns
+# off scripts/test.js's own (1800 s by default), which would cut a slow run before it. A short TMPDIR inside: Chrome dies on a socket path over ~100
 # characters. The container is kept until it has been read (docker inspect: out of memory, exit status) and removed after the wait;
 # watch_memory reads its peak memory meanwhile. Each shard's log keeps at most SHARD_LOG + 1 bytes (the shards share MAX_LOG): past that its container is removed (which
 # ends that shard with no result) and the rest is thrown away. A shard that ends with no status file (killed) has no result.
@@ -199,7 +200,7 @@ for i in $(seq 1 "$SHARDS"); do
     watcher=$!
     timeout -k 30 "$TIMEOUT_S" docker run --name "$name-$i" --network none --cpus "$CPUS" --cpu-shares 512 --oom-score-adj 1000 \
       --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit 4096 --security-opt no-new-privileges --cap-drop ALL --init --shm-size 1g \
-      -e TMPDIR=/tmp "${shard_env[@]}" -v "$run/src:/src:ro" "$IMAGE" \
+      -e TMPDIR=/tmp -e AGENTDESK_TEST_TIMEOUT_S=0 "${shard_env[@]}" -v "$run/src:/src:ro" "$IMAGE" \
       sh -c "cp -a /src/. /work/ && cd /work && exec npm test -- --test-reporter=tap --test-concurrency=$CONCURRENCY" 2>&1
     echo $? >"$run/logs/shard-$i.status"
     docker inspect -f '{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$name-$i" >"$run/logs/shard-$i.state" 2>/dev/null

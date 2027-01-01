@@ -73,8 +73,14 @@ const main = () => {
     if (config) {
       appendLog(config, 'push-guard.log', guard.logLine(verdict, { session: event.session_id, agent: event.agent_id }));
       const what = verdict.missing.map((action) => `\`${guard.shownText(action).slice(0, 80)}\``).join(', ');
-      const feed = `Push guard${verdict.mode === 'block' ? '' : ' (warning only)'}: ${what} ${verdict.mode === 'block' ? 'was refused' : 'ran'} without the owner's typed go-ahead in this turn${event.agent_id ? ` (agent ${String(event.agent_id).slice(0, 40)})` : ''}`;
-      try { require('../monitor/lib/safe-write').appendFeedLine(path.join(config.stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text: feed }); } catch { /* the feed is best effort */ }
+      try {
+        // the owner reads this line on the page: in the monitor's language (TASK-712)
+        const { translate } = require('../monitor/lib/i18n-safe');
+        const who = event.agent_id ? translate(config.language, 'server.pushGuard.agent', { id: String(event.agent_id).slice(0, 40) }) : '';
+        const vars = { what, agent: who };
+        const feed = verdict.mode === 'block' ? translate(config.language, 'server.pushGuard.refused', vars) : translate(config.language, 'server.pushGuard.ran', vars);
+        require('../monitor/lib/safe-write').appendFeedLine(path.join(config.stateDir, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text: feed });
+      } catch { /* the feed is best effort */ }
     }
     const note = broken ? ` (.claude/monitor.json cannot be used, so this was not written to the log: ${require('../monitor/lib/redact').redact(broken)})` : '';
     if (verdict.mode === 'block') say({ permissionDecision: 'deny', permissionDecisionReason: guard.denyText(verdict) + note });

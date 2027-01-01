@@ -40,7 +40,7 @@ const ELSEWHERE = (running) => `(() => {
   lastState.machine = { ...lastState.machine, gateIds: ['TASK-49', 'TASK-48'], gateWaitIds: ['TASK-49'], heavyLocalWork: {} };
   renderHealth();
   updateWherePill();
-  return [document.querySelector('#hcells .hc[data-jump="health"]').title, document.getElementById('sp-where').dataset.tip];
+  return [document.querySelector('#hcells .hc[data-jump="tiles"]').title, document.getElementById('sp-where').dataset.tip];
 })()`;
 
 for (const language of ['ar', 'en']) {
@@ -84,9 +84,9 @@ test('the gates answer names the gate that runs on the gate server, not one whos
 });
 
 // The where chip from a gate list and an idle machine: what it lights and what it says.
-const CHIP = (running) => `(() => {
+const CHIP = (running, machine = {}) => `(() => {
   gates = ${JSON.stringify({ lanes: {}, running, recent: [] })};
-  lastState.machine = { ...lastState.machine, platform: 'darwin', level: 'ok', gateIds: [], gateWaitIds: [], heavyLocalWork: {} };
+  lastState.machine = { ...lastState.machine, platform: 'darwin', level: 'ok', gateIds: [], gateWaitIds: [], heavyLocalWork: {}, ...${JSON.stringify(machine)} };
   lastState.workers = [];
   updateWherePill();
   const pill = document.getElementById('sp-where');
@@ -109,6 +109,12 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(await run(CHIP([onServer, active])), ['local', tip(on(tx('where.local', { machine, jobs: job('TASK-48') })), server)]);
     assert.deepEqual(await run(CHIP([queued])), ['idle', tip(off, tx('gate.tipWait', { ids: 'TASK-49' }))]);
     assert.deepEqual(await run(CHIP([queued, onServer])), ['idle', tip(off, tx('gate.tipWait', { ids: 'TASK-49' }), server)]);
+    // the load has fallen and the guard waits out its hold: high only from the line where the Load tile says high
+    const held = (one, releasesAt) => ({ one, level: 'danger', limits: { high: 10, danger: 30 }, guard: { active: true, step: 1, since: '2026-11-19T11:00:00Z', releasesAt } });
+    const highLoad = (one) => ['local', tip(on(tx('where.highLoad', { load: one })))];
+    assert.deepEqual(await run(CHIP([], held(8.5, '2026-11-19T11:05:00Z'))), ['idle', tip(off)], 'fallen under the line');
+    assert.deepEqual(await run(CHIP([], held(10, '2026-11-19T11:05:00Z'))), highLoad(10), 'fallen, still high');
+    assert.deepEqual(await run(CHIP([], held(40, ''))), highLoad(40), 'in danger');
   });
 }
 

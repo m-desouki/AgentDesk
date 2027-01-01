@@ -95,6 +95,19 @@ test('tracker: a machine sleep is no time above or under the line', () => {
   assert.equal(walk(t, limits, 1385, 1390, 10).change, 'leave');
 });
 
+test('tracker: belowSince marks a fallen load, is cleared when it rises again and on leaving', () => {
+  const limits = limitsOf({ cores: 10 });
+  const t = createTracker();
+  walk(t, limits, 0, 20, 40);
+  assert.equal(t.state().belowSince, null, 'high reading');
+  walk(t, limits, 25, 30, 8.5);
+  assert.equal(t.state().belowSince, 25000, 'fallen reading');
+  walk(t, limits, 35, 35, 40);
+  assert.equal(t.state().belowSince, null, 'risen again');
+  assert.equal(walk(t, limits, 40, 160, 8.5).change, 'leave');
+  assert.equal(t.state().belowSince, null, 'released');
+});
+
 test('test runs use half the cores, at least 1', () => {
   assert.equal(testConcurrency(10), 5);
   assert.equal(testConcurrency(1), 1);

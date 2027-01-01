@@ -30,6 +30,14 @@ const listOf = ({ tasks, rows = [], workers = [], machine = {}, extra = {}, conf
 const names = (lines) => lines.map((line) => `${line.item}:${line.action}`);
 const holdOf = (list, n) => (list.waiting.find((line) => line.item === `TASK-${n}`) || {}).hold;
 
+test('a task whose result never reached the owner is not listed to be built, nor given to the coordinator', () => {
+  const lost = { agentId: 'a1', at: ago(HOUR) };
+  const list = listOf({ tasks: [task(1, { resultUndelivered: lost }), task(2), task(3, { resultUndelivered: lost })], rows: [row(3, 1)] });
+  // only the build is held back: what is left of TASK-3 goes on
+  assert.deepEqual(names([...list.ready, ...list.idle, ...list.waiting]).sort(), ['TASK-2:start-build', 'TASK-3:start-review']);
+  assert.ok(!compactList(list).ready.some((line) => line.startsWith('TASK-1:')));
+});
+
 // ---------- the expected finish counts only the stages the project has ----------
 
 // A scheduler over one project: its monitor.json and the records in its state folder.
@@ -330,6 +338,9 @@ test('load: a warning from the core count that never shortens the list; loadStar
   assert.equal(room({ one: 31 }).level, 'danger', 'above 3n from the reading alone');
   assert.equal(room({ one: 26, level: 'danger' }).level, 'danger', 'the server\'s level (time rule) wins over the reading');
   assert.equal(room({ one: 7, cores: 8 }).danger, 24);
+  const words = (one) => compactList(listOf({ tasks, machine: { one, level: 'danger' } })).room.load;
+  assert.match(words(8.5), /^8\.5 of 10 \(fallen from the danger level/, 'the guard waits out its hold');
+  assert.match(words(24), /^24 of 10 \(danger, above 30/);
 });
 
 // ---------- inputs ----------

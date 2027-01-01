@@ -124,11 +124,12 @@ const page = () => {
   const text = (value) => String(value);
   return vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
 ${between('const waitingIds = (row)', 'const ROLE_ICON')}
+${between('const cutLine =', '// Those words inside')}
 ${between('const opsRow =', '// Side work (agents')}
 ; ({ opsRow, rowUsual, computeAlerts })`, {
     tx, txn: (key, _n, vars) => tx(key, vars), STEPS: tx('pipe.steps'), STEPS_LOCAL: tx('pipe.stepsLocal'), RUN_TEXT: tx('pipe.run'), WAIT_TEXT: tx('pipe.wait'), FAIL_TEXT: tx('pipe.fail'),
-    lastState: null, gates: null, progressSources: new Map(), DASH: '—', NO_MODEL: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', taskSign: () => '', bugBefore: () => '', idCell: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '', resultTagOf: () => '',
-    creditMark: () => '', subMark: () => '', stallBadge: () => '', stallClass: () => '', permissionChip: () => '', waitOfRow: () => undefined, segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
+    lastState: null, gates: null, progressSources: new Map(), DASH: '—', NO_MODEL: '—', esc: text, bdi: text, bdiDir: () => '', cutLine: text, ico: () => '', stIcon: () => '', taskSign: () => '', bugBefore: () => '', idCell: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '', resultTagOf: () => '',
+    creditMark: () => '', subWords: () => '', stallBadge: () => '', stallClass: () => '', permissionChip: () => '', waitOfRow: () => undefined, segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
   });
 };
 const caption = (row) => page().opsRow(row).match(/<span class="sn">[^<]*<\/span> · ([^<]*)/)[1];

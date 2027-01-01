@@ -123,8 +123,8 @@ test('the page: «To decisions» on an idea card and in its drawer, no «Do it»
   assert.doesNotMatch(drawer, /accept_suggestion/);
 
   await page.run("document.querySelector('#ideas .act[data-type=\"suggestion_to_decision\"][data-target=\"DRAFT-1\"]').click()");
-  await page.eventually("!document.querySelector('#ideas .row[data-item=\"DRAFT-1\"]') && !!document.querySelector('#wait-working .row[data-item=\"DRAFT-1\"]')", 'DRAFT-1 with the coordinator');
-  assert.equal(await page.run("document.querySelector('#wait-working .row[data-item=\"DRAFT-1\"] .rtag').textContent"), 'Suggestion');
+  await page.eventually("!document.querySelector('#ideas .row[data-item=\"DRAFT-1\"]') && !!document.querySelector('#working .row[data-item=\"DRAFT-1\"]')", 'DRAFT-1 with the coordinator');
+  assert.equal(await page.run("document.querySelector('#working .row[data-item=\"DRAFT-1\"] .rtag').textContent"), 'Suggestion');
   assert.equal(await page.run("document.querySelectorAll('#ideas .row').length"), 1);
 });
 

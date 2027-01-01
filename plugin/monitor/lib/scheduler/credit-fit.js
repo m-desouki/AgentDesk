@@ -12,6 +12,12 @@ const { isEnded } = require('./unfinished');
 
 // A task that waits for the owner, or is put off.
 const isHeld = (task) => [LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label));
+// A worker row keeps its tasks from the credit, except a review, research or plan run that is done (TASK-716): it looked and left, and the
+// build after it may go to the credit. An executor's row holds in any state (its task was built on the subscription), and so does any agent
+// at work, or one that may be. hooks/record-agent.js (lib/credit-first.js) lets a look-only row hold only while it is truly at work: a
+// stopped or failed one, which git may still show here, leaves no build work of its own.
+const LOOK_ONLY = ['reviewer', 'planner', 'researcher'];
+const holdsFromCredit = (worker) => !(LOOK_ONLY.includes(worker.role) && worker.status === 'done');
 const refsOf = (value) => (Array.isArray(value) ? value : String(value || '').split(',')).map((ref) => String(ref).trim()).filter(Boolean);
 const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLowerCase() === String(branch).toLowerCase());
 
@@ -24,7 +30,7 @@ const isOnMain = (task, id) => Boolean(task) && task.status === 'Done' && task.m
 const creditTasks = ({ lines, state, left = [], unfinished = null }) => {
   const byId = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
   // An agent that was stopped or failed keeps its tasks from the credit only while it may have left unfinished work: the credit never builds over that.
-  const holding = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => !unfinished || !isEnded(worker));
+  const holding = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => worker && holdsFromCredit(worker) && (!unfinished || !isEnded(worker)));
   const workedOn = new Set([...holding.flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })), ...(unfinished || [])]);
   const asked = new Set((state.requests || []).filter((request) => ['pending', 'picked'].includes(request.status)).map((request) => String(request.target).toUpperCase()));
   const isFree = (id) => {
@@ -50,4 +56,4 @@ const awaitingReview = (left, workers) => {
   return new Set(left.filter((run) => !isTakenOver(run)).map((run) => run.task));
 };
 
-module.exports = { creditTasks, awaitingReview, isHeld };
+module.exports = { creditTasks, awaitingReview, isHeld, holdsFromCredit, LOOK_ONLY };

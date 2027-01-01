@@ -23,9 +23,9 @@ let SESSION = 'sess-push-0';
 let sessions = 0;
 
 // A project on branch task-1 with a remote that is not a folder of this computer.
-const project532 = () => {
+const project532 = (language = 'ar') => {
   SESSION = `sess-push-${sessions += 1}`;
-  const project = makeProject({ withGit: true });
+  const project = makeProject({ withGit: true, config: { language } });
   git(project.root, 'checkout', '-q', '-b', 'task-1');
   git(project.root, 'remote', 'add', 'origin', 'https://example.invalid/owner/repo.git');
   return project;
@@ -62,6 +62,149 @@ test('the owner\'s own short phrases approve what they name: no magic word', () 
     ['انشُرْ الفرع', ['pr', 'push']],
   ];
   for (const [text, kinds] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds }, text);
+});
+
+test('«الـ PR» is a pull request like «PR»: the article takes nothing from the order (TASK-701)', () => {
+  const all = ['merge', 'pr', 'push', 'release'];
+  const cases = [
+    ['ارفع release/3.2.0-beta وافتح الـ PR وادمجه واعمل إصدار v3.2.0', all],
+    ['ارفع release/3.2.0-beta وافتح الـPR وادمجه واعمل إصدار v3.2.0', all],
+    ['ارفع release/3.2.0-beta وافتح ال PR', ['pr', 'push']],
+    ['ادمج الـ PR', ['merge']],
+    ['انشر الفرع وافتح الـPR', ['pr', 'push']],
+    ['انشر الفرع وافتح والـPR', []], // «والـPR» is a noun joined on, not what «افتح» opens; a missed go-ahead costs one question
+    ['ارفع release/3.2.0-beta واعمل الـ release', ['pr', 'push', 'release']],
+    ['انشر الـ branch', ['pr', 'push']],
+    ['اعمل الـ push', ['pr', 'push']],
+    ['اعمل الـupload', ['pr', 'push']],
+    ['الـ push', []], // a noun, no order
+  ];
+  for (const [text, kinds] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds }, text);
+});
+
+test('a noun after «اعمل» is an order only when nothing after it makes it something else, and only at the start of an order (TASK-701)', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  const approves = [
+    ['اعمل الـ push', ['pr', 'push']],
+    ['اعمل الـ push دلوقتي', ['pr', 'push']],
+    ['اعمل الـ push يا باشا', ['pr', 'push']],
+    ['اعمل الـ merge', ['merge']],
+    ['اعمل الـ release', ['release']],
+    ['اعمل push', ['pr', 'push']],
+    ['اعمل بوش', ['pr', 'push']],
+    ['ارفع release/3.2.0-beta واعمل الـ release', ['pr', 'push', 'release']],
+    ['واعمل إصدار v3.2.0', ['release']],
+    ['اعمل ريليز 1.9.0', ['release']],
+    ['ارفع release/3.2.0-beta وافتح الـ PR وادمجه واعمل إصدار v3.2.0', ['merge', 'pr', 'push', 'release']],
+    ['انشر الفرع وافتح طلب دمج وادمجه وارفع v1.8.4', ['merge', 'pr', 'push', 'release']],
+    ['راجع الـrelease notes وارفع v1.8.4', ['pr', 'push', 'release']], // «الـ release» is the object of «راجع», the «ارفع» the order
+    ['ارفع «release/3.2.0-beta»', ['pr', 'push']], // one quoted word is a name, still read
+  ];
+  for (const [text, kinds] of approves) assert.deepEqual(approvalIn(text).kinds, kinds, text);
+  const refuses = [
+    // a compound: the word after the noun makes it something else
+    'اعمل الـ release notes', 'اعمل الـ push guard', 'اعمل الـ push test', 'اعمل الـ push button', 'اعمل الـ push log', 'اعمل الـ push hook',
+    'اعمل الـ push notifications', 'اعمل الـ release date', 'اعمل الـ release plan', 'اعمل الـ release checklist', 'اعمل الـ release page',
+    'اعمل الـ release branch', 'اعمل الـ push والـ release notes',
+    'اعمل release notes', 'اعمل push guard', 'اعمل push test', 'اعمل push button', 'اعمل push log', 'اعمل push hook', 'اعمل push notifications',
+    'اعمل release date', 'اعمل release plan', 'اعمل release checklist', 'اعمل release page', 'اعمل release branch', 'اعمل push و release notes',
+    // a phrase mentioned, not ordered: quoted, or inside a sentence about something else
+    'الـ push guard لازم يقرا «افتح الـ PR»', 'ضيف اختبار لـ «افتح الـ PR»', 'الجملة «افتح الـ PR» لازم تشتغل', 'خلي الجملة افتح الـ PR تتقري',
+    'الزرار اسمه افتح الـ PR', 'العنوان «افتح الـ PR»', 'اكتب «اعمل الـ push»', 'جرب «اعمل الـ push»', 'في الكارت «اعمل الـ push»',
+    'زرار اعمل الـ push', 'المطلوب اعمل الـ push',
+    'push guard لازم يقرا «افتح PR»', 'ضيف اختبار لـ «افتح PR»', 'الجملة «افتح PR» لازم تشتغل', 'خلي الجملة افتح PR تتقري', 'الزرار اسمه افتح PR',
+    'العنوان «افتح PR»', 'اكتب «اعمل push»', 'جرب «اعمل push»', 'في الكارت «اعمل push»', 'زرار اعمل push', 'المطلوب اعمل push',
+    'ارفع «الملف ده»', // the quoted words stand as something git does not have
+  ];
+  for (const text of refuses) assert.deepEqual(approvalIn(text).kinds, [], text);
+});
+
+test('a take-back inside quotes still takes the message back, and a release word heading a compound names no release (TASK-701)', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  const refuses = [
+    'اصدر "v1.8.4"، لا استنى، شوف "main"', 'اصدر "v1.8.4" مش "v1.8.3"', 'انشر الفرع. "لا استنى"', 'انشر الفرع، «لا مش دلوقتي»', 'انشر الفرع، "بعد المراجعة"',
+    'انشر الفرع. مكتوب "لا تنشر"', 'انشر الفرع. الكارت قال «متنشرش الفرع»', 'push it. "no wait"', 'اصدرها "مش دلوقتي"', 'اصدرها «بعد المراجعة»',
+    'اكتب «اعمل الـ push»', 'الجملة «افتح الـ PR» لازم تشتغل', 'هل "انشر الفرع" صح', 'الجملة "merge it" غلط',
+  ];
+  for (const text of refuses) assert.deepEqual(approvalIn(text).kinds, [], text);
+  const approves = [
+    ['"انشر" الفرع', ['pr', 'push']], ['ارفع «release/3.2.0-beta»', ['pr', 'push']], ['اصدر "v1.8.4"', ['release']],
+    ['افتح الـ PR واعمل الـ release notes', ['pr', 'push']], ['انشر الفرع وافتح الـ PR واعمل الـ release notes', ['pr', 'push']],
+    ['افتح PR واعمل release notes', ['pr', 'push']], ['انشر الفرع وافتح PR واعمل release notes', ['pr', 'push']],
+    ['انشر الفرع وافتح الـ PR واعمل الـ release للعميل', ['pr', 'push']],
+    // no release; the merge goes too, as the words after it are a step that asks for nothing (a missed go-ahead costs one question)
+    ['انشر الفرع وافتح الـ PR وادمجه واعمل الـ release notes', ['pr', 'push']], ['انشر الفرع وافتح PR وادمجه واعمل release notes', ['pr', 'push']],
+    ['انشر الفرع وافتح الـ PR واعمل الـ release', ['pr', 'push', 'release']], ['push the release', ['pr', 'push', 'release']],
+  ];
+  for (const [text, kinds] of approves) assert.deepEqual(approvalIn(text).kinds, kinds, text);
+});
+
+test('a clause with a quoted phrase approves nothing, and an opened pull request alone names no release (TASK-701)', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  // the phrase may hide a question, a report or a choice: «اصدر» has no object check to stop it
+  for (const text of ['اصدرها «تمام كده؟»', 'اصدر v1.8.4 "ولا ايه؟"', 'اصدرها «هل ده صح»', 'اصدرها "الاجنت قال كده"']) assert.deepEqual(approvalIn(text).kinds, [], text);
+  const cases = [
+    ['ارفع «release/3.2.0-beta»', ['pr', 'push']], ['"انشر" الفرع', ['pr', 'push']], ['انشر "main"', ['pr', 'push']], // one quoted word is still read
+    ['افتح الـ PR ل v1.8.4', ['pr', 'push']], ['افتح الـ PR واعمل الـ release notes ل v1.8.4', ['pr', 'push']], ['افتح الـ PR واعمل الـ push guard ل v1.8.4', ['pr', 'push']],
+    ['افتح PR ل v1.8.4', ['pr', 'push']], ['افتح PR واعمل اختبار ل v1.8.4', ['pr', 'push']], ['افتح PR على npm', ['pr', 'push']],
+    ['ارفع v1.8.4', ['pr', 'push', 'release']], ['اصدر v1.8.4', ['release']], ['انشر v1.9.0 على npm', ['pr', 'publish', 'push', 'release']],
+    ['انشر الفرع وافتح طلب دمج وادمجه وارفع v1.8.4', ['merge', 'pr', 'push', 'release']],
+  ];
+  for (const [text, kinds] of cases) assert.deepEqual(approvalIn(text).kinds, kinds, text);
+});
+
+test('opening a pull request that is there, sending its link or raising a version number approves nothing (TASK-701)', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  const approves = [
+    ['open a PR', ['pr', 'push']], ['open a draft PR for task-7', ['pr', 'push']], ['افتح طلب دمج مسودة', ['pr', 'push']], ['افتح PR على main', ['pr', 'push']],
+    ['افتح PR وادمجه', ['merge', 'pr', 'push']], ['ابعت PR', ['pr', 'push']], ['ابعت طلب دمج', ['pr', 'push']], ['send a PR', ['pr', 'push']],
+    ['اعمل الـ PR', ['pr', 'push']], ['اعمل PR', ['pr', 'push']], // making a pull request is an order to open one
+    ['اعمل الـ-push', ['pr', 'push']], // the article written with a hyphen, as with a space
+    // a version name is a release: uploading it, not raising a number
+    ['ارفع 1.8.0', ['pr', 'push', 'release']], ['ارفع v1.8.4', ['pr', 'push', 'release']], ['ارفع النسخة 1.8.4', ['pr', 'push', 'release']],
+    ['ارفع النسخه', ['pr', 'push', 'release']], ['انشر النسخة', ['pr', 'push', 'release']],
+  ];
+  for (const [text, kinds] of approves) assert.deepEqual(approvalIn(text).kinds, kinds, text);
+  const refuses = [
+    'افتح الـ PR في المتصفح', 'افتح الـ PR رقم 20', 'افتح الـ PR وشوف التعليقات', 'افتح PR في المتصفح', 'افتح PR رقم 20', 'افتح PR وشوف التعليقات',
+    'open the PR to view it', 'open the PR in the browser',
+    'ابعت الـ PR', 'ابعتلي الـ PR', 'ابعتلي PR', 'send the PR', // the link of one that is there
+    'ارفع الـ version', 'ارفع الـ version في package.json', 'ارفع الـ version ل 1.8.5', 'ارفع version', 'ارفع version to 1.8.5',
+    'ارفع النسخة ل 1.8.5', 'ارفع package.json', // a file name is no git name
+    'اعمل الـ release it',
+  ];
+  for (const text of refuses) assert.deepEqual(approvalIn(text).kinds, [], text);
+});
+
+test('a release named in the step before the order is approved only when the order points back at it with a pronoun', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  const push = ['pr', 'push'];
+  const release = ['pr', 'push', 'release'];
+  const cases = [
+    // the release is only what the earlier step is about; the order pushes something else
+    ['راجع الـ release القديم وارفع الفرع', push], ['راجع الـ release وانشر الفرع', push], ['راجع صفحة الـ release وارفع الفرع', push],
+    ['راجع النسخة وارفع الفرع', push], ['راجع النسخة وانشرها وارفع الفرع', push], ['راجع النسخة وادمج 20 وارفع الفرع', ['merge', 'pr', 'push']],
+    ['review the old release and push the branch', []], ['review 1.8.5 and push the branch', push],
+    // "this" and "that" are no such pronoun
+    ['review 1.8.5 and push this branch', push], ['review 1.8.5 and push that branch', push], ['tag v1.8.5 and push this', push],
+    // no pronoun, no release: a missed go-ahead costs one question
+    ['جهز 1.8.5 وارفع', push], ['tag v1.8.5 and push', push], ['bump to 1.8.5 and publish to npm', ['pr', 'publish', 'push']],
+    // the order points back at the release
+    ['جهز النسخة وارفعها', release], ['جهز النسخة 1.8.5 وارفعها', release], ['جهز 1.8.5 وانشرها', release], ['راجع النسخة وانشرها', release],
+    ['كمل النسخة وارفعها', release], ['كمل الإصدار 1.8.5 وانشره', release], ['جهز 1.8.5 وانشرها على npm', ['pr', 'publish', 'push', 'release']],
+    ['build 1.8.5 and publish it', release], ['test 1.8.5 and ship it', release], ['tag v1.8.5 and push it', release], ['tag v1.8.5 then push it', release],
+    // the order names the release itself, or no step stands before it
+    ['راجع الفرع وارفع 1.8.5', release], ['راجع الـ release القديم وارفع 1.8.5', release], ['commit 1.8.5 and push the tag', release],
+    ['ارفع 1.8.5', release], ['انشر النسخة', release], ['push the release', release], ['اعمل release وارفعه', release], ['اعمل الـ release وارفعه', release],
+    ['الإصدار الجديد ارفعه', release], ['النسخة 1.8.5 ارفعها', release], ['ادمج 18 وارفع 1.8.5', ['merge', 'pr', 'push', 'release']],
+  ];
+  for (const [text, kinds] of cases) assert.deepEqual(approvalIn(text).kinds, kinds, text);
+});
+
+test('known limit: a pronoun that means something named after the release is still read as the release', () => {
+  const { approvalIn } = require('../plugin/monitor/lib/push-words');
+  // «ه» is the branch here; the guard reads words, not what a pronoun stands for
+  for (const text of ['راجع الـ release القديم وجهز الفرع وارفعه', 'راجع النسخة وجهز الفرع وارفعه']) assert.deepEqual(approvalIn(text).kinds, ['pr', 'push', 'release'], text);
 });
 
 test('phrases that ask for other work name no publishing action, and a name alone approves nothing', () => {
@@ -851,8 +994,18 @@ test('which commands publish, and which do not', () => {
 
 // ---- the hook, end to end ---------------------------------------------------------------------------------------------------------------
 
+test('TASK-712 (f04): the feed line of the push guard is in the monitor language', () => {
+  const project = project532(); // makeProject's language is Arabic
+  assert.ok(bash(project, 'git push origin task-1', { agent_id: 'a1b2' }).warned);
+  const texts = () => fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).text);
+  assert.deepEqual(texts(), ['حارس الـ push (تنبيه فقط): نفذ `git push origin task-1` بلا موافقة مكتوبة منك في هذا الدور (المساعد a1b2)']);
+  setMode(project, 'block');
+  assert.ok(bash(project, 'git push origin task-1').denied);
+  assert.equal(texts()[1], 'حارس الـ push: رفض `git push origin task-1` لأنه بلا موافقة مكتوبة منك في هذا الدور');
+});
+
 test('warn by default: a push with no owner prompt in the turn is let through with a warning, a log line and a feed line', () => {
-  const project = project532();
+  const project = project532('en');
   assert.equal(readWorkSettings(project.root).pushGuard, 'warn');
   const result = bash(project, 'git push origin task-1');
   assert.equal(result.denied, false);

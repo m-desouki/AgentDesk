@@ -1,8 +1,13 @@
 #!/bin/sh
 # Claude Code hook (every tool call: "start" before it, "end" after it or when it failed): the sign of life of a subagent. It appends one
 # short line, the tool's name and the agent's model, to the trail the recorder opened for that agent (lib/agent-beat.js). It runs for
-# every call, so it starts no other program than cat (and head for a large event; on Windows neither): a call of the main session ends at the
-# first test, and node starts only when the recorder asked for it (.wake: the next event; .unsure: an event that holds a row key).
+# every call, so it starts no other program than cat (and head for a large event; on Windows neither), and node only when the recorder asked
+# for it (.wake: the next event; .unsure: an event that holds a row key).
+# A call of the coordinator session (no agent_id) adds one line to its own <state>/run/coordinator/<session>.now instead (TASK-702): its
+# mark, the time, the call's id and the tool's name, and for Bash, Monitor, Agent and Task the first 1 KB of what it was given, as raw
+# text (lib/coordinator-now.js masks it and names the step for the page's «Now» line; hooks/session-guard.js reduces it to that name at
+# each prompt, Stop and session end). Only where hooks/session-guard.js made that file for the coordinator, and named it in the pointer
+# <AgentDesk home>/coordinator/<session>: one test of a file for any other session. That costs `date` once (not in bash 5); nothing else.
 #   on-agent-tool.sh start   PreToolUse
 #   on-agent-tool.sh end     PostToolUse
 #   on-agent-tool.sh fail    PostToolUseFailure
@@ -26,19 +31,58 @@ else
   head=$event
   [ ${#event} -le 65536 ] || head=$(printf '%s' "$event" | head -c 8192)
 fi
+whole=$head
 head=${head%%\"tool_input\"*}
-case "$head" in *'"agent_id":"'*) ;; *) exit 0 ;; esac
+lead=
+case "$head" in *'"agent_id":"'*) ;; *) lead=1 ;; esac
 
 field() {
   value=
   case "$head" in *"\"$1\":\""*) value=${head#*\"$1\":\"}; value=${value%%\"*} ;; esac
 }
-field agent_id; id=$value
-case "$id" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
 field tool_name; tool=$value
-field model; model=$value
 field session_id; session=$value
 case "$1" in start) mark=+ ;; fail) mark=f ;; *) mark=- ;; esac
+if [ -z "$lead" ]; then
+  field agent_id; id=$value
+  case "$id" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
+  field model; model=$value
+fi
+
+# the coordinator's line (TASK-702). The call's id is the event's last "tool_use_id": Claude Code writes it after the call's input and
+# answer, where any quote of its own is escaped. Only searched in an event of up to 64 KB (dash takes seconds for megabytes). What the call
+# was given, for the four tools whose input names the step: its first line (an event is one line of JSON; the rest of a large one is cut
+# off already), at most 1 KB of it on the line
+lead_line() {
+  stamp=${EPOCHSECONDS:-}
+  case "$stamp" in ''|*[!0-9]*) stamp=$(date +%s) ;; esac
+  call=-
+  if [ ${#event} -le 65536 ]; then case "$event" in *'"tool_use_id":"'*) call=${event##*\"tool_use_id\":\"}; call=${call%%\"*} ;; esac; fi
+  case "$call" in ''|*[!A-Za-z0-9_-]*) call=- ;; esac
+  input=
+  case "$mark:$tool" in
+    +:Bash|+:Monitor|+:Agent|+:Task) case "$whole" in *'"tool_input":'*) input=${whole#*\"tool_input\":}; input=${input%%$newline*} ;; esac ;;
+  esac
+  printf '%s %s %s %s %.1024s\n' "$mark" "$stamp" "$call" "$tool" "$input" >> "$1"
+}
+# node may not accept AGENTDESK_HOME (lib/session-binding.js homeOf) and then writes to the account's own folder: both are looked at.
+# The pointer names the file; only a file of that name, there, and no link, gets the line
+if [ -n "$lead" ]; then
+  case "$session" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
+  case "$tool" in ''|*[!A-Za-z0-9_.:-]*) exit 0 ;; esac
+  for folder in ${AGENTDESK_HOME:+"$AGENTDESK_HOME/coordinator"} "$home/.agentdesk/coordinator"; do
+    pointer="$folder/$session"
+    [ -f "$pointer" ] && [ ! -L "$pointer" ] || continue
+    now=
+    IFS= read -r now < "$pointer"
+    json_path "$now"; now=$value
+    case "$now" in */run/coordinator/"$session.now") ;; *) continue ;; esac
+    [ -f "$now" ] && [ ! -L "$now" ] || continue
+    lead_line "$now"
+    exit 0
+  done
+  exit 0
+fi
 
 # an agent with no trail while the existing work is not recorded (<state>/takeover.json, lib/takeover.js) ran before the monitor was set up:
 # node records it. A marker seen on the way is only remembered: a trail may be in a folder looked at later (a bound monitor's). The marker is

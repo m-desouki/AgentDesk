@@ -8,7 +8,7 @@
 //   --report adds a last line for the server (lib/janitor-runs.js): how the round ended and what waits on a decision (ASK)
 //   Inside a git worktree --apply and --watch refuse, unless --from-worktree is given (lib/from-worktree.js): they act on the whole project
 //   With janitor.enabled false in monitor.json, --apply and --watch say so and close nothing; the dry run and the claims still work.
-//   Worktrees (worktrees/TASK-n, task-n, task-n-m = TASK-n.m, credit-TASK-n-<run>): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced);
+//   Worktrees (worktrees/TASK-n, task-n, task-n-m = TASK-n.m, credit-TASK-n-<run>): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced; a task only guessed from the name keeps its branch);
 //   unmerged or dirty and idle 24h -> one ASK line and one feed line; missing directories are pruned. Not run with --kinds.
 //   The temporary worktree of a `merge` that died (lib/merge-owner.js: its recorded process is gone, or its folder is) is unlocked and
 //   removed: git never prunes a locked worktree, and the auto gate would wait for it. One locked in another pid space (a dev container
@@ -223,11 +223,11 @@ const parseWorktreeList = (text) => text.split('\n\n').map((block) => {
 
 const mtimeMs = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
-const lastWorktreeActivityMs = (dir, task, checks) => {
+const lastWorktreeActivityMs = (dir, tasks, checks) => {
   const gitDir = gitAbout(dir, ['rev-parse', '--absolute-git-dir']).out.trim();
   const commitSec = Number(gitAbout(dir, ['log', '-1', '--format=%ct']).out.trim()) || 0;
   const gitFiles = gitDir ? ['HEAD', 'index', 'logs/HEAD'].map((name) => mtimeMs(path.join(gitDir, name))) : [];
-  const gateTimes = Object.values(checks).filter((c) => task && c.task === task).map((c) => Date.parse(c.finishedAt || c.startedAt || 0) || 0);
+  const gateTimes = Object.values(checks).filter((c) => tasks.includes(c.task)).map((c) => Date.parse(c.finishedAt || c.startedAt || 0) || 0);
   return Math.max(mtimeMs(dir), commitSec * 1000, ...gitFiles, ...gateTimes);
 };
 
@@ -270,6 +270,7 @@ const worktreeInventory = () => {
     .map((fields) => {
       const dir = fields.worktree;
       const folder = path.basename(dir);
+      const gateTasks = rules.worktreeTasks(folder, (id) => taskStatus(id) !== null).all; // a guessed task's gates count too (TASK-725)
       const name = path.dirname(realPath(dir)) === home ? folder : path.relative(rules.PROJECT_ROOT, dir) || folder;
       return {
         name, dir, branch: typeof fields.branch === 'string' ? fields.branch.replace('refs/heads/', '') : '', locked: Boolean(fields.locked),
@@ -279,7 +280,7 @@ const worktreeInventory = () => {
         // (0.2.42) A status that fails is null ("not known"), never [] ("nothing to lose"): its empty output once let a worktree be removed.
         // an ignored file whose very bytes the main checkout has at the same path is not lost (the pictures of a card, TASK-667)
         ignoredFiles: countOf(gitAbout(dir, ['status', '--porcelain', '--ignored', '-z']), (out) => lostIgnored(rules.keepWorthyIgnored(out, folder), dir, rules.MAIN_APP)),
-        lastActivityMs: lastWorktreeActivityMs(dir, rules.worktreeTask(folder, (id) => taskStatus(id) !== null), checks),
+        lastActivityMs: lastWorktreeActivityMs(dir, gateTasks, checks),
       };
     });
   // a symlink in worktrees/ whose target is gone (`ls` shows it, `cd` fails); git does not know about it, so prune cannot fix it
@@ -319,18 +320,26 @@ const removeWorktree = (w) => {
   const tip = git(rules.MAIN_APP, ['rev-parse', `refs/heads/${w.branch}`]).out.trim();
   const removed = gitAbout(w.dir, ['worktree', 'remove', '--', w.dir], rules.MAIN_APP); // no --force: git refuses if anything is modified or untracked
   if (!removed.ok) throw new Error(`git worktree remove refused: ${inQuotes(removed.error)}`);
+  // a task guessed from the name removes the folder and keeps the branch (TASK-725)
+  if (w.keepBranch) return { tip, how: 'worktree removed, branch kept (its task is guessed from the name)' };
   const branch = git(rules.MAIN_APP, ['branch', '-d', '--', w.branch]); // -d, never -D: git refuses an unmerged branch
   return { tip, how: branch.ok ? 'worktree and branch removed' : `worktree removed, branch kept (${branch.error})` };
 };
 
-// An ASK worktree is announced once; it is forgotten when it stops being ASK, so a later relapse is announced again.
+// An ASK worktree is announced once. It is forgotten only after a day in which no round asked about it, not by one round that does
+// not: the server's runs and the watcher share this file and may judge a worktree differently, and each such round made the same line
+// come back. A real relapse is after new work and then more than a day idle, so it is announced again.
 const announceNewAsks = (asks) => {
   let fresh = [];
   updateJson(WORKTREE_ASKS_FILE, (state) => {
-    const reported = state.reported || {};
-    fresh = asks.filter((w) => !reported[w.name]);
-    const at = new Date().toISOString();
-    return { reported: Object.fromEntries(asks.map((w) => [w.name, reported[w.name] || { at, why: w.why }])) };
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    // the expired entries go first, so one that is asked about again is news. An entry of an earlier version has no `seen`: it counts
+    // as seen now, so the update does not repeat its line
+    const kept = Object.fromEntries(Object.entries(state.reported || {}).map(([name, was]) => [name, { ...was, seen: was.seen || at }])
+      .filter(([, was]) => now - Date.parse(was.seen) < rules.WORKTREE_ASK_IDLE_SECONDS * 1000));
+    fresh = asks.filter((w) => !kept[w.name]);
+    return { reported: { ...kept, ...Object.fromEntries(asks.map((w) => [w.name, { at: kept[w.name]?.at || at, why: kept[w.name]?.why || w.why, seen: at }])) } };
   });
   if (!fresh.length) return;
   for (const w of fresh) console.log(`ASK worktree ${listedPath(w.name)}  (${w.why}; idle ${fmtAge(w.idleSec)})`);

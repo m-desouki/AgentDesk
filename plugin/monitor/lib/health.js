@@ -127,7 +127,7 @@ const checkReady = ({ ready = [], tasks = [], waits = {}, work = {}, running = 0
   const waiting = new Set(Object.keys(waits || {}).map(keyOf));
   return ready
     .filter((line) => line && line.action === 'start-build' && Number.isFinite(ms(line.readyAt)) && now - counted(ms(line.readyAt), wokeMs) >= READY_GRACE_MS)
-    .filter((line) => !waiting.has(keyOf(line.item)) && !isHeldTask(byKey.get(keyOf(line.item))))
+    .filter((line) => !waiting.has(keyOf(line.item)) && !isHeldTask(byKey.get(keyOf(line.item))) && !byKey.get(keyOf(line.item))?.resultUndelivered)
     .map((line) => ({ key: `ready:${keyOf(line.item)}`, kind: 'ready', level: 'warn', id: line.item, since: line.readyAt }));
 };
 

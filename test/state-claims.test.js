@@ -81,7 +81,7 @@ test('with the credit on, the snapshot tells the free places and the open tasks 
 
 // TASK-659: only a task that could start counts, and the first builds that went past the credit with [sub: …] are counted
 test('with the credit on, only tasks that could start count as without credit-ok, and first builds past the credit are told', () => {
-  const project = makeProject();
+  const project = makeProject({ language: 'en' }); // the count of [sub:] is in the project's language;
   writeTask(project, 'TASK-7', 'To Do'); // counts
   writeTask(project, 'TASK-8', 'To Do', ['hold']);
   writeTask(project, 'TASK-9', 'To Do', ['later']);
@@ -99,10 +99,25 @@ test('with the credit on, only tasks that could start count as without credit-ok
   const build = (task, minutes, extra = {}) => agent(task, { id: `exec-${task}-${minutes}`, status: 'done', startedAt: ago(minutes * MINUTE), ...extra });
   withAgents(project, agent('TASK-11'),
     build('TASK-20', 50, { creditReason: 'needs tests and git worktree' }), build('TASK-20', 40), // one task: its first build counts once
-    build('TASK-21', 30), build('TASK-22', 20, { creditReason: 'needs a browser' }),
-    build('TASK-24', 45, { role: undefined, credit: true }), build('TASK-24', 15, { creditReason: 'needs a browser' }), // built on the credit first: its fix round is no first build
+    build('TASK-21', 30), build('TASK-22', 20, { creditReason: 'browser: mockup pictures' }),
+    build('TASK-24', 45, { role: undefined, credit: true }), build('TASK-24', 15, { creditReason: 'hooks: edits x' }), // built on the credit first: its fix round is no first build
     agent('TASK-23', { id: 'rev-TASK-23', role: 'reviewer', creditReason: 'x y z' })); // no build
-  assert.match(snapshotAt(project), /Console credit: on, \$10\.00 left, 3 of 3 places free, 2 open tasks without credit-ok, 2 of the last 4 first builds went past the credit with \[sub:\]\.$/);
+  // TASK-716: the kinds are named; a reason kept before the closed list has none
+  assert.match(snapshotAt(project), /Console credit: on, \$10\.00 left, 3 of 3 places free, 2 open tasks without credit-ok, 2 of the last 4 first builds went past the credit with \[sub:\] \(1 browser, 1 no kind\)\.$/);
+});
+
+test('first builds past the credit are told by kind, most first, aliases as hooks, in the project\'s language', () => {
+  const project = makeProject({ language: 'en' });
+  const { AGENTDESK_HOME } = projectEnv(project);
+  assert.ok(AGENTDESK_HOME, 'never the owner\'s record');
+  changeCredit(project.root, { enabled: true }, { AGENTDESK_HOME });
+  const reasons = ['hooks: edits a', 'rules: the skill', 'settings: hooks.json', 'browser: mockup pictures', 'browser: a recording', 'release: prepare 1.8.5', '', '', '', ''];
+  withAgents(project, ...reasons.map((creditReason, i) => agent(`TASK-${30 + i}`, { id: `exec-TASK-${30 + i}`, status: 'done', startedAt: ago((60 - i) * MINUTE), ...(creditReason ? { creditReason } : {}) })));
+  assert.match(snapshotAt(project), /6 of the last 10 first builds went past the credit with \[sub:\] \(3 hooks, 2 browser, 1 release\)\.$/);
+  const ar = makeProject({ language: 'ar' });
+  changeCredit(ar.root, { enabled: true }, projectEnv(ar));
+  withAgents(ar, agent('TASK-40', { id: 'exec-TASK-40', status: 'done', startedAt: ago(5 * MINUTE), creditReason: 'needs a browser' }), agent('TASK-41', { id: 'exec-TASK-41', status: 'done', startedAt: ago(4 * MINUTE), creditReason: 'ssh: the remote runner' }));
+  assert.match(snapshotAt(ar), /2 من آخر 2 بناءات أولى تجاوزت الرصيد بالصيغة \[sub:\] \(1 ssh، 1 بلا نوع\)\.$/);
 });
 
 test('no snapshot: nothing under way, a background result, or the reminders turned off', () => {

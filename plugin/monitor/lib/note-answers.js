@@ -18,6 +18,8 @@ const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array
 const readStamps = (stateDir) => { const value = readStateJsonOr(readFile(stateDir), {}); return new Map(Object.entries(isPlain(value) ? value : {})); };
 
 const answerOf = (request) => (['done', 'rejected'].includes(request.status) && typeof request.message === 'string' ? request.message.trim() : '');
+// The coordinator's words when it picked the note up (decision-494): the card shows them until the answer comes.
+const progressOf = (request) => (request.status === 'picked' && typeof request.message === 'string' && request.message.trim() ? { progress: textOf(request.message.trim()), progressAt: textOf(request.at) } : {});
 // A corrected answer has another stamp: it is new again, and a "Read" pressed on the earlier text does not count for it.
 const answerStamp = (request) => crypto.createHash('sha256').update(JSON.stringify([request.id, request.at || '', request.message])).digest('hex').slice(0, 16);
 // A decision's id can go to a new one. A note from before it kept the date of its decision has none, and is taken as this decision's.
@@ -60,7 +62,7 @@ const latestNotes = ({ requests, decisions, decideClicks, read, applied = {}, no
     const isNew = Boolean(answer) && note.forCard === true && read.get(note.id) !== stamp && !(Date.parse(textOf(decideClicks.get(decision.id)?.createdAt)) > Date.parse(answeredAt));
     if (!decision.open && !(isNew && now - Date.parse(answeredAt) < CLOSED_CARD_MS)) continue;
     const closed = decision.open ? {} : { closed: closedBy(decision, decideClicks.get(decision.id), note, applied) };
-    notes.push({ ...closed, id: note.id, target: note.target, comment: textOf(note.comment), createdAt: textOf(note.createdAt), status: textOf(note.status), ...(note.clientId ? { clientId: textOf(note.clientId) } : {}), ...(answer ? { answer: textOf(answer), answeredAt, stamp, isNew } : {}) });
+    notes.push({ ...closed, id: note.id, target: note.target, comment: textOf(note.comment), createdAt: textOf(note.createdAt), status: textOf(note.status), ...(note.clientId ? { clientId: textOf(note.clientId) } : {}), ...(answer ? { answer: textOf(answer), answeredAt, stamp, isNew } : progressOf(note)) });
   }
   return notes;
 };

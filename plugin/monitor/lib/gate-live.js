@@ -277,6 +277,9 @@ const waitOf = (wait) => {
 };
 const machineOf = (machine) => (machine && ['gave-up', 'none', 'off'].includes(machine.state) ? { state: machine.state, missing: Boolean(machine.missing), holder: holderOf(machine.holder) } : null);
 
+// The counts of a gate's record ({ tests, pass, fail, skipped, ... }), or null when it does not hold all three the table shows.
+const countsOf = (counts) => (counts && ['pass', 'fail', 'skipped'].every((name) => Number.isInteger(counts[name]) && counts[name] >= 0) ? { tests: counts.tests, pass: counts.pass, fail: counts.fail, skipped: counts.skipped } : null);
+
 // liveIds: gate ids with a verify.js process right now (from pgrep). A "running" record with no process and older
 // than 20s is a gate that was killed; it is not shown as running.
 const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
@@ -317,7 +320,10 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
       }
       // a signal that arrived after real test failures never hides them: the gate stays failed
       const result = c.result === 'stopped' && st && (st.fail > 0 || (st.summary && st.summary.fail > 0)) && !c.interrupted ? 'failed' : c.result;
-      return { id: c.task, lane: LANES[c.lane] ? c.lane : 'full', result, commit: c.commit || '', finishedAt: c.finishedAt, seconds: typeof c.seconds === 'number' ? c.seconds : null, cached: !!c.cached, cachedFrom: c.cachedFrom || '', exitCode: c.exitCode ?? null, ...(c.interrupted ? { interrupted: c.interrupted === 'killed' ? 'killed' : true } : {}), ...shape(st) };
+      // a gate on the server (and a task's copy of a batch gate) has no log of its own here: its record holds the counts it was answered with
+      const shaped = shape(st);
+      const counted = !shaped?.summary && countsOf(c.counts);
+      return { id: c.task, lane: LANES[c.lane] ? c.lane : 'full', result, commit: c.commit || '', finishedAt: c.finishedAt, seconds: typeof c.seconds === 'number' ? c.seconds : null, cached: !!c.cached, cachedFrom: c.cachedFrom || '', exitCode: c.exitCode ?? null, ...(c.interrupted ? { interrupted: c.interrupted === 'killed' ? 'killed' : true } : {}), ...shaped, ...(counted ? { summary: counted } : {}) };
     });
   // Parser states of gates that left both lists are dropped.
   const shown = new Set([...running, ...recent].map((g) => g.id));

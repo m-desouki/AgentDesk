@@ -25,7 +25,7 @@ const pageWith = (state, saved = {}) => {
     keepingFocus: (box, draw) => draw(),
     document: { addEventListener: (type, fn) => { listeners[type] = fn; } },
     WIDE_WALL: () => false,
-    esc: (v) => String(v), num: (v) => `<b>${v}</b>`, ico: (name) => `<i-${name}>`, clock24: () => '10:00', lineDir: () => '',
+    esc: (v) => String(v), num: (v) => `<b>${v}</b>`, ico: (name) => `<i-${name}>`, clock24: () => '10:00', lineDir: () => '', cutLine: (v) => v,
     plainFeedText: (v) => v, feedRefLabel: (v) => v, tx: (key, vars) => i18n.translate('ar', key, vars), txn: (key, count) => i18n.plural('ar', key, count),
   };
   vm.createContext(context);
